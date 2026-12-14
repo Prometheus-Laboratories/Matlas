@@ -58,6 +58,8 @@ final class Journal {
 		String name;
 		int color;
 		Boolean allowed;
+		/** Allowed to watch in Massif only: their changes are not taken. */
+		boolean viewer;
 	}
 
 	/** A change written into the world. */
@@ -121,6 +123,12 @@ final class Journal {
 	/** Colours far apart however many players there are: each turns the colour wheel by the golden angle. */
 	static int color(int i) {
 		return Mth.hsvToRgb(i * 0.618034f % 1, 0.6f, 1f);
+	}
+
+	/** Allowed in, to watch only. An admin never is. */
+	boolean viewer(UUID player, boolean admin) {
+		Member m = members.get(player);
+		return !admin && m != null && m.viewer && allowed(player, false);
 	}
 
 	boolean allowed(UUID player, boolean admin) {

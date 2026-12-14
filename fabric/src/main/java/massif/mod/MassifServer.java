@@ -192,6 +192,10 @@ public final class MassifServer implements ModInitializer {
 			case "permit" -> {
 				if (admin) permit(server, p, m);
 			}
+			case "invite" -> {
+				if (admin) invite(server, p, m.getStringOr("player", ""), m.getBooleanOr("viewer", false));
+				else state(p, Component.translatable("massif.status.denied"));
+			}
 			case "view" -> {
 				Session paced = session(p);
 				if (paced != null) {
@@ -223,6 +227,7 @@ public final class MassifServer implements ModInitializer {
 		CompoundTag m = Net.op("state");
 		m.putBoolean("allowed", journal.allowed(p.getUUID(), admin));
 		m.putBoolean("admin", admin);
+		m.putBoolean("viewer", journal.viewer(p.getUUID(), admin));
 		m.putInt("color", journal.member(p.getUUID(), p.getPlainTextName()).color);
 		m.putInt("undos", undos[0]);
 		m.putInt("redos", undos[1]);
@@ -414,7 +419,7 @@ public final class MassifServer implements ModInitializer {
 	private static void live(ServerPlayer p, CompoundTag m, boolean admin) {
 		Session s = session(p);
 		byte[] data = m.getByteArray("data").orElse(null);
-		if (s == null || !s.collab || data == null || !journal.allowed(p.getUUID(), admin)) return;
+		if (s == null || !s.collab || data == null || !journal.allowed(p.getUUID(), admin) || journal.viewer(p.getUUID(), admin)) return;
 		MinecraftServer server = p.level().getServer();
 		for (ServerPlayer other : server.getPlayerList().getPlayers()) {
 			Session o = session(other);
@@ -513,7 +518,7 @@ public final class MassifServer implements ModInitializer {
 			return;
 		}
 		ServerLevel level = server.getLevel(s.dimension);
-		if (level == null || !journal.allowed(p.getUUID(), admin)) {
+		if (level == null || !journal.allowed(p.getUUID(), admin) || journal.viewer(p.getUUID(), admin)) {
 			state(p, Component.translatable("massif.status.denied"));
 			return;
 		}
@@ -658,6 +663,29 @@ public final class MassifServer implements ModInitializer {
 		return done;
 	}
 
+	/**
+	 * An admin invites a player online to work with Massif here: allowed (to watch only, for a viewer), and asked in
+	 * their chat to turn Live collab on.
+	 */
+	private static void invite(MinecraftServer server, ServerPlayer admin, String name, boolean viewer) {
+		ServerPlayer q = server.getPlayerList().getPlayerByName(name);
+		if (q == null) {
+			state(admin, Component.translatable("massif.invite.offline", name));
+			return;
+		}
+		Journal.Member member = journal.member(q.getUUID(), q.getPlainTextName());
+		member.allowed = true;
+		member.viewer = viewer && !admin(server, q.nameAndId());
+		journal.save();
+		LOG.info("Massif: {} invited {} as {}", admin.getPlainTextName(), q.getPlainTextName(), member.viewer ? "a viewer" : "an editor");
+		CompoundTag m = Net.op("invited");
+		m.putString("by", admin.getPlainTextName());
+		m.putBoolean("viewer", member.viewer);
+		Net.send(q, m);
+		state(q, null);
+		state(admin, Component.translatable(member.viewer ? "massif.invite.sent_viewer" : "massif.invite.sent", q.getPlainTextName()));
+	}
+
 	/** An admin's choice: whether a player may link with Massif (1 allowed, 0 denied, -1 as the default), or the default itself. */
 	private static void permit(MinecraftServer server, ServerPlayer admin, CompoundTag m) {
 		int allowed = m.getIntOr("allowed", -1);
@@ -673,7 +701,9 @@ public final class MassifServer implements ModInitializer {
 				member = journal.members.values().stream().filter(x -> x.name.equalsIgnoreCase(player)).findFirst().orElse(null);
 			}
 			if (member == null) return;
-			member.allowed = allowed < 0 ? null : allowed == 1;
+			// 2: allowed, to watch only.
+			member.allowed = allowed < 0 ? null : allowed >= 1;
+			member.viewer = allowed == 2;
 			who = member.name;
 		}
 		journal.save();
@@ -692,7 +722,7 @@ public final class MassifServer implements ModInitializer {
 			t.putString("id", id.toString());
 			t.putString("name", member.name);
 			t.putInt("color", member.color);
-			t.putInt("allowed", member.allowed == null ? -1 : member.allowed ? 1 : 0);
+			t.putInt("allowed", member.allowed == null ? -1 : !member.allowed ? 0 : member.viewer ? 2 : 1);
 			t.putBoolean("admin", admin(server, new NameAndId(id, member.name)));
 			players.add(t);
 		});

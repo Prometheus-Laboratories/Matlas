@@ -101,8 +101,9 @@ final class AdminScreen extends Screen {
 	private Button permission(CompoundTag member, boolean byDefault) {
 		int allowed = member.getIntOr("allowed", -1);
 		boolean admin = member.getBooleanOr("admin", false);
-		String key = admin ? "massif.admin.is_admin" : allowed == 1 ? "massif.admin.allowed" : allowed == 0 ? "massif.admin.denied" : byDefault ? "massif.admin.as_default.allowed" : "massif.admin.as_default.denied";
-		Button b = Button.builder(Component.translatable(key), e -> permit(member.getStringOr("id", ""), allowed < 0 ? 1 : allowed == 1 ? 0 : -1)).build();
+		String key = admin ? "massif.admin.is_admin" : allowed == 1 ? "massif.admin.allowed" : allowed == 2 ? "massif.admin.viewer" : allowed == 0 ? "massif.admin.denied" : byDefault ? "massif.admin.as_default.allowed" : "massif.admin.as_default.denied";
+		// Default, allowed, viewer, denied, then default again.
+		Button b = Button.builder(Component.translatable(key), e -> permit(member.getStringOr("id", ""), allowed < 0 ? 1 : allowed == 1 ? 2 : allowed == 2 ? 0 : -1)).build();
 		b.active = !admin;
 		return b;
 	}

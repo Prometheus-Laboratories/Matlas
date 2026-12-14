@@ -248,6 +248,15 @@ pub fn follow_receiving(dir: &Path, progress: &Progress) -> bool {
     false
 }
 
+/// The player's place on the game's server: their role (`owner` for an
+/// admin, `editor`, `viewer`), and whether others play there (a server,
+/// or a world opened to LAN), where sessions go through the game.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct Standing {
+    pub role: String,
+    pub multiplayer: bool,
+}
+
 /// Unsaid for longer than this, the game's Live collab is off.
 const LIVE_ALIVE: Duration = Duration::from_secs(5);
 
@@ -516,6 +525,12 @@ impl Link {
 
     /// Asks the game to send its player to the column at `x`, `z`
     /// (`teleport.json`, which the game takes and removes).
+    /// What the game's server says of the player (`standing.json`, which
+    /// the game writes as it learns it): none before it has.
+    pub fn standing(&self) -> Option<Standing> {
+        serde_json::from_slice(&std::fs::read(self.dir().join("standing.json")).ok()?).ok()
+    }
+
     pub fn teleport(&self, x: i32, z: i32) {
         // shortcut: a failed write (the game's folder gone) is not said; the menu item would simply do nothing.
         let _ = massif_core::atomic::write(&self.dir().join("teleport.json"), format!(r#"{{"x": {x}, "z": {z}}}"#).as_bytes(), false);

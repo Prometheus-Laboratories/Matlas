@@ -17,6 +17,37 @@ Everything happens in the **Versions** panel (under World in an area's list
 of editors). This is a beta: the files and the steps may still change
 before Massif 1.1.
 
+## Live, together
+
+**File ▸ Work Together…** puts several Massifs on one map at the same time,
+each person's strokes showing in the others' maps as they are made.
+
+- **Without a Minecraft server** (a map of your own, or a singleplayer world
+  linked to the game): **Start hosting** opens a port on your computer
+  (47150 unless you pick another) and makes two invite links, one for
+  **editors** and one for **viewers**. Send one on Discord or anywhere:
+  the other person pastes it under **Join a map** (Discord does not make
+  `massif://` links clickable; elsewhere a click on one opens Massif on it).
+  They get your whole map as it is, then everything drawn. On the same
+  network the links work as they are; across the internet, forward the port
+  on your router or use a VPN such as Tailscale, and type its address in
+  **Address**. **New links** stops the old ones letting anyone in. In the
+  game, `/massif invite` shows your link, to click and copy.
+- **On a Minecraft server, or a world opened to LAN**, the session goes
+  through the game (see [Live in Minecraft](minecraft-link.md)): an admin
+  types `/massif invite <player>` (or `/massif invite <player> viewer`),
+  the player clicks **[Join]** in their chat, which turns on Live collab.
+
+Roles: the host (on a server, its admins) is the **owner**: they give each
+person a role and can remove them. An **editor** draws; a **viewer** watches,
+their map read-only. Everyone sees the others where they look: on the 2D map,
+a sphere in their colour with their name, and the outline of what their map
+shows (a wedge for a 3D view); in the 3D views, the sphere where their camera
+is, their name over it, and their map's outline on the land. Undo takes back
+your own strokes only. Everyone needs the same version of Massif. What goes
+between Massifs is the land's tiles, as with Live collab in the game: not
+the map's settings, sculpted chunks, caves or structures.
+
 ## Versions
 
 A map's save points are its **versions** (see [Save points](guide.md#save-points)).

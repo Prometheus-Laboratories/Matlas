@@ -42,6 +42,10 @@ The G screen can also be typed in the chat:
 | `/massif color 4fa3ff` | your colour |
 | `/massif option open on`, `off` and `option import on`, `off` | the Options |
 | `/massif path C:\...\massif.exe` | where Massif is |
+| `/massif collab on`, `off` | Live collab |
+| `/massif invite <player>`, `<player> viewer` | admins: lets a player in, to edit or to watch, and asks them in their chat to join |
+| `/massif invite` | Massif's invite link, when it hosts the map (File ▸ Work Together…) |
+| `/massif admin viewer <player>` | lets a player in to watch only |
 | `/massif admin` | the admins' screen |
 | `/massif admin allow`, `deny`, `default <player>` | who may link |
 | `/massif admin newcomers allow`, `deny` | the players not decided for |

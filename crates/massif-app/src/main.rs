@@ -3,6 +3,7 @@
 
 #[macro_use]
 mod i18n;
+mod team;
 mod workshop;
 mod asset_sections;
 mod asset_library;

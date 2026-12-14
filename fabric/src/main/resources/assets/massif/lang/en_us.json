@@ -1,4 +1,13 @@
 {
+	"massif.admin.viewer": "Viewer",
+	"massif.invite.offline": "%s is not online.",
+	"massif.invite.sent": "Invited %s to edit with Massif.",
+	"massif.invite.sent_viewer": "Invited %s to watch in Massif.",
+	"massif.invite.join": "[Join]",
+	"massif.invite.got": "%s invites you to edit this world with Massif. %s",
+	"massif.invite.got_viewer": "%s invites you to watch this world being edited in Massif. %s",
+	"massif.invite.link": "Massif's invite link (click to copy): %s",
+	"massif.invite.no_link": "No invite link: host the map in Massif first (File ▸ Work Together…), or name a player on a server.",
 	"massif.command.nothing": "Nothing to do there right now.",
 	"massif.command.color": "A colour is six hex digits, such as 4fa3ff.",
 	"key.category.massif.massif": "Massif",

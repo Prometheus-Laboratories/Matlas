@@ -81,6 +81,10 @@ pub fn register() {
     set(r"Software\Classes\Massif.Map", None, "Massif map");
     set(r"Software\Classes\Massif.Map\DefaultIcon", None, &format!("\"{exe}\",0"));
     set(r"Software\Classes\Massif.Map\shell\open\command", None, &format!("\"{exe}\" \"%1\""));
+    // Invite links (see `team`): a click on one opens Massif on it.
+    set(r"Software\Classes\massif", None, "URL:Massif invite");
+    set(r"Software\Classes\massif", Some("URL Protocol"), "");
+    set(r"Software\Classes\massif\shell\open\command", None, &format!("\"{exe}\" \"%1\""));
     set(r"Software\Classes\.massifpack", None, "Massif.Pack");
     set(r"Software\Classes\.massifpack", Some("Content Type"), "application/x-massif-pack");
     set(r"Software\Classes\Massif.Pack", None, "Massif pack");

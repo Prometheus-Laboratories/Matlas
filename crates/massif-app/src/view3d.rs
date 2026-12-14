@@ -5403,6 +5403,8 @@ pub struct View3d {
     /// The linked game's players, drawn over the land (set every frame, see
     /// `game_players`).
     pub players: Option<std::sync::Arc<crate::game_players::Shown>>,
+    /// The others at work on the map (see `team`).
+    pub peers: std::sync::Arc<Vec<crate::team::Peer>>,
     /// The linked game's time and weather, which the view follows (set every
     /// frame, see `game_events`).
     pub events: Option<crate::game_events::Events>,
@@ -5664,6 +5666,7 @@ impl Default for View3d {
             water: true,
             annotations: true,
             players: None,
+            peers: Default::default(),
             events: None,
             camera: Camera::default(),
             renderer: None,
@@ -7787,6 +7790,13 @@ impl View3d {
         if let Some(shown) = &self.players {
             let m = Mat4::from_cols_array_2d(&globals.view_proj);
             crate::game_players::draw_3d(&painter, shown, eye, response.hover_pos(), |p| {
+                let v = m * Vec4::new((p[0] - origin.0 as f64) as f32, p[1] as f32, (p[2] - origin.1 as f64) as f32, 1.0);
+                (v.w > 0.1).then(|| pos2(rect.center().x + v.x / v.w * rect.width() * 0.5, rect.center().y - v.y / v.w * rect.height() * 0.5))
+            });
+        }
+        if !self.peers.is_empty() {
+            let m = Mat4::from_cols_array_2d(&globals.view_proj);
+            crate::team::draw_3d(&painter, &self.peers, eye, |p| {
                 let v = m * Vec4::new((p[0] - origin.0 as f64) as f32, p[1] as f32, (p[2] - origin.1 as f64) as f32, 1.0);
                 (v.w > 0.1).then(|| pos2(rect.center().x + v.x / v.w * rect.width() * 0.5, rect.center().y - v.y / v.w * rect.height() * 0.5))
             });

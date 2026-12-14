@@ -69,7 +69,7 @@ public final class Bridge {
 	enum Mode { LIVE, PREVIEW }
 
 	/** What the server says of the player: whether they may link, are an admin, their colour, and how many of their changes they can undo and redo. */
-	record Standing(boolean allowed, boolean admin, int color, int undos, int redos) {}
+	record Standing(boolean allowed, boolean admin, boolean viewer, int color, int undos, int redos) {}
 
 	/** What changed, outlined for a while in the colour of whoever changed it. */
 	record Flash(List<AABB> boxes, int color, long until) {}
@@ -247,7 +247,8 @@ public final class Bridge {
 	static void fromServer(Minecraft mc, CompoundTag m) {
 		switch (m.getStringOr("op", "")) {
 			case "state" -> {
-				standing = new Standing(m.getBooleanOr("allowed", false), m.getBooleanOr("admin", false), m.getIntOr("color", 0xFFFFFF), m.getIntOr("undos", 0), m.getIntOr("redos", 0));
+				standing = new Standing(m.getBooleanOr("allowed", false), m.getBooleanOr("admin", false), m.getBooleanOr("viewer", false), m.getIntOr("color", 0xFFFFFF), m.getIntOr("undos", 0), m.getIntOr("redos", 0));
+				writeStanding(mc);
 				if (current != null && !standing.allowed()) current.asking = false;
 				Component said = m.get("said") == null ? null : ComponentSerialization.CODEC.parse(NbtOps.INSTANCE, m.get("said")).result().orElse(null);
 				if (said == null) return;
@@ -280,6 +281,11 @@ public final class Bridge {
 				s.name = m.getStringOr("name", "");
 				s.color = m.getIntOr("color", 0xFFFFFF);
 				s.time = System.currentTimeMillis();
+			}
+			case "invited" -> {
+				if (mc.player == null) break;
+				Component join = Component.translatable("massif.invite.join").withStyle(s -> s.withColor(0x55FF55).withUnderlined(true).withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/massif collab on")));
+				mc.player.sendSystemMessage(Component.translatable(m.getBooleanOr("viewer", false) ? "massif.invite.got_viewer" : "massif.invite.got", m.getStringOr("by", ""), join));
 			}
 			case "flash" -> flashes.add(new Flash(boxes(m.getIntArray("boxes").orElse(new int[0])), m.getIntOr("color", 0xFFFFFF), System.currentTimeMillis() + FLASH));
 			case "admin" -> {
@@ -523,6 +529,7 @@ public final class Bridge {
 		tell(view);
 		tellEvents(mc);
 		tellLive();
+		tellPeers();
 		int[] to = link.teleport();
 		if (to != null) {
 			CompoundTag tp = Net.op("teleport");
@@ -557,6 +564,49 @@ public final class Bridge {
 		eventsAt = now;
 		try {
 			link.events(mc.level.getDefaultClockTime() % 24000, mc.level.getRainLevel(1), mc.level.getThunderLevel(1));
+		} catch (IOException e) {
+			fail(e);
+		}
+	}
+
+	/**
+	 * For Massif: the player's role on the server ({@code owner} for an admin, {@code editor}, {@code viewer}) and
+	 * whether others play here (a server, or a world opened to LAN), where sessions go through the game.
+	 */
+	private static void writeStanding(Minecraft mc) {
+		if (standing == null) return;
+		IntegratedServer server = mc.getSingleplayerServer();
+		com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+		o.addProperty("role", standing.admin() ? "owner" : standing.viewer() ? "viewer" : "editor");
+		o.addProperty("multiplayer", server == null || server.isPublished());
+		try {
+			Path dir = mc.gameDirectory.toPath().resolve("massif-link");
+			Files.createDirectories(dir);
+			Link.writeWhole(dir.resolve("standing.json"), o.toString());
+		} catch (IOException e) {
+			LOG.warn("Massif: standing not written", e);
+		}
+	}
+
+	/** The others' Massifs as the server relays them ({@link #seen}), for Massif to draw, five times a second. */
+	private long peersAt;
+
+	private void tellPeers() {
+		long now = System.currentTimeMillis();
+		if (now - peersAt < 200) return;
+		peersAt = now;
+		com.google.gson.JsonArray all = new com.google.gson.JsonArray();
+		for (Seen s : seen.values()) {
+			if (s.view == null) continue;
+			com.google.gson.JsonObject view = new com.google.gson.Gson().toJsonTree(s.view).getAsJsonObject();
+			com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+			o.addProperty("name", s.name);
+			o.addProperty("color", s.color);
+			o.add("view", view);
+			all.add(o);
+		}
+		try {
+			Link.writeWhole(link.dir.resolve("peers.json"), all.toString());
 		} catch (IOException e) {
 			fail(e);
 		}

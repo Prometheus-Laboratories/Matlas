@@ -1,4 +1,13 @@
 {
+	"massif.admin.viewer": "Spectateur",
+	"massif.invite.offline": "%s n’est pas connecté.",
+	"massif.invite.sent": "%s est invité à modifier avec Massif.",
+	"massif.invite.sent_viewer": "%s est invité à regarder dans Massif.",
+	"massif.invite.join": "[Rejoindre]",
+	"massif.invite.got": "%s t’invite à modifier ce monde avec Massif. %s",
+	"massif.invite.got_viewer": "%s t’invite à regarder ce monde être modifié dans Massif. %s",
+	"massif.invite.link": "Lien d’invitation de Massif (clique pour le copier) : %s",
+	"massif.invite.no_link": "Pas de lien d’invitation : héberge d’abord la carte dans Massif (Fichier ▸ Travailler ensemble…), ou nomme un joueur sur un serveur.",
 	"massif.command.nothing": "Rien à faire ici pour le moment.",
 	"massif.command.color": "Une couleur s’écrit avec six chiffres hexadécimaux, par exemple 4fa3ff.",
 	"key.category.massif.massif": "Massif",
