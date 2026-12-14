@@ -1,0 +1,24 @@
+// -Pselftest, the same for every loader and version: runServer tries the mod's server side by itself (see SelfTest)
+// in a world made anew, then runClient opens that world, asks it for its land, and quits.
+if (project.hasProperty('selftest')) {
+	tasks.withType(JavaExec).matching { it.name in ['runServer', 'runClient'] }.configureEach { task ->
+		def server = task.name == 'runServer'
+		def dir = layout.projectDirectory.dir(server ? 'run-selftest' : 'run-selftest-client').asFile
+		task.systemProperty 'massif.selftest', 'true'
+		if (!server) task.args '--quickPlaySingleplayer', 'selftest'
+		task.doFirst {
+			def world = layout.projectDirectory.dir('run-selftest/world').asFile
+			if (server) project.delete(world)
+			else {
+				if (!world.isDirectory()) throw new GradleException('Run runServer -Pselftest first: the game opens the world it leaves.')
+				project.delete(new File(dir, 'saves/selftest'))
+				project.copy { from world; into new File(dir, 'saves/selftest'); exclude 'session.lock' }
+			}
+			dir.mkdirs()
+			if (server) {
+				new File(dir, 'eula.txt').text = 'eula=true\n'
+				new File(dir, 'server.properties').text = 'level-type=minecraft\\:flat\nonline-mode=false\nserver-port=0\npause-when-empty-seconds=-1\n'
+			}
+		}
+	}
+}

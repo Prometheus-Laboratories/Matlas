@@ -246,6 +246,7 @@ public final class Bridge {
 
 	/** What the server says (see {@link MassifServer}), on the game's thread. */
 	static void fromServer(Minecraft mc, CompoundTag m) {
+		if (SelfTest.ON) SelfTest.heard(mc, m);
 		switch (m.getStringOr("op", "")) {
 			case "state" -> {
 				standing = new Standing(m.getBooleanOr("allowed", false), m.getBooleanOr("admin", false), m.getIntOr("color", 0xFFFFFF), m.getIntOr("undos", 0), m.getIntOr("redos", 0));

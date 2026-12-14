@@ -1,6 +1,7 @@
 package massif.mod;
 
 import com.mojang.authlib.GameProfile;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
@@ -27,7 +28,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
- * {@code -Dmassif.selftest}: a server tries the mod's server side by itself, on any version and loader, then stops.
+ * {@code -Dmassif.selftest}: the game asks a server for its land ({@link #client}); and a server tries the mod's server side by itself, on any version and loader, then stops.
  * A player nobody plays sends what a game sends (refused, then as an operator the land, a change written, undone and
  * redone, Sync, a player denied) and what the server answers is checked. The log says PASSED, or what failed and
  * the server ends with status 1.
@@ -44,7 +45,34 @@ final class SelfTest {
 	private static final List<CompoundTag> heard = new ArrayList<>();
 	private static int at, waited;
 
+	private static boolean asked;
+
 	private SelfTest() {}
+
+	/**
+	 * In the game, in the world the server's self-test left: the land is asked for and must come back, over the
+	 * loader's own network. The message asked with is made large, so that both ways carry one too big for a packet.
+	 */
+	static void client(Minecraft mc) {
+		if (!mc.isGameLoadFinished()) return;
+		if (++waited > PATIENCE * 2) {
+			MassifServer.LOG.error("Massif selftest: CLIENT FAILED, {}", asked ? "no land came" : "no world with the mod was joined");
+			Runtime.getRuntime().halt(1);
+		}
+		if (mc.player == null || asked || !Net.served.getAsBoolean()) return;
+		CompoundTag m = Net.op("area");
+		m.putByteArray("padding", new byte[100_000]);
+		Net.toServer.accept(new Net.ToServer(m));
+		asked = true;
+	}
+
+	static void heard(Minecraft mc, CompoundTag m) {
+		if (!asked || !m.getStringOr("op", "").equals("chunks") || m.getListOrEmpty("chunks").isEmpty()) return;
+		MassifServer.LOG.info("Massif selftest: CLIENT PASSED, {} chunks came", m.getListOrEmpty("chunks").size());
+		asked = false;
+		waited = Integer.MIN_VALUE;
+		mc.stop();
+	}
 
 	static void tick(MinecraftServer server) {
 		if (at < 0) return;

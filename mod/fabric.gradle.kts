@@ -32,7 +32,7 @@ tasks.named<JavaExec>("runClient") {
 }
 
 sourceSets.main {
-	java.exclude("massif/mod/NeoForge*.java", "massif/mod/Forge*.java")
+	java.exclude("massif/mod/NeoForge*.java", "massif/mod/Forge*.java", "massif/mod/mixin/Forge*.java")
 }
 
 dependencies {
@@ -52,7 +52,7 @@ tasks.test {
 }
 
 tasks.processResources {
-	exclude("META-INF/neoforge.mods.toml")
+	exclude("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "massif.forge.mixins.json", "pack.mcmeta")
 	val version = project.version
 	inputs.property("version", version)
 	filesMatching("fabric.mod.json") {
@@ -70,27 +70,11 @@ java {
 	targetCompatibility = JavaVersion.VERSION_25
 }
 
-// runSelftest: a server that tries the mod's server side by itself (see SelfTest), in a world made anew.
-loom {
+// Loom sets a run's folder itself: -Pselftest's are told here (see selftest.gradle).
+if (project.hasProperty("selftest")) loom {
 	runs {
-		register("selftestClient") {
-			client()
-			property("massif.selftest", "true")
-			runDir = "run-selftest-client"
-		}
-		register("selftest") {
-			server()
-			property("massif.selftest", "true")
-			runDir = "run-selftest"
-		}
+		named("client") { runDir = "run-selftest-client" }
+		named("server") { runDir = "run-selftest" }
 	}
 }
-tasks.named<JavaExec>("runSelftest") {
-	val dir = layout.projectDirectory.dir("run-selftest").asFile
-	doFirst {
-		dir.resolve("world").deleteRecursively()
-		dir.mkdirs()
-		dir.resolve("eula.txt").writeText("eula=true\n")
-		dir.resolve("server.properties").writeText("level-type=minecraft\\:flat\nonline-mode=false\nserver-port=0\npause-when-empty-seconds=-1\n")
-	}
-}
+apply(from = rootProject.file("selftest.gradle"))

@@ -1,0 +1,9 @@
+{
+	"required": true,
+	"package": "massif.mod.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": ["ForgeLevelRendererMixin"],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

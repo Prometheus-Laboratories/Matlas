@@ -446,7 +446,7 @@ public final class MassifServer {
 		ticks++;
 		Map<ResourceKey<Level>, Map<Long, UUID>> changed = new HashMap<>(changes);
 		changes.clear();
-		if (SelfTest.ON) SelfTest.tick(server);
+		if (SelfTest.ON && server.isDedicatedServer()) SelfTest.tick(server);
 		for (ServerPlayer p : online.apply(server)) {
 			Session s = session(p);
 			if (s == null) continue;
