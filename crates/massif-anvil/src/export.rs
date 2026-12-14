@@ -482,6 +482,7 @@ fn height_pack(dir: &Path, target: &Target, min_y: i32, max_y: i32) -> io::Resul
 pub fn overworld_type(target: &Target, bottom: i32, height: i32) -> String {
     // From 1.21.11 and 26.1 on, the game's own file, its limits changed.
     let own = match target.data_version {
+        5136.. => Some(include_str!("dimension_type/overworld-26.4.json")),
         5023.. => Some(include_str!("dimension_type/overworld-26.3.json")),
         4786.. => Some(include_str!("dimension_type/overworld-26.1.json")),
         4671.. => Some(include_str!("dimension_type/overworld-1.21.11.json")),
