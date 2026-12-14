@@ -11,8 +11,8 @@
 	"environment": "*",
 	"mixins": ["massif.mixins.json"],
 	"entrypoints": {
-		"main": ["massif.mod.MassifServer"],
-		"client": ["massif.mod.MassifClient"]
+		"main": ["massif.mod.FabricMod"],
+		"client": ["massif.mod.FabricClient"]
 	},
 	"depends": {
 		"fabricloader": ">=0.20.1",

@@ -1,8 +1,10 @@
 package massif.mod;
 
+import java.util.function.Predicate;
+import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.BiConsumer;
 import io.netty.buffer.ByteBuf;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.network.FriendlyByteBuf;
@@ -15,7 +17,7 @@ import net.minecraft.server.level.ServerPlayer;
 /**
  * What the game and the server say to each other about Massif, in singleplayer as on a dedicated server: a
  * message each way, its {@code op} naming what it is (see {@link MassifServer} for the server's, {@code Bridge}
- * for the game's). Fabric splits the large ones, land sent to Massif or a change coming back.
+ * for the game's). The loader's entry points register them, set how they travel, and split the large ones, land sent to Massif or a change coming back.
  */
 final class Net {
 	/** The most a message weighs: a player's change is sent in parts below it ({@code Bridge.PART} blocks each). */
@@ -42,12 +44,13 @@ final class Net {
 		}
 	}
 
-	private Net() {}
+	// The loader's, set by its entry points; the last two by the client's.
+	static Predicate<ServerPlayer> modded;
+	static BiConsumer<ServerPlayer, ToClient> toClient;
+	static BooleanSupplier served;
+	static Consumer<ToServer> toServer;
 
-	static void register() {
-		PayloadTypeRegistry.serverboundPlay().registerLarge(ToServer.TYPE, ToServer.CODEC, MAX);
-		PayloadTypeRegistry.clientboundPlay().registerLarge(ToClient.TYPE, ToClient.CODEC, MAX);
-	}
+	private Net() {}
 
 	static CompoundTag op(String op) {
 		CompoundTag m = new CompoundTag();
@@ -57,6 +60,6 @@ final class Net {
 
 	/** To a player whose game has Massif's mod; nothing to one without it. */
 	static void send(ServerPlayer player, CompoundTag m) {
-		if (ServerPlayNetworking.canSend(player, ToClient.TYPE)) ServerPlayNetworking.send(player, new ToClient(m));
+		if (modded.test(player)) toClient.accept(player, new ToClient(m));
 	}
 }

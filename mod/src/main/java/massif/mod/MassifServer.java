@@ -22,11 +22,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
-import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
@@ -71,7 +66,7 @@ import org.slf4j.LoggerFactory;
  * {@code height} (an admin's Massif's height). What it answers: {@code chunks}, {@code state} (the player's standing, and what
  * just happened), {@code flash} (what changed, outlined), {@code eye} (where another player's Massif looks) and {@code admin}.
  */
-public final class MassifServer implements ModInitializer {
+public final class MassifServer {
 	private static final Logger LOG = LoggerFactory.getLogger("massif");
 	/** Chunks sent each side of the player's: 33 × 33 chunks, 528 blocks a side. */
 	static final int RADIUS = 16;
@@ -145,21 +140,18 @@ public final class MassifServer implements ModInitializer {
 		}
 	}
 
-	@Override
-	public void onInitialize() {
-		Net.register();
-		ServerLifecycleEvents.SERVER_STARTED.register(server -> journal = Journal.load(server.getWorldPath(LevelResource.ROOT).resolve("massif")));
-		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-			journal = null;
-			Journal.flush();
-		});
-		ServerTickEvents.END_SERVER_TICK.register(MassifServer::heartbeat);
-		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> state(handler.player, null));
-		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-			eye(handler.player, new int[0]);
-			after(handler.player, () -> commit(handler.player));
-		});
-		ServerPlayNetworking.registerGlobalReceiver(Net.ToServer.TYPE, (m, ctx) -> receive(ctx.player(), m.body()));
+	static void started(MinecraftServer server) {
+		journal = Journal.load(server.getWorldPath(LevelResource.ROOT).resolve("massif"));
+	}
+
+	static void stopped() {
+		journal = null;
+		Journal.flush();
+	}
+
+	static void left(ServerPlayer player) {
+		eye(player, new int[0]);
+		after(player, () -> commit(player));
 	}
 
 	static boolean admin(MinecraftServer server, NameAndId player) {
@@ -217,7 +209,7 @@ public final class MassifServer implements ModInitializer {
 
 	/** What the player's game shows: whether they may link, are an admin, their colour, what they can undo and redo, and what just happened. */
 	static void state(ServerPlayer p, Component said) {
-		if (journal == null || !ServerPlayNetworking.canSend(p, Net.ToClient.TYPE)) return;
+		if (journal == null || !Net.modded.test(p)) return;
 		boolean admin = admin(p.level().getServer(), p.nameAndId());
 		int[] undos = journal.undos(p.getUUID());
 		CompoundTag m = Net.op("state");
@@ -445,7 +437,7 @@ public final class MassifServer implements ModInitializer {
 	 * the world holds them now; but those only their own Massif changed, which it has already. At most its limit of
 	 * chunks every 5 s, and no sooner than its interval: the others wait, none is left out.
 	 */
-	private static void heartbeat(MinecraftServer server) {
+	static void heartbeat(MinecraftServer server) {
 		// No tick runs now: a tick cut short by an error does not leave the world's changes ignored.
 		natural = 0;
 		ticks++;

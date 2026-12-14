@@ -1,5 +1,8 @@
 package massif.mod;
 
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import com.mojang.blaze3d.vertex.PoseStack;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.ProcessBuilder.Redirect;
@@ -14,8 +17,6 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -195,7 +196,7 @@ public final class Bridge {
 	static Bridge here(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		if (player == null) return null;
-		if (!ClientPlayNetworking.canSend(Net.ToServer.TYPE)) {
+		if (!Net.served.getAsBoolean()) {
 			player.sendOverlayMessage(Component.translatable("massif.no_server"));
 			return null;
 		}
@@ -215,7 +216,7 @@ public final class Bridge {
 	}
 
 	static void toServer(CompoundTag m) {
-		if (ClientPlayNetworking.canSend(Net.ToServer.TYPE)) ClientPlayNetworking.send(new Net.ToServer(m));
+		if (Net.served.getAsBoolean()) Net.toServer.accept(new Net.ToServer(m));
 	}
 
 	/** Asks the server for the land around the player, for Massif; the server says if the player may not. */
@@ -483,10 +484,10 @@ public final class Bridge {
 	}
 
 	/** The eyes, each frame: the other players', and one's own while linked. */
-	static void eyes(Minecraft mc, LevelRenderContext context) {
+	static void eyes(Minecraft mc, Vec3 cam, PoseStack pose, SubmitNodeCollector nodes) {
 		if (mc.level == null) return;
-		seen.values().forEach(s -> s.eye.draw(mc, context));
-		if (current != null && current.request != null) current.eye.draw(mc, context);
+		seen.values().forEach(s -> s.eye.draw(mc, cam, pose, nodes));
+		if (current != null && current.request != null) current.eye.draw(mc, cam, pose, nodes);
 	}
 
 	static void tickAll(Minecraft mc) {

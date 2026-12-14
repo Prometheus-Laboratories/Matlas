@@ -1,10 +1,10 @@
 package massif.mod;
 
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.ArrayList;
 import java.util.List;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -48,7 +48,7 @@ final class Eye {
 		if (view == null) eye = look = middle = null;
 	}
 
-	void draw(Minecraft mc, LevelRenderContext context) {
+	void draw(Minecraft mc, Vec3 cam, PoseStack pose, SubmitNodeCollector nodes) {
 		if (view == null || mc.level == null) return;
 		// Glides half the way in a twentieth of a second, however fast the frames come.
 		long now = System.nanoTime();
@@ -60,7 +60,6 @@ final class Eye {
 		if (view.center() == null) middle = null;
 		else middle = middle == null ? at(view.center()) : middle.lerp(at(view.center()), step);
 
-		Vec3 cam = context.levelState().cameraRenderState.pos;
 		double away = cam.distanceTo(eye);
 		boolean afar = away > FAR;
 		// In the player's colour, which outlines their changes for everyone.
@@ -78,7 +77,7 @@ final class Eye {
 			List<Quad> quads = new ArrayList<>();
 			ball(quads, cam, color, side, up, ahead);
 			face(quads, cam, side, up, ahead);
-			submit(context, quads);
+			submit(pose, nodes, quads);
 		}
 		ring(mc.level, line);
 		// Where it looks.
@@ -201,9 +200,8 @@ final class Eye {
 	}
 
 	/** Drawn as mobs are, so that it is hidden by what stands before it and hides what is behind. */
-	private static void submit(LevelRenderContext context, List<Quad> quads) {
-		PoseStack pose = context.poseStack();
-		context.submitNodeCollector().submitCustomGeometry(pose, RenderTypes.entitySolid(WHITE), (at, out) -> {
+	private static void submit(PoseStack pose, SubmitNodeCollector nodes, List<Quad> quads) {
+		nodes.submitCustomGeometry(pose, RenderTypes.entitySolid(WHITE), (at, out) -> {
 			for (Quad q : quads) {
 				vertex(at, out, q.a(), q.color());
 				vertex(at, out, q.b(), q.color());
