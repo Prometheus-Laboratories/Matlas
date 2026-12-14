@@ -1,4 +1,3 @@
-//? if fabric {
 package massif.mod;
 
 import net.fabricmc.api.ModInitializer;
@@ -24,4 +23,3 @@ public class FabricMod implements ModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(Net.ToServer.TYPE, (m, ctx) -> MassifServer.receive(ctx.player(), m.body()));
 	}
 }
-//?}

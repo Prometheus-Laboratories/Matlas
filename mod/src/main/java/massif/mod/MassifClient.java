@@ -14,6 +14,11 @@ public class MassifClient {
 	static final KeyMapping IMPORT_WORLD = new KeyMapping("key.massif.import_world", InputConstants.UNKNOWN.getValue(), KEYS);
 
 	static void tick(Minecraft mc) {
+		// runSelftestClient: the game loaded with the mod in it is all that run asks.
+		if (SelfTest.ON && mc.isGameLoadFinished()) {
+			MassifServer.LOG.info("Massif selftest: CLIENT LOADED");
+			mc.stop();
+		}
 		while (GOD_VIEW.consumeClick()) Bridge.open(mc);
 		while (IMPORT_AREA.consumeClick()) Bridge.importKey(mc, false);
 		while (IMPORT_WORLD.consumeClick()) Bridge.importKey(mc, true);

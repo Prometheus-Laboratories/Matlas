@@ -2,4 +2,4 @@
 build/
 run/
 logs/
-run-selftest/
+run-selftest*/

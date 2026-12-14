@@ -1,0 +1,18 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "GPL-3.0-or-later"
+issueTrackerURL = "https://github.com/M-U-C-K-A/Massif"
+
+[[mods]]
+modId = "massif"
+version = "${version}"
+displayName = "Massif"
+description = "Links the world you play with Massif, in singleplayer or on a server with this mod: press G, Massif opens on the land around you, and what you change there comes into the world as you make it, outlined in your colour. Admins choose who may link, and undo or redo any change from the build log."
+
+[[mixins]]
+config = "massif.mixins.json"
+
+[[dependencies.massif]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraft}]"

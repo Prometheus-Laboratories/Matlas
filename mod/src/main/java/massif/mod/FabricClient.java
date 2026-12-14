@@ -1,4 +1,3 @@
-//? if fabric {
 package massif.mod;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -28,4 +27,3 @@ public class FabricClient implements ClientModInitializer {
 		LevelRenderEvents.BEFORE_GIZMOS.register(context -> Bridge.eyes(Minecraft.getInstance(), context.levelState().cameraRenderState.pos, context.poseStack(), context.submitNodeCollector()));
 	}
 }
-//?}

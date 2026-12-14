@@ -31,6 +31,10 @@ tasks.named<JavaExec>("runClient") {
 	environment("MASSIF_EXE", rootProject.file("../target/debug/massif$exe").absolutePath)
 }
 
+sourceSets.main {
+	java.exclude("massif/mod/NeoForge*.java", "massif/mod/Forge*.java")
+}
+
 dependencies {
 	"minecraft"("com.mojang:minecraft:$minecraft")
 	implementation("net.fabricmc:fabric-loader:${property("loader_version")}")
@@ -48,6 +52,7 @@ tasks.test {
 }
 
 tasks.processResources {
+	exclude("META-INF/neoforge.mods.toml")
 	val version = project.version
 	inputs.property("version", version)
 	filesMatching("fabric.mod.json") {
@@ -68,6 +73,11 @@ java {
 // runSelftest: a server that tries the mod's server side by itself (see SelfTest), in a world made anew.
 loom {
 	runs {
+		register("selftestClient") {
+			client()
+			property("massif.selftest", "true")
+			runDir = "run-selftest-client"
+		}
 		register("selftest") {
 			server()
 			property("massif.selftest", "true")
