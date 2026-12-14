@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -67,7 +68,7 @@ import org.slf4j.LoggerFactory;
  * just happened), {@code flash} (what changed, outlined), {@code eye} (where another player's Massif looks) and {@code admin}.
  */
 public final class MassifServer {
-	private static final Logger LOG = LoggerFactory.getLogger("massif");
+	static final Logger LOG = LoggerFactory.getLogger("massif");
 	/** Chunks sent each side of the player's: 33 × 33 chunks, 528 blocks a side. */
 	static final int RADIUS = 16;
 	/** Chunks sent at most for the whole world, the nearest to the player first: 128 × 128 chunks, 2,048 blocks a side. */
@@ -78,6 +79,8 @@ public final class MassifServer {
 	/** Chunks sent per message: the game asks for the next ones as each comes in. */
 	private static final int BATCH = 32;
 	static Journal journal;
+	/** Who Sync sends to: those connected, or the self-test's own player. */
+	static Function<MinecraftServer, List<ServerPlayer>> online = server -> server.getPlayerList().getPlayers();
 	/** Each player's link. Kept while the game runs, so that a singleplayer world rejoined for a new height keeps it. */
 	private static final Map<UUID, Session> sessions = new HashMap<>();
 
@@ -443,7 +446,8 @@ public final class MassifServer {
 		ticks++;
 		Map<ResourceKey<Level>, Map<Long, UUID>> changed = new HashMap<>(changes);
 		changes.clear();
-		for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+		if (SelfTest.ON) SelfTest.tick(server);
+		for (ServerPlayer p : online.apply(server)) {
 			Session s = session(p);
 			if (s == null) continue;
 			if (!s.sync) {

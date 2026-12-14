@@ -64,3 +64,23 @@ java {
 	sourceCompatibility = JavaVersion.VERSION_25
 	targetCompatibility = JavaVersion.VERSION_25
 }
+
+// runSelftest: a server that tries the mod's server side by itself (see SelfTest), in a world made anew.
+loom {
+	runs {
+		register("selftest") {
+			server()
+			property("massif.selftest", "true")
+			runDir = "run-selftest"
+		}
+	}
+}
+tasks.named<JavaExec>("runSelftest") {
+	val dir = layout.projectDirectory.dir("run-selftest").asFile
+	doFirst {
+		dir.resolve("world").deleteRecursively()
+		dir.mkdirs()
+		dir.resolve("eula.txt").writeText("eula=true\n")
+		dir.resolve("server.properties").writeText("level-type=minecraft\\:flat\nonline-mode=false\nserver-port=0\npause-when-empty-seconds=-1\n")
+	}
+}
