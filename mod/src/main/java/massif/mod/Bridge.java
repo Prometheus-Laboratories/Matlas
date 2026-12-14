@@ -704,6 +704,8 @@ public final class Bridge {
 
 	void mode(Minecraft mc, Mode to) {
 		mode = to;
+		// An Undo asked of Massif and not answered yet must not have the next send written in Preview.
+		historyMove = false;
 		if (to == Mode.LIVE) applyPreview(mc);
 	}
 
