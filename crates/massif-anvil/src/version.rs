@@ -18,7 +18,7 @@
 //! data version its own, so that the game loads it without upgrading it:
 //! the shape of chunks has not changed since (the keys of 26.3's
 //! `SerializableChunkData` are 1.18's), only the names of blocks and
-//! biomes have. Every block of every release from 1.18.2 to 26.3 is listed
+//! biomes have. Every block of every release from 1.18.2 to 26.4 is listed
 //! with the release that brought it (`blocks.txt`, from the client jars and
 //! the wiki), and so is every biome: a block or a biome the version does not
 //! have becomes the closest it has, and blocks renamed since (grass, chain)
@@ -51,6 +51,7 @@ pub struct Target {
 /// Releases and their data versions, newest first. Versions newer than
 /// these are read from the game itself when it is installed.
 pub const RELEASES: &[(&str, i32)] = &[
+    ("26.4", 5136),
     ("26.3", 5023),
     ("26.2", 4903),
     ("26.1.2", 4790),
@@ -201,6 +202,7 @@ impl Target {
     pub fn pack_format(&self) -> i32 {
         // From the data version on: the format.
         const FORMATS: &[(i32, i32)] = &[
+            (5136, 129),
             (5023, 121),
             (4786, 101),
             (4671, 94),
@@ -396,7 +398,7 @@ impl Target {
 }
 
 /// The newest release whose blocks and biomes are all listed.
-const NEWEST_LISTED: i32 = 5023;
+const NEWEST_LISTED: i32 = 5136;
 
 /// Every block from 1.18.2 on, by its id without `minecraft:`, with the
 /// data version that brought it (0 for those of 1.18.2).
@@ -445,6 +447,7 @@ const NEWER_BIOMES: &[(&str, i32, &str)] = &[
     ("pale_garden", 4189, "minecraft:dark_forest"),
     ("sulfur_caves", 4903, "minecraft:dripstone_caves"),
     ("dappled_forest", 5023, "minecraft:forest"),
+    ("ice_caves", 5136, "minecraft:dripstone_caves"),
 ];
 
 /// Blocks that came after 1.14, the data version that brought them, and
@@ -550,6 +553,32 @@ const NEWER_BLOCKS: &[(&str, i32, &str)] = &[
     ("red_poplar_leaves", 5023, "minecraft:birch_leaves"),
     ("yellow_poplar_leaves", 5023, "minecraft:birch_leaves"),
     ("red_shrub", 5023, "minecraft:dead_bush"),
+    // 26.4
+    ("brittle_ice", 5136, "minecraft:ice"),
+    ("calcite_pillar", 5136, "minecraft:calcite"),
+    ("calcite_slab", 5136, "minecraft:diorite_slab"),
+    ("calcite_stairs", 5136, "minecraft:diorite_stairs"),
+    ("calcite_wall", 5136, "minecraft:diorite_wall"),
+    ("chiseled_packed_ice", 5136, "minecraft:packed_ice"),
+    ("chiseled_soulshale", 5136, "minecraft:soulshale"),
+    ("ice_crystal", 5136, "minecraft:air"),
+    ("icicle", 5136, "minecraft:air"),
+    ("packed_ice_brick_slab", 5136, "minecraft:prismarine_brick_slab"),
+    ("packed_ice_brick_stairs", 5136, "minecraft:prismarine_brick_stairs"),
+    ("packed_ice_brick_wall", 5136, "minecraft:prismarine_wall"),
+    ("packed_ice_bricks", 5136, "minecraft:packed_ice"),
+    ("polished_calcite", 5136, "minecraft:calcite"),
+    ("polished_calcite_brick_slab", 5136, "minecraft:quartz_slab"),
+    ("polished_calcite_brick_stairs", 5136, "minecraft:quartz_stairs"),
+    ("polished_calcite_brick_wall", 5136, "minecraft:diorite_wall"),
+    ("polished_calcite_bricks", 5136, "minecraft:calcite"),
+    ("polished_calcite_slab", 5136, "minecraft:polished_diorite_slab"),
+    ("polished_calcite_stairs", 5136, "minecraft:polished_diorite_stairs"),
+    ("polished_calcite_wall", 5136, "minecraft:diorite_wall"),
+    ("snow_brick_slab", 5136, "minecraft:quartz_slab"),
+    ("snow_brick_stairs", 5136, "minecraft:quartz_stairs"),
+    ("snow_brick_wall", 5136, "minecraft:diorite_wall"),
+    ("snow_bricks", 5136, "minecraft:snow_block"),
 ];
 
 /// The sixteen colours, in the order of their numbers before 1.13.

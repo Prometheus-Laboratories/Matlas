@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "massif",
+	"version": "${version}",
+	"name": "Massif",
+	"description": "Links the world you play with Massif, in singleplayer or on a server with this mod: press G, Massif opens on the land around you, and what you change there comes into the world as you make it, outlined in your colour. Admins choose who may link, and undo or redo any change from the build log.",
+	"license": "GPL-3.0-or-later",
+	"contact": {
+		"sources": "https://github.com/M-U-C-K-A/Massif"
+	},
+	"environment": "*",
+	"mixins": ["massif.mixins.json"],
+	"entrypoints": {
+		"main": ["massif.mod.FabricMod"],
+		"client": ["massif.mod.FabricClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

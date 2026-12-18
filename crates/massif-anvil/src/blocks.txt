@@ -2,7 +2,7 @@
 # "minecraft:". A name alone was in 1.18.2; a name and a number came with the
 # release of that data version. Read from the client jars' block states
 # (assets/minecraft/blockstates: 1.20.1, 1.20.4, 1.21.1, 1.21.5, 1.21.8,
-# 1.21.11, 26.1.2, 26.3); what came between two of them is dated by the
+# 1.21.11, 26.1.2, 26.3, 26.4); what came between two of them is dated by the
 # Minecraft wiki's version pages (1.19, 1.19.3, 1.20, 1.21.4, 1.21.6, 1.21.9,
 # 26.1, 26.2), a block behind an experiment by the release that made it
 # plain. Renamed blocks (grass, chain) are in version.rs.
@@ -143,6 +143,7 @@ brick_slab
 brick_stairs
 brick_wall
 bricks
+brittle_ice 5136
 brown_banner
 brown_bed
 brown_candle
@@ -174,6 +175,10 @@ cactus
 cactus_flower 4325
 cake
 calcite
+calcite_pillar 5136
+calcite_slab 5136
+calcite_stairs 5136
+calcite_wall 5136
 calibrated_sculk_sensor 3463
 campfire
 candle
@@ -211,11 +216,13 @@ chiseled_cinnabar 4903
 chiseled_copper 3953
 chiseled_deepslate
 chiseled_nether_bricks
+chiseled_packed_ice 5136
 chiseled_polished_blackstone
 chiseled_quartz_block
 chiseled_red_sandstone
 chiseled_resin_bricks 4189
 chiseled_sandstone
+chiseled_soulshale 5136
 chiseled_stone_bricks
 chiseled_sulfur 4903
 chiseled_tuff 3953
@@ -505,6 +512,8 @@ horn_coral_block
 horn_coral_fan
 horn_coral_wall_fan
 ice
+ice_crystal 5136
+icicle 5136
 infested_chiseled_stone_bricks
 infested_cobblestone
 infested_cracked_stone_bricks
@@ -748,6 +757,10 @@ oxidized_cut_copper_slab
 oxidized_cut_copper_stairs
 oxidized_lightning_rod 4554
 packed_ice
+packed_ice_brick_slab 5136
+packed_ice_brick_stairs 5136
+packed_ice_brick_wall 5136
+packed_ice_bricks 5136
 packed_mud 3105
 pale_hanging_moss 4189
 pale_moss_block 4189
@@ -817,6 +830,14 @@ polished_blackstone_pressure_plate
 polished_blackstone_slab
 polished_blackstone_stairs
 polished_blackstone_wall
+polished_calcite 5136
+polished_calcite_brick_slab 5136
+polished_calcite_brick_stairs 5136
+polished_calcite_brick_wall 5136
+polished_calcite_bricks 5136
+polished_calcite_slab 5136
+polished_calcite_stairs 5136
+polished_calcite_wall 5136
 polished_cinnabar 4903
 polished_cinnabar_slab 4903
 polished_cinnabar_stairs 4903
@@ -1032,6 +1053,10 @@ smooth_stone_slab
 sniffer_egg 3463
 snow
 snow_block
+snow_brick_slab 5136
+snow_brick_stairs 5136
+snow_brick_wall 5136
+snow_bricks 5136
 soul_campfire
 soul_fire
 soul_lantern
