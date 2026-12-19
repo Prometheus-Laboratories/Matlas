@@ -988,14 +988,16 @@ pub struct TileBuild {
 
 /// Where the air of a column the meshes draw lies, for a ghost's view from
 /// inside the ground (the tracer comes out of the ground there): from the
-/// top of its lowest span (the bottom of the world when it does not stand
-/// on it) to the bottom of its highest, in the bits over the height's, which
+/// top of the ground standing on the bottom (the bottom of the world when none
+/// does) to the bottom of its highest, in the bits over the height's, which
 /// stay 0 for the tracer to go by (10 bits each, from the bottom of the
 /// world). A cave, an arch, the room under an overhang; between several
 /// caves of a column, its rock counts as air.
 fn air_bits(spans: &[CellSpan], min_y: i32) -> u32 {
     let (Some(first), Some(last)) = (spans.first(), spans.last()) else { return 0 };
-    let lo = if first.y0 <= min_y { first.y1 } else { min_y };
+    // Stacked spans (one a terrain) are one ground: up to the first air.
+    let stacked = |lo: i32, s: &CellSpan| if s.y0 <= lo { lo.max(s.y1) } else { lo };
+    let lo = if first.y0 <= min_y { spans.iter().fold(first.y1, stacked) } else { min_y };
     let hi = last.y0.max(lo);
     ((lo - min_y).clamp(0, 1023) as u32) << HEIGHT_BITS | ((hi - min_y).clamp(1, 1023) as u32) << 22
 }
@@ -2008,7 +2010,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         var fres = pow(1.0 - max(dot(nw, v), 0.0), 3.0);
         var c = to_linear(in.color.rgb) * (g.fog.z + 0.3 * g.fog.w);
         // sun.w: reflections (Settings ▸ Graphics).
-        if (g.sun.w > 0.5) {
+        // Seen from below (under the sea, or under the map) no sky is
+        // mirrored: the water stays as clear as its own colour.
+        if (g.sun.w > 0.5 && dot(nw, v) > 0.0) {
             let sky = sky_color(reflect(-v, nw));
             let h = normalize(v + g.sun.xyz);
             // The sun's glint: a soft patch the waves only ruffle. Their
@@ -2570,7 +2574,10 @@ fn fs_trace(in: TraceOut) -> TraceFrag {
         } else {
             q.y = terrain.origin.z;
         }
-        let col = column(vec2<i32>(floor(inside)));
+        // On the box by construction: clamped, the rounding of q at an edge
+        // of the map does not read the empty column just past it (the sky
+        // through the bottom or a side, a dotted line along the edge).
+        let col = column(clamp(vec2<i32>(floor(inside)), vec2<i32>(0), terrain.size.xy - 1));
         // The top of its lowest span (packed for a meshed column; a traced
         // one is all blocks up to its top, which the walk draws).
         let lowest = terrain.origin.z + f32((col >> 12u) & 0x3ffu);
@@ -2584,7 +2591,9 @@ fn fs_trace(in: TraceOut) -> TraceFrag {
                 let rock = select(terrain.stone.rgb, terrain.deepslate.rgb, q.y < 0.0);
                 out.color = vec4<f32>(box_face(world, n, t0, view_d, rock, ROCK), 1.0);
             }
-            let clip = g.view_proj * vec4<f32>(world, 1.0);
+            // Its depth half a block back: the mesh faces on the same plane,
+            // with their ores, win over it.
+            let clip = g.view_proj * vec4<f32>(world + view_d * 0.5, 1.0);
             out.depth = clamp(clip.z / clip.w, 0.0, 1.0);
             return out;
         }
@@ -2605,6 +2614,26 @@ fn fs_trace(in: TraceOut) -> TraceFrag {
     }
     let hit = trace(o, d, start, t1, axis, g.cam_k.z / stride);
     if (!hit.found) {
+        // A ray going down and out through the bottom of a column has
+        // crossed its ground: what let it through is a crack between the
+        // meshes' small faces (white dots over an imported map seen from
+        // far). Rock there, behind every mesh.
+        let e = o + d * t1;
+        let under = column(clamp(vec2<i32>(floor(e.xz)), vec2<i32>(0), terrain.size.xy - 1));
+        if (g.cam_f.w <= 0.5 && d.y < 0.0 && under != 0u && e.y <= terrain.origin.z + 0.5) {
+            let q = o + d * t0;
+            var n = vec3<f32>(0.0, 1.0, 0.0);
+            if (axis == 0) {
+                n = vec3<f32>(select(1.0, -1.0, d.x > 0.0), 0.0, 0.0);
+            } else if (axis == 1) {
+                n = vec3<f32>(0.0, 0.0, select(1.0, -1.0, d.z > 0.0));
+            }
+            let rock = select(terrain.stone.rgb, terrain.deepslate.rgb, axis != 2 && q.y < 0.0);
+            haze_xz = q.xz * stride + terrain.origin.xy;
+            out.color = vec4<f32>(shade(rock, n, t0), 1.0);
+            out.depth = 0.999999;
+            return out;
+        }
         out.color = vec4<f32>(background(view_d), 1.0);
         out.depth = 1.0;
         return out;
