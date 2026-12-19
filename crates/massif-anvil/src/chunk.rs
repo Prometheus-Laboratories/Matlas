@@ -1888,7 +1888,7 @@ fn fill_chunk(
         _ => return flat_chunk(ctx, blocks, biome_columns, lookup, palette, packed, bx0, bz0),
     }
     let mut w = NbtWriter::with_capacity(32 * 1024);
-    w.int("DataVersion", ctx.target.data_version);
+    w.int("DataVersion", ctx.target.chunk_data_version());
     w.int("xPos", bx0 >> 4);
     w.int("yPos", min_y >> 4);
     w.int("zPos", bz0 >> 4);

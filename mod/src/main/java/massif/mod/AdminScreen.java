@@ -19,7 +19,7 @@ import net.minecraft.network.chat.Component;
  * shown for everyone or one player, and undone or redone; and who may link with Massif, player by player and for
  * the players not decided for. What it shows is what the server last sent, asked again every two seconds.
  */
-final class AdminScreen extends Screen {
+final class AdminScreen extends MassifScreen {
 	private static final int TEXT = 0xFFE6E6E6, DIM = 0xFF8A8A8A, W = 380, ROW = 22, BUTTON = 56;
 	private static final DateTimeFormatter TODAY = DateTimeFormatter.ofPattern("HH:mm"), EARLIER = DateTimeFormatter.ofPattern("d MMM HH:mm");
 	/** The players and the log as the server last sent them; null until it has. */
@@ -146,7 +146,7 @@ final class AdminScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+	void under(GuiGraphicsExtractor g) {
 		int x = x(), y = top() + 62;
 		g.centeredText(font, title, width / 2, top(), TEXT);
 		if (data == null) g.centeredText(font, Component.translatable("massif.admin.waiting"), width / 2, y + 6, DIM);
@@ -169,7 +169,6 @@ final class AdminScreen extends Screen {
 			}
 			y += ROW;
 		}
-		super.extractRenderState(g, mouseX, mouseY, partialTick);
 	}
 
 	/** A player's colour, as the server gave it, for a row of the log. */
@@ -180,11 +179,6 @@ final class AdminScreen extends Screen {
 
 	@Override
 	public void onClose() {
-		minecraft.gui.setScreen(back);
-	}
-
-	@Override
-	public boolean isPauseScreen() {
-		return false;
+		Compat.setScreen(minecraft, back);
 	}
 }

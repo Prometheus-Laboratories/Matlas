@@ -4,6 +4,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonArray;
+import massif.mod.mixin.RegionFileStorageAccess;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -184,7 +185,7 @@ public final class Bridge {
 		boolean start = option(mc, OPEN_MASSIF);
 		if (b.preview.isEmpty() && (option(mc, IMPORT_ALWAYS) || start && b.request == null)) b.request(mc, false, start);
 		Players.open(b.link.dir);
-		mc.gui.setScreen(new BridgeScreen(b));
+		Compat.setScreen(mc, new BridgeScreen(b));
 	}
 
 	/** The import keys: the land around the player, or all the world's, imported and Massif started on it. */
@@ -296,7 +297,7 @@ public final class Bridge {
 			case "flash" -> flashes.add(new Flash(boxes(m.getIntArray("boxes").orElse(new int[0])), m.getIntOr("color", 0xFFFFFF), System.currentTimeMillis() + FLASH));
 			case "admin" -> {
 				AdminScreen.data = m;
-				if (mc.gui.screen() instanceof AdminScreen admin) admin.refresh();
+				if (Compat.screen(mc) instanceof AdminScreen admin) admin.refresh();
 			}
 			default -> {}
 		}
@@ -331,8 +332,8 @@ public final class Bridge {
 		CompletableFuture.runAsync(() -> {
 			try {
 				Files.createDirectories(region);
-				try (RegionFileStorage storage = new RegionFileStorage(new RegionStorageInfo("massif", dim, "chunk"), region, false)) {
-					for (int k = 0; k < chunks.size() && k < at.length; k++) storage.write(ChunkPos.unpack(at[k]), chunks.getCompoundOrEmpty(k));
+				try (RegionFileStorage storage = RegionFileStorageAccess.massif$open(new RegionStorageInfo("massif", dim, "chunk"), region, false)) {
+					for (int k = 0; k < chunks.size() && k < at.length; k++) ((RegionFileStorageAccess) (Object) storage).massif$write(ChunkPos.unpack(at[k]), chunks.getCompoundOrEmpty(k));
 				}
 				if (done) levelDat(world, name, dim, minY, height);
 				link.progress(seq, sent, total, done);
@@ -442,11 +443,11 @@ public final class Bridge {
 		long upTo = m.getLongOr("n", -1);
 		Path region = DimensionType.getStorageFolder(dimension, Path.of(request.world())).resolve("region");
 		CompletableFuture.runAsync(() -> {
-			try (RegionFileStorage storage = new RegionFileStorage(new RegionStorageInfo("massif", dimension, "chunk"), region, false)) {
+			try (RegionFileStorage storage = RegionFileStorageAccess.massif$open(new RegionStorageInfo("massif", dimension, "chunk"), region, false)) {
 				for (int k = 0; k < chunks.size() && k < at.length; k++) {
 					CompoundTag chunk = chunks.getCompoundOrEmpty(k);
 					if (upTo >= 0) chunk.putLong("MassifSend", upTo);
-					storage.write(ChunkPos.unpack(at[k]), chunk);
+					((RegionFileStorageAccess) (Object) storage).massif$write(ChunkPos.unpack(at[k]), chunk);
 				}
 			} catch (IOException e) {
 				throw new UncheckedIOException(e);
@@ -884,7 +885,7 @@ public final class Bridge {
 		rejoin = false;
 		String save = Path.of(world).getFileName().toString();
 		mc.disconnectWithSavingScreen();
-		mc.createWorldOpenFlows().openWorld(save, () -> mc.gui.setScreen(new TitleScreen()));
+		mc.createWorldOpenFlows().openWorld(save, () -> Compat.setScreen(mc, new TitleScreen()));
 	}
 
 	/** The boxes {@link WorldBridge#boxes} gives, as the game draws them. */
@@ -923,7 +924,7 @@ public final class Bridge {
 
 	private void say(Minecraft mc, Component text) {
 		status = text;
-		if (mc.player != null && mc.gui.screen() == null) mc.player.sendOverlayMessage(text);
+		if (mc.player != null && Compat.screen(mc) == null) mc.player.sendOverlayMessage(text);
 	}
 
 	private void fail(Throwable error) {

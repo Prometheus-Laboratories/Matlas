@@ -1,10 +1,14 @@
 package massif.mod;
 
+import java.util.Optional;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.world.level.chunk.PalettedContainerFactory;
+import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -245,16 +249,45 @@ public final class WorldBridge {
 			});
 			if (old.isEmpty()) return;
 			// Each section's biomes are made anew, so the containers kept in `old` stay as they were.
-			chunk.fillBiomesFromNoise((x, y, z) -> {
-				PalettedContainerRO<Holder<Biome>> to = sections.get(QuartPos.toSection(y));
-				return to != null ? registry.getOrThrow(to.get(x & 3, y & 3, z & 3).unwrapKey().orElseThrow()) : chunk.getNoiseBiome(x, y, z);
-			});
+			//? if >=26.4 {
+			/*chunk.fillBiomes((x, y, z) -> biomeAt(registry, sections, chunk, x, y, z));
+			*///?} elif >=26.3 {
+			chunk.fillBiomesFromNoise((x, y, z) -> biomeAt(registry, sections, chunk, x, y, z));
+			//?} else {
+			/*chunk.fillBiomesFromNoise((x, y, z, sampler) -> biomeAt(registry, sections, chunk, x, y, z), level.getChunkSource().randomState().sampler());
+			*///?}
 			chunk.markUnsaved();
 			was.put(key, old);
 			changed.add(chunk);
 		});
 		if (!changed.isEmpty()) level.getChunkSource().chunkMap.resendBiomesForChunks(changed);
 		return was;
+	}
+
+	/** The biome to put at a cell (in quarter blocks) of a chunk: the one given for its section, else the one there. */
+	private static Holder<Biome> biomeAt(Registry<Biome> registry, Map<Integer, PalettedContainerRO<Holder<Biome>>> sections, LevelChunk chunk, int x, int y, int z) {
+		//? if >=26.4 {
+		/*// Asked block by block.
+		PalettedContainerRO<Holder<Biome>> to = sections.get(SectionPos.blockToSectionCoord(y));
+		return to != null ? registry.getOrThrow(to.get(x & 15, y & 15, z & 15).unwrapKey().orElseThrow()) : chunk.getBiome(x, y, z);
+		*///?} else {
+		// Asked by cells of 4 blocks.
+		PalettedContainerRO<Holder<Biome>> to = sections.get(QuartPos.toSection(y));
+		return to != null ? registry.getOrThrow(to.get(x & 3, y & 3, z & 3).unwrapKey().orElseThrow()) : chunk.getNoiseBiome(x, y, z);
+		//?}
+	}
+
+	/** A section's biomes as Massif sends them, one per cell of 4 blocks, as the game holds them. */
+	static Optional<PalettedContainerRO<Holder<Biome>>> biomesSent(PalettedContainerFactory factory, Tag tag) {
+		//? if >=26.4 {
+		/*return factory.noiseBiomeContainerCodec().parse(NbtOps.INSTANCE, tag).result().map(cells -> {
+			var blocks = factory.createForBiomes();
+			for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) blocks.getAndSetUnchecked(x, y, z, cells.get(x >> 2, y >> 2, z >> 2));
+			return blocks;
+		});
+		*///?} else {
+		return factory.biomeContainerCodec().parse(NbtOps.INSTANCE, tag).result().map(section -> section);
+		//?}
 	}
 
 	/** A section's biomes; for tests. */

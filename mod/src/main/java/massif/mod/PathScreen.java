@@ -13,7 +13,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Where Massif's executable is: typed, pasted or browsed to, and kept in {@code config/massif.json}. */
-final class PathScreen extends Screen {
+final class PathScreen extends MassifScreen {
 	private static final int W = 300;
 	private final Screen back;
 	private EditBox box;
@@ -81,20 +81,14 @@ final class PathScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+	void under(GuiGraphicsExtractor g) {
 		int top = top();
 		g.centeredText(font, title, width / 2, top, 0xFFE6E6E6);
 		g.textWithWordWrap(font, error, (width - W) / 2, top + 64, W, 0xFFFF7070);
-		super.extractRenderState(g, mouseX, mouseY, partialTick);
 	}
 
 	@Override
 	public void onClose() {
-		minecraft.gui.setScreen(back);
-	}
-
-	@Override
-	public boolean isPauseScreen() {
-		return false;
+		Compat.setScreen(minecraft, back);
 	}
 }

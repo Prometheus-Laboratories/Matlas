@@ -15,10 +15,13 @@ import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import com.mojang.blaze3d.platform.NativeImage;
 import massif.mod.mixin.LivingEntityRendererAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -27,7 +30,6 @@ import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.PlayerModelType;
@@ -42,7 +44,7 @@ import org.slf4j.LoggerFactory;
  * frame (its pose, turned, crouching, swimming, lying), 4 corners each of {@code x, y, z, u, v}: the corners in blocks
  * from {@code at}, the skin's coordinates from 0 to 1. Their skin is in {@code skins/<skin>.png}, written once.
  */
-final class Players {
+public final class Players {
 	private static final Logger LOG = LoggerFactory.getLogger("massif");
 	private static final List<Socket> clients = new CopyOnWriteArrayList<>();
 	/** The frame Massif has yet to be sent: only the latest, a Massif slow to read misses those between. */
@@ -153,7 +155,7 @@ final class Players {
 
 	/** The faces of the player's model, posed as {@code LivingEntityRenderer.submit} poses it. */
 	private static void quads(Minecraft mc, AvatarRenderState state, boolean thin, StringBuilder out) {
-		AvatarRenderer<?> renderer = mc.getEntityRenderDispatcher().getRenderer(state);
+		AvatarRenderer<?> renderer = (AvatarRenderer<?>) (Object) mc.getEntityRenderDispatcher().getRenderer(state);
 		LivingEntityRendererAccess access = (LivingEntityRendererAccess) renderer;
 		PoseStack pose = new PoseStack();
 		pose.translate(renderer.getRenderOffset(state));
@@ -207,13 +209,24 @@ final class Players {
 		return out.append(Math.round(v * 2000) / 2000f);
 	}
 
+	/** The pixels of the skins downloaded: the game keeps them only on the graphics card. */
+	private static final Map<Identifier, int[]> DOWNLOADED = new ConcurrentHashMap<>();
+
+	public static void downloaded(Identifier texture, NativeImage image) {
+		if (image.getWidth() == 64 && image.getHeight() == 64) DOWNLOADED.put(texture, image.getPixels());
+	}
+
 	/** The skin as the game has it, once: downloaded (made 64 by 64 already), or one of the game's own. */
 	private static void writeSkin(Minecraft mc, Path dir, Identifier texture, String name) {
 		if (!skins.add(name)) return;
 		try {
 			Path file = dir.resolve("skins").resolve(name + ".png"), tmp = file.resolveSibling(name + ".png.tmp");
 			Files.createDirectories(file.getParent());
-			if (mc.getTextureManager().getTexture(texture) instanceof DynamicTexture d && d.getPixels() != null) d.getPixels().writeToFile(tmp);
+			int[] downloaded = DOWNLOADED.get(texture);
+			if (downloaded != null) try (NativeImage image = new NativeImage(64, 64, false)) {
+				for (int i = 0; i < downloaded.length; i++) image.setPixel(i % 64, i / 64, downloaded[i]);
+				image.writeToFile(tmp);
+			}
 			else try (InputStream in = mc.getResourceManager().open(texture)) {
 				Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
 			}

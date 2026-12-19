@@ -180,7 +180,8 @@ struct Root {
     x: Option<i32>,
     #[serde(rename = "zPos", default)]
     z: Option<i32>,
-    #[serde(rename = "Status", default)]
+    // 26.4 names it in lower case.
+    #[serde(rename = "Status", alias = "status", default)]
     status: Option<String>,
     #[serde(default)]
     sections: Option<Vec<ModernSection>>,
@@ -192,7 +193,7 @@ struct Root {
 /// grows on it (from `features` on); an unknown status counts as done.
 pub fn finished(status: &str) -> bool {
     let s = status.strip_prefix("minecraft:").unwrap_or(status);
-    !matches!(s, "empty" | "structure_starts" | "structure_references" | "biomes" | "noise" | "surface" | "carvers" | "liquid_carvers" | "carved" | "base")
+    !matches!(s, "empty" | "structure_starts" | "structure_references" | "noise_biomes" | "biomes" | "terrain" | "noise" | "surface" | "carvers" | "liquid_carvers" | "carved" | "base")
 }
 
 /// The last of Massif's sends a chunk holds all of, as the game wrote it into
@@ -424,10 +425,14 @@ pub fn decode(nbt: &[u8], legacy: &dyn Fn(u16, u8) -> Option<String>, biome_name
             if p.len() > 1
                 && let Some(data) = &b.data
             {
-                let mut raw = [0u16; 64];
-                unpack(data, bits_for(p.len(), 1), 64, &mut raw);
-                for (v, r) in c.iter_mut().zip(raw) {
-                    *v = p.get(r as usize).copied().unwrap_or(p[0]);
+                // One per 4×4×4 cell; from 26.4 one per block, too many
+                // for 64 longs, of which each cell takes a middle one.
+                let each_block = data.len() >= 64;
+                let mut raw = vec![0u16; if each_block { 4096 } else { 64 }];
+                unpack(data, bits_for(p.len(), 1), raw.len(), &mut raw);
+                for (k, v) in c.iter_mut().enumerate() {
+                    let at = if each_block { (k >> 4 << 10) + ((k >> 2 & 3) << 6) + ((k & 3) << 2) + 0x222 } else { k };
+                    *v = p.get(raw[at] as usize).copied().unwrap_or(p[0]);
                 }
             }
             cells.push((s.y as i32, c));
@@ -442,6 +447,22 @@ pub fn decode(nbt: &[u8], legacy: &dyn Fn(u16, u8) -> Option<String>, biome_name
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_biomes_of_each_block() {
+        use fastnbt::Value;
+        let c = |v: Vec<(&str, Value)>| Value::Compound(v.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+        let s = |t: &str| Value::String(t.into());
+        // Two biomes, a bit per block: the upper half of the section (y >= 8) the second.
+        let data: Vec<i64> = (0..64).map(|i| if i >= 32 { -1 } else { 0 }).collect();
+        let biomes = c(vec![("palette", Value::List(vec![s("minecraft:plains"), s("minecraft:desert")])), ("data", Value::LongArray(fastnbt::LongArray::new(data)))]);
+        let section = c(vec![("Y", Value::Byte(0)), ("biomes", biomes)]);
+        let root = c(vec![("DataVersion", Value::Int(5136)), ("xPos", Value::Int(0)), ("zPos", Value::Int(0)), ("status", s("minecraft:full")), ("sections", Value::List(vec![section]))]);
+        let read = decode(&fastnbt::to_bytes(&root).unwrap(), &|_, _| None, &|_| String::new()).unwrap();
+        let Biomes::Cells(cells) = read.biome_cells else { panic!() };
+        let desert = read.biomes.iter().position(|b| b == "minecraft:desert").unwrap() as u16;
+        assert_eq!((cells[0].1[0] == desert, cells[0].1[31] == desert, cells[0].1[32] == desert, cells[0].1[63] == desert), (false, false, true, true));
+    }
 
     #[test]
     fn unpacks_both_ways() {

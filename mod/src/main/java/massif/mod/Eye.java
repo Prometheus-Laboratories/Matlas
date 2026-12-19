@@ -92,7 +92,7 @@ final class Eye {
 
 	/** The name, one size on the screen however far, larger under the player's crosshair, a shadow behind it. */
 	private void label(Minecraft mc, Vec3 cam, Vec3 shown, boolean afar) {
-		var camera = mc.gameRenderer.mainCamera();
+		var camera = Compat.camera(mc);
 		Vector3fc f = camera.forwardVector(), u = camera.upVector();
 		Vec3 forward = new Vec3(f.x(), f.y(), f.z()), top = new Vec3(u.x(), u.y(), u.z());
 		Vec3 to = shown.subtract(cam);

@@ -13,7 +13,8 @@ repositories {
 	mavenCentral()
 }
 
-fabricApi {
+// The game test is written against 26.3's screens.
+if (minecraft == "26.3") fabricApi {
 	// src/gametest: drives a real client (a world made, G pressed, sends of Massif written into it, undone, previewed).
 	configureTests {
 		createSourceSet = true
@@ -55,8 +56,10 @@ tasks.processResources {
 	exclude("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "massif.forge.mixins.json", "pack.mcmeta")
 	val version = project.version
 	inputs.property("version", version)
+	val minecraftVersion = sc.current.version
+	inputs.property("minecraft", minecraftVersion)
 	filesMatching("fabric.mod.json") {
-		expand("version" to version)
+		expand("version" to version, "minecraft" to minecraftVersion)
 	}
 }
 

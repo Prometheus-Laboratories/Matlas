@@ -12,7 +12,7 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
 /** The link's options: what opening the menu does, and Massif's keys (also in the game's Controls). */
-final class SettingsScreen extends Screen {
+final class SettingsScreen extends MassifScreen {
 	private static final int W = 240;
 	private final Screen back;
 	/** The key being picked, or null. */
@@ -67,18 +67,12 @@ final class SettingsScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+	void under(GuiGraphicsExtractor g) {
 		g.centeredText(font, title, width / 2, top(), 0xFFE6E6E6);
-		super.extractRenderState(g, mouseX, mouseY, partialTick);
 	}
 
 	@Override
 	public void onClose() {
-		minecraft.gui.setScreen(back);
-	}
-
-	@Override
-	public boolean isPauseScreen() {
-		return false;
+		Compat.setScreen(minecraft, back);
 	}
 }

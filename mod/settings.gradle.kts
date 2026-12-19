@@ -20,9 +20,11 @@ plugins {
 stonecutter {
 	// One node per Minecraft version and loader, named <version>-<loader>, all built from src/.
 	create(rootProject) {
-		version("26.3-fabric", "26.3").buildscript("fabric.gradle.kts")
-		version("26.3-neoforge", "26.3").buildscript("neoforge.gradle.kts")
-		version("26.3-forge", "26.3").buildscript("forge.gradle.kts")
+		for (minecraft in listOf("26.1", "26.1.1", "26.1.2", "26.2", "26.3", "26.4")) {
+			for (loader in listOf("fabric", "neoforge", "forge")) {
+				version("$minecraft-$loader", minecraft).buildscript("$loader.gradle.kts")
+			}
+		}
 		vcsVersion = "26.3-fabric"
 	}
 }
