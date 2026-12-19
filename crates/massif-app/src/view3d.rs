@@ -1607,6 +1607,12 @@ pub struct Globals {
     /// what is loaded (from the frame's origin, x and z), where the fog
     /// starts and where it is whole, across; w 0: none.
     pub edge: [f32; 4],
+    /// The game's clouds: their colour, and how much they hide.
+    pub cloud: [f32; 4],
+    /// x, y: how far they have drifted, across (x and z), in blocks.
+    pub drift: [f32; 4],
+    /// What the sky's light leaves of a surface's colour, in the game's look.
+    pub light: [f32; 4],
 }
 
 /// What the shaders draw: the views' own look in flat colours or with the
@@ -1696,6 +1702,9 @@ struct Globals {
     pick: vec4<f32>,
     rock: vec4<f32>,
     edge: vec4<f32>,
+    cloud: vec4<f32>,
+    drift: vec4<f32>,
+    light: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 
@@ -1900,7 +1909,7 @@ fn game_fragment(in: VertexOut, n: vec3<f32>, d: f32) -> vec4<f32> {
             // Lava glows: its own light.
             return vec4<f32>(game_fog(tex.rgb, d), 1.0);
         }
-        var c = game_fog(tex.rgb * pow(game_face(n), 2.2), d);
+        var c = game_fog(tex.rgb * pow(game_face(n), 2.2) * g.light.rgb, d);
         let cl = game_clouds(g.eye.xyz, view, d);
         c = mix(c, cl.rgb, cl.a);
         return vec4<f32>(c, max(tex.a, 0.55));
@@ -4762,6 +4771,9 @@ impl Camera {
             pick: [0.0; 4],
             rock: [0.0; 4],
             edge: [0.0; 4],
+            cloud: [1.0, 1.0, 1.0, 0.8],
+            drift: [0.0; 4],
+            light: [1.0; 4],
         }
     }
 }
@@ -7640,6 +7652,21 @@ impl View3d {
         if let Some(e) = events {
             let [x, y, z] = e.sun();
             globals.sun = [x, y, z, 1.0];
+            let [r, g, b] = e.light();
+            if game {
+                globals.light = [r, g, b, 1.0];
+            } else {
+                // The views' own light: dimmed as much.
+                let dim = (r + g + b) / 3.0;
+                globals.fog[2] *= dim;
+                globals.fog[3] *= dim;
+            }
+            if let Some(c) = e.clouds() {
+                globals.cloud = c;
+            }
+            if let Some([x, z]) = e.cloud_drift(!crate::theme::reduce_motion(ui.ctx())) {
+                globals.drift = [x, z, 0.0, 0.0];
+            }
         }
         globals.cam_f[3] = inside as u8 as f32;
         // No fog (Settings ▸ Graphics): nothing veiled far off. Under water
@@ -7671,7 +7698,11 @@ impl View3d {
             globals.rock = [wk.stone.0 as f32, wk.deepslate.0 as f32, fluids[0] as f32, fluids[1] as f32];
         }
         if game {
-            globals.look = [textured as u8 as f32, 1.0, if under_water || !graphics.clouds { 0.0 } else { CLOUDS_Y }, materials as f32];
+            globals.look = [textured as u8 as f32, 1.0, if under_water || !graphics.clouds { 0.0 } else { events.and_then(|e| e.cloud_height()).unwrap_or(CLOUDS_Y) }, materials as f32];
+            if globals.look[2] > 0.0 && events.is_some() && !crate::theme::reduce_motion(ui.ctx()) {
+                // The clouds drift on: a quarter of a block at a time.
+                ui.ctx().request_repaint_after(Duration::from_millis(400));
+            }
             if !under_water && graphics.fog {
                 // The game's fog: the land fades into the horizon far off.
                 let reach = (extent * 0.45).max(1536.0);

@@ -1,5 +1,9 @@
 package massif.mod;
 
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.attribute.EnvironmentAttributes;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -559,13 +563,45 @@ public final class Bridge {
 		}
 	}
 
+	/** The sky, fog, clouds and light as the game draws them at the eyes now, and the time its clouds drift by. */
+	// shortcut: no sunrise glow or lightning flash; send SUNRISE_SUNSET_COLOR when that shows.
+	private static JsonObject colors(Minecraft mc) {
+		var probe = mc.gameRenderer.mainCamera().attributeProbe();
+		JsonObject o = new JsonObject();
+		var sky = probe.getValue(EnvironmentAttributes.SKY_COLOR, 1);
+		var fog = probe.getValue(EnvironmentAttributes.FOG_COLOR, 1);
+		var clouds = probe.getValue(EnvironmentAttributes.CLOUD_COLOR, 1);
+		o.add("sky", array(sky.x(), sky.y(), sky.z()));
+		o.add("fog", array(fog.x(), fog.y(), fog.z()));
+		o.add("clouds", array(clouds.x(), clouds.y(), clouds.z(), clouds.w()));
+		o.addProperty("cloud_height", probe.getValue(EnvironmentAttributes.CLOUD_HEIGHT, 1));
+		o.addProperty("game_time", mc.level.getGameTime());
+		// The game's brightness setting, as its light map bends it; night vision lights everything.
+		var tint = probe.getValue(EnvironmentAttributes.SKY_LIGHT_COLOR, 1);
+		float factor = probe.getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, 1);
+		float gamma = mc.player != null && mc.player.hasEffect(MobEffects.NIGHT_VISION) ? 1000 : mc.options.gamma().get().floatValue();
+		o.add("light", array(bright(tint.x() * factor, gamma), bright(tint.y() * factor, gamma), bright(tint.z() * factor, gamma)));
+		return o;
+	}
+
+	private static float bright(float v, float gamma) {
+		float bent = 1 - (float) Math.pow(1 - Math.clamp(v, 0, 1), 4);
+		return Math.clamp(v + (bent - v) * gamma, 0.05f, 1);
+	}
+
+	private static JsonArray array(float... values) {
+		JsonArray a = new JsonArray();
+		for (float v : values) a.add(v);
+		return a;
+	}
+
 	/** The time and weather, written for Massif once a second while Event sync is on: unwritten, they lapse. */
 	private void tellEvents(Minecraft mc) {
 		long now = System.currentTimeMillis();
 		if (!events || now - eventsAt < 1000) return;
 		eventsAt = now;
 		try {
-			link.events(mc.level.getDefaultClockTime() % 24000, mc.level.getRainLevel(1), mc.level.getThunderLevel(1));
+			link.events(colors(mc), mc.level.getDefaultClockTime() % 24000, mc.level.getRainLevel(1), mc.level.getThunderLevel(1));
 		} catch (IOException e) {
 			fail(e);
 		}

@@ -363,7 +363,7 @@ fn game_fog(c: vec3<f32>, d: f32) -> vec3<f32> {
 /// A face of colour `c` (linear) lit as the game lights it at noon: its
 /// shade, the shadow of the corners `ao` (1: none), then the fog.
 fn game_light(c: vec3<f32>, n: vec3<f32>, ao: f32, d: f32) -> vec3<f32> {
-    return game_fog(c * pow(game_face(n) * ao, 2.2), d);
+    return game_fog(c * pow(game_face(n) * ao, 2.2) * g.light.rgb, d);
 }
 
 /// The game's daytime sky: its blue overhead, the fog's paler blue at the
@@ -415,7 +415,7 @@ fn game_clouds(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     // In cells, in the world's own coordinates.
-    let w0 = vec2<f32>(o.x + g.eye.w, o.z + g.cam_k.w) / 12.0;
+    let w0 = (vec2<f32>(o.x + g.eye.w, o.z + g.cam_k.w) + g.drift.xy) / 12.0;
     var dd = d.xz / 12.0;
     dd = select(dd, vec2<f32>(1.0e-7), abs(dd) < vec2<f32>(1.0e-7));
     let inv = 1.0 / dd;
@@ -435,7 +435,7 @@ fn game_clouds(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec4<f32> {
                 shade = 0.8;
             }
             let fade = 1.0 - clamp((t - g.fog.x) / max(g.fog.y - g.fog.x, 1.0), 0.0, 1.0);
-            return vec4<f32>(vec3<f32>(pow(shade, 2.2)), 0.8 * fade);
+            return vec4<f32>(to_linear(g.cloud.rgb * shade), g.cloud.a * fade);
         }
         let next = (vec2<f32>(cell + max(step, vec2<i32>(0))) - w0) * inv;
         if (next.x < next.y) {

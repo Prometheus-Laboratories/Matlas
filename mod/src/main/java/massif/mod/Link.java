@@ -126,9 +126,8 @@ final class Link {
 		}
 	}
 
-	/** The game's time of day and weather, for Massif's views to follow. */
-	void events(long time, float rain, float thunder) throws IOException {
-		JsonObject o = new JsonObject();
+	/** The game's time of day, weather and colours ({@code o}, made by the caller), for Massif's views to follow. */
+	void events(JsonObject o, long time, float rain, float thunder) throws IOException {
 		o.addProperty("time", time);
 		o.addProperty("rain", rain);
 		o.addProperty("thunder", thunder);
