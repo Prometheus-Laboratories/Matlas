@@ -8,7 +8,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 
 /** The player's colour, picked as red, green and blue; saved, the server keeps it and everyone sees it. */
-final class ColorScreen extends Screen {
+final class ColorScreen extends MassifScreen {
 	private static final int W = 240;
 	private final Screen back;
 	private int color = Bridge.color();
@@ -57,20 +57,14 @@ final class ColorScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+	void under(GuiGraphicsExtractor g) {
 		int top = top();
 		g.centeredText(font, title, width / 2, top, 0xFFE6E6E6);
 		g.fill(width / 2 - 30, top + 13, width / 2 + 30, top + 29, 0xFF000000 | color);
-		super.extractRenderState(g, mouseX, mouseY, partialTick);
 	}
 
 	@Override
 	public void onClose() {
-		minecraft.gui.setScreen(back);
-	}
-
-	@Override
-	public boolean isPauseScreen() {
-		return false;
+		Compat.setScreen(minecraft, back);
 	}
 }

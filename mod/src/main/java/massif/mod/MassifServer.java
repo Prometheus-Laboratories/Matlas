@@ -533,7 +533,7 @@ public final class MassifServer {
 			if (!(t instanceof CompoundTag c) || c.get("biomes") == null) continue;
 			long chunk = c.getLongOr("chunk", 0);
 			if (!s.inside(ChunkPos.getX(chunk), ChunkPos.getZ(chunk))) continue;
-			factory.biomeContainerCodec().parse(NbtOps.INSTANCE, c.get("biomes")).result().ifPresent(section -> biomes.computeIfAbsent(chunk, k -> new HashMap<>()).put(c.getIntOr("y", 0), section));
+			WorldBridge.biomesSent(factory, c.get("biomes")).ifPresent(section -> biomes.computeIfAbsent(chunk, k -> new HashMap<>()).put(c.getIntOr("y", 0), section));
 		}
 		long[] where = Arrays.copyOf(at, kept);
 		BlockState[] what = Arrays.copyOf(to, kept);

@@ -113,7 +113,7 @@ final class Commands<S> {
 		})));
 		LiteralArgumentBuilder<S> admin = literal("admin");
 		admin.executes(c -> {
-			if (Bridge.standing != null && Bridge.standing.admin()) next = () -> source.apply(c.getSource()).getClient().gui.setScreen(new AdminScreen(null));
+			if (Bridge.standing != null && Bridge.standing.admin()) next = () -> Compat.setScreen(source.apply(c.getSource()).getClient(), new AdminScreen(null));
 			else nothing(source.apply(c.getSource()));
 			return 1;
 		});

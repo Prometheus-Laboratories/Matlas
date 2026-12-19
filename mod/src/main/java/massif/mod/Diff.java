@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import massif.mod.mixin.RegionFileStorageAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -157,7 +158,7 @@ final class Diff {
 	}
 
 	private RegionFileStorage storage(Path world) {
-		return new RegionFileStorage(new RegionStorageInfo("massif", dimension, "chunk"), DimensionType.getStorageFolder(dimension, world).resolve("region"), false);
+		return RegionFileStorageAccess.massif$open(new RegionStorageInfo("massif", dimension, "chunk"), DimensionType.getStorageFolder(dimension, world).resolve("region"), false);
 	}
 
 	/** A chunk's sections by Y, with only what is compared: their blocks and biomes. */

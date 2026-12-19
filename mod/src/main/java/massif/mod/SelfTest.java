@@ -136,12 +136,20 @@ final class SelfTest {
 				write(m, seq[0], 1, foot, 5, Blocks.GOLD_BLOCK);
 				PalettedContainerFactory factory = PalettedContainerFactory.create(server.registryAccess());
 				var desert = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.DESERT);
+				//? if >=26.4 {
+				/*var section = factory.createForNoiseBiomes();
+				*///?} else {
 				var section = factory.createForBiomes();
+				//?}
 				for (int i = 0; i < 64; i++) section.getAndSetUnchecked(i & 3, i >> 4, i >> 2 & 3, desert);
 				CompoundTag b = new CompoundTag();
 				b.putLong("chunk", ChunkPos.pack(foot));
 				b.putInt("y", SectionPos.blockToSectionCoord(foot.getY()));
+				//? if >=26.4 {
+				/*b.put("biomes", factory.noiseBiomeContainerCodec().encodeStart(NbtOps.INSTANCE, section).getOrThrow());
+				*///?} else {
 				b.put("biomes", factory.biomeContainerCodec().encodeStart(NbtOps.INSTANCE, section).getOrThrow());
+				//?}
 				ListTag biomes = new ListTag();
 				biomes.add(b);
 				m.put("biomes", biomes);

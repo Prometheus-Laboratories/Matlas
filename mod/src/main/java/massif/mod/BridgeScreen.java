@@ -8,7 +8,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 
 /** What G opens: the link with Massif, how its changes come into the world, and what to do with them. */
-final class BridgeScreen extends Screen {
+final class BridgeScreen extends MassifScreen {
 	private static final int TEXT = 0xFFE6E6E6, DIM = 0xFFA0A0A0, W = 240;
 	private final Bridge b;
 	private Button mode, apply, discard, undo, redo, area, whole, sync, events, collab, rejoin, color;
@@ -34,16 +34,16 @@ final class BridgeScreen extends Screen {
 		whole = addRenderableWidget(Button.builder(Component.translatable("massif.whole_world"), e -> b.request(minecraft, true)).bounds(x + half + 4, y, half, 20).tooltip(Tooltip.create(Component.translatable("massif.whole_world.tip", MassifServer.MOST))).build());
 		sync = addRenderableWidget(Button.builder(Component.empty(), e -> b.sync(!b.sync)).bounds(x, y += 24, half, 20).tooltip(Tooltip.create(Component.translatable("massif.sync.tip"))).build());
 		addRenderableWidget(Button.builder(Component.translatable("massif.launch"), e -> launch()).bounds(x + half + 4, y, half - 22, 20).tooltip(Tooltip.create(Component.translatable("massif.launch.tip"))).build());
-		addRenderableWidget(Button.builder(Component.literal("▼"), e -> minecraft.gui.setScreen(new PathScreen(this))).bounds(x + W - 20, y, 20, 20).tooltip(Tooltip.create(Component.translatable("massif.path"))).build());
+		addRenderableWidget(Button.builder(Component.literal("▼"), e -> Compat.setScreen(minecraft, new PathScreen(this))).bounds(x + W - 20, y, 20, 20).tooltip(Tooltip.create(Component.translatable("massif.path"))).build());
 		admin = Bridge.standing != null && Bridge.standing.admin();
-		if (admin) addRenderableWidget(Button.builder(Component.translatable("massif.admin.open"), e -> minecraft.gui.setScreen(new AdminScreen(this))).bounds(x, y + 24, (W - 8) / 3, 20).build());
+		if (admin) addRenderableWidget(Button.builder(Component.translatable("massif.admin.open"), e -> Compat.setScreen(minecraft, new AdminScreen(this))).bounds(x, y + 24, (W - 8) / 3, 20).build());
 		y += 24;
 		int w = admin ? (W - 8) / 3 : half, at = admin ? x + w + 4 : x;
-		addRenderableWidget(Button.builder(Component.translatable("massif.options"), e -> minecraft.gui.setScreen(new SettingsScreen(this))).bounds(at, y, w, 20).build());
+		addRenderableWidget(Button.builder(Component.translatable("massif.options"), e -> Compat.setScreen(minecraft, new SettingsScreen(this))).bounds(at, y, w, 20).build());
 		addRenderableWidget(Button.builder(Component.translatable("massif.back"), e -> onClose()).bounds(at + w + 4, y, w, 20).build());
 		rejoin = addRenderableWidget(Button.builder(Component.translatable("massif.rejoin"), e -> b.rejoin(minecraft)).bounds(x, y += 24, W, 20).build());
-		// The player's colour, beside the title: painted over in extractRenderState.
-		color = addRenderableWidget(Button.builder(Component.translatable("massif.color"), e -> minecraft.gui.setScreen(new ColorScreen(this))).bounds((width - font.width(title)) / 2 - 17, top() - 3, 13, 13).tooltip(Tooltip.create(Component.translatable("massif.color"))).build());
+		// The player's colour, beside the title: painted over it.
+		color = addRenderableWidget(Button.builder(Component.translatable("massif.color"), e -> Compat.setScreen(minecraft, new ColorScreen(this))).bounds((width - font.width(title)) / 2 - 17, top() - 3, 13, 13).tooltip(Tooltip.create(Component.translatable("massif.color"))).build());
 		refresh();
 	}
 
@@ -68,7 +68,11 @@ final class BridgeScreen extends Screen {
 		sync.setMessage(Component.translatable(b.sync ? "massif.sync.on" : "massif.sync.off"));
 		events.setMessage(Component.translatable(b.events ? "massif.events.on" : "massif.events.off"));
 		collab.setMessage(Component.translatable(b.collab ? "massif.collab.on" : "massif.collab.off"));
+		//? if >=26.4 {
+		/*rejoin.setVisible(b.rejoin);
+		*///?} else {
 		rejoin.visible = b.rejoin;
+		//?}
 		if (admin != (s != null && s.admin())) rebuildWidgets();
 	}
 
@@ -92,19 +96,17 @@ final class BridgeScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+	void under(GuiGraphicsExtractor g) {
 		int x = (width - W) / 2, top = top();
 		g.centeredText(font, title, width / 2, top, TEXT);
 		g.textWithWordWrap(font, b.status, x, top + 14, W, TEXT);
 		g.textWithWordWrap(font, Component.translatable("massif.help"), x, top + 38, W, DIM);
-		super.extractRenderState(g, mouseX, mouseY, partialTick);
-		// The player's colour, which outlines their changes for everyone.
-		g.fill(color.getX(), color.getY(), color.getX() + 13, color.getY() + 13, color.isHoveredOrFocused() ? 0xFFFFFFFF : 0xFF000000);
-		g.fill(color.getX() + 2, color.getY() + 2, color.getX() + 11, color.getY() + 11, 0xFF000000 | Bridge.color());
 	}
 
 	@Override
-	public boolean isPauseScreen() {
-		return false;
+	void over(GuiGraphicsExtractor g) {
+		// The player's colour, which outlines their changes for everyone.
+		g.fill(color.getX(), color.getY(), color.getX() + 13, color.getY() + 13, color.isHovered() || color.isFocused() ? 0xFFFFFFFF : 0xFF000000);
+		g.fill(color.getX() + 2, color.getY() + 2, color.getX() + 11, color.getY() + 11, 0xFF000000 | Bridge.color());
 	}
 }

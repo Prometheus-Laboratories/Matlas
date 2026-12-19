@@ -8,7 +8,7 @@ if (project.hasProperty('selftest')) {
 		if (!server) task.args '--quickPlaySingleplayer', 'selftest'
 		task.doFirst {
 			def world = layout.projectDirectory.dir('run-selftest/world').asFile
-			if (server) project.delete(world)
+			if (server) project.delete(world, layout.projectDirectory.file('run-selftest/ops.json').asFile)
 			else {
 				if (!world.isDirectory()) throw new GradleException('Run runServer -Pselftest first: the game opens the world it leaves.')
 				project.delete(new File(dir, 'saves/selftest'))

@@ -2,8 +2,8 @@
 	"required": true,
 	"package": "massif.mod.mixin",
 	"compatibilityLevel": "JAVA_21",
-	"mixins": ["LevelChunkMixin", "ServerLevelMixin"],
-	"client": ["LivingEntityRendererAccess"],
+	"mixins": ["LevelChunkMixin", "RegionFileStorageAccess", "ServerLevelMixin"],
+	"client": ["LivingEntityRendererAccess", "SkinDownloadMixin"],
 	"injectors": {
 		"defaultRequire": 1
 	}

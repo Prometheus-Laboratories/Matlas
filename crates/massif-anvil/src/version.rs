@@ -226,6 +226,13 @@ impl Target {
     }
 
     /// The status of a finished chunk, as the version writes it.
+    /// The version chunks are written as. 26.4 keeps a biome per block: its
+    /// chunks are written as 26.3's and the game converts them as it loads
+    /// them, working the block biomes out by its own rules.
+    pub fn chunk_data_version(&self) -> i32 {
+        if self.data_version >= 5116 { 5023 } else { self.data_version }
+    }
+
     pub fn full_status(&self) -> &'static str {
         if self.data_version >= 3450 { "minecraft:full" } else { "full" }
     }
@@ -791,6 +798,8 @@ mod tests {
         assert_eq!(era("26.3"), Era::Modern);
         // level.dat is the version's own too.
         assert_eq!(Target::release("26.3").unwrap().level_version(), (5023, "26.3"));
+        assert_eq!(Target::release("26.4").unwrap().chunk_data_version(), 5023);
+        assert_eq!(Target::release("26.2").unwrap().chunk_data_version(), 4903);
         assert_eq!(Target::release("26.3").unwrap().region_dir(), "dimensions/minecraft/overworld/region");
         assert_eq!(Target::release("26.1").unwrap().region_dir(), "dimensions/minecraft/overworld/region");
         assert_eq!(Target::release("1.21.11").unwrap().region_dir(), "region");
