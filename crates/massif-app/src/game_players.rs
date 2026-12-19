@@ -201,13 +201,29 @@ fn faces(p: &Player, eye: V3, to_screen: &impl Fn(V3) -> Option<Pos2>) -> Vec<([
         if len < 1e-12 || dot(n, sub(eye, w[0])) <= 0.0 {
             continue;
         }
-        let (Some(a), Some(b), Some(c), Some(d)) = (to_screen(w[0]), to_screen(w[1]), to_screen(w[2]), to_screen(w[3])) else { continue };
         let uv = [0, 1, 2, 3].map(|i| pos2(q[i * 5 + 3], q[i * 5 + 4]));
         let (ny, nx) = (n[1] / len, n[0] / len);
         let light = ((0.8 + 0.2 * ny - 0.1 * nx.abs()) * 255.0).round() as u8;
-        let middle = [0.0, 1.0, 2.0].map(|k| (w[0][k as usize] + w[2][k as usize]) / 2.0);
-        let d2 = dot(sub(middle, eye), sub(middle, eye));
-        faces.push((d2, [a, b, c, d], uv, light));
+        // The screen's triangles stretch a skin without perspective, and are
+        // ordered whole: near the eyes, a face is drawn in small pieces.
+        let side = dot(sub(w[1], w[0]), sub(w[1], w[0])).max(dot(sub(w[3], w[0]), sub(w[3], w[0]))).sqrt();
+        let near = w.iter().map(|&c| dot(sub(c, eye), sub(c, eye))).fold(f64::MAX, f64::min).sqrt();
+        let cuts = (side / near.max(0.1) * 8.0).ceil().clamp(1.0, 12.0) as usize;
+        // The point, on the face and on the skin, `s` along its first side and `t` along its last.
+        let at = |s: f64, t: f64| {
+            let p: V3 = std::array::from_fn(|k| (w[0][k] * (1.0 - s) + w[1][k] * s) * (1.0 - t) + (w[3][k] * (1.0 - s) + w[2][k] * s) * t);
+            let skin = uv[0].lerp(uv[1], s as f32).lerp(uv[3].lerp(uv[2], s as f32), t as f32);
+            (p, skin)
+        };
+        for i in 0..cuts * cuts {
+            let (x, y) = ((i % cuts) as f64, (i / cuts) as f64);
+            let n = cuts as f64;
+            let piece = [at(x / n, y / n), at((x + 1.0) / n, y / n), at((x + 1.0) / n, (y + 1.0) / n), at(x / n, (y + 1.0) / n)];
+            let [Some(a), Some(b), Some(c), Some(d)] = piece.map(|(p, _)| to_screen(p)) else { continue };
+            let middle: V3 = std::array::from_fn(|k| (piece[0].0[k] + piece[2].0[k]) / 2.0);
+            let d2 = dot(sub(middle, eye), sub(middle, eye));
+            faces.push((d2, [a, b, c, d], piece.map(|(_, skin)| skin), light));
+        }
     }
     faces.sort_by(|a, b| b.0.total_cmp(&a.0));
     faces.into_iter().map(|(_, s, uv, light)| (s, uv, light)).collect()
@@ -349,6 +365,7 @@ mod tests {
         let above = faces(p, [10.5, 100.0, 20.5], &flat);
         assert_eq!((above.len(), above[0].2), (1, 255));
         assert!(faces(p, [10.5, 0.0, 20.5], &flat).is_empty());
+        assert_eq!(faces(p, [10.5, 65.5, 20.5], &flat).len(), 100, "near, a face is cut into pieces");
         // The game gone: no players.
         drop(socket);
         drop(game);
