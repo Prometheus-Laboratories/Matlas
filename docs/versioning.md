@@ -20,7 +20,9 @@ before Massif 1.1.
 ## Live, together
 
 **File ▸ Work Together…** puts several Massifs on one map at the same time,
-each person's strokes showing in the others' maps as they are made.
+each person's strokes showing in the others' maps as they are made. Their
+mouse pointer shows on the land, in their colour with their name, on the map
+and in 3D, while it is off the middle of their view.
 
 - **Without a Minecraft server** (a map of your own, or a singleplayer world
   linked to the game): **Start hosting** opens a port on your computer

@@ -4094,6 +4094,9 @@ impl MassifApp {
     fn follow_team(&mut self, ctx: &egui::Context) {
         use crate::team::{GuestEvent, Role, Team};
         self.follow_peers();
+        if !self.peers.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
         if self.team.is_none() {
             return;
         }
@@ -4214,7 +4217,7 @@ impl MassifApp {
         let peers = match &self.team {
             Some(team) => team.peers(),
             None => {
-                if self.peers_read.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(500)) {
+                if self.peers_read.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(200)) {
                     return;
                 }
                 self.peers_read = Some(std::time::Instant::now());

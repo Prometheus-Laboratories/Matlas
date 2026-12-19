@@ -636,6 +636,26 @@ impl Team {
     }
 }
 
+/// Where their mouse is on the land; none while their view names only its
+/// middle. The game sends whole blocks, hence the margin.
+fn pointer(v: &View) -> Option<[f64; 3]> {
+    let middle = v.center.map(|m| [m[0], m[2]]).or(v.area.map(|[x0, z0, x1, z1]| [(x0 + x1) / 2.0, (z0 + z1) / 2.0]))?;
+    ((v.target[0] - middle[0]).abs() > 1.5 || (v.target[2] - middle[1]).abs() > 1.5).then_some(v.target)
+}
+
+/// Their mouse pointer, its tip at `at`, in their colour with their name.
+fn cursor(painter: &egui::Painter, at: egui::Pos2, c: egui::Color32, name: &str) {
+    use egui::{Align2, Color32, FontId, Shape, Stroke, vec2};
+    let p = |x: f32, y: f32| at + vec2(x, y);
+    painter.add(Shape::convex_polygon(vec![p(0.0, 0.0), p(12.0, 11.0), p(0.0, 16.0)], c, Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![p(3.0, 12.0), p(7.0, 11.0), p(10.0, 18.0), p(6.5, 19.5)], c, Stroke::NONE));
+    painter.add(Shape::closed_line(vec![p(0.0, 0.0), p(12.0, 11.0), p(7.0, 11.5), p(10.0, 18.0), p(6.5, 19.5), p(3.5, 13.0), p(0.0, 16.0)], Stroke::new(1.5, Color32::from_black_alpha(200))));
+    let galley = painter.layout_no_wrap(name.to_owned(), FontId::proportional(12.0), Color32::WHITE);
+    let label = p(12.0, 18.0);
+    painter.rect_filled(Align2::LEFT_TOP.anchor_size(label, galley.size()).expand2(vec2(4.0, 1.0)), 3.0, c.gamma_multiply(0.55));
+    painter.text(label, Align2::LEFT_TOP, name, FontId::proportional(12.0), Color32::WHITE);
+}
+
 /// The others' eye, name and view on the 2D map: the view's outline (the
 /// blocks a 2D map shows), or for a 3D view a wedge from the eye to where
 /// it looks; the eye a sphere in their colour with their name under it.
@@ -661,6 +681,9 @@ pub fn draw_2d(painter: &egui::Painter, peers: &[Peer], to_screen: impl Fn(f64, 
         let at = eye + egui::vec2(0.0, 11.0);
         painter.rect_filled(Align2::CENTER_TOP.anchor_size(at, galley.size()).expand2(egui::vec2(4.0, 1.0)), 3.0, Color32::from_black_alpha(150));
         painter.text(at, Align2::CENTER_TOP, &p.name, FontId::proportional(12.0), Color32::WHITE);
+        if let Some(t) = pointer(v) {
+            cursor(painter, to_screen(t[0], t[2]), c, &p.name);
+        }
     }
 }
 
@@ -690,6 +713,9 @@ pub fn draw_3d(painter: &egui::Painter, peers: &[Peer], eye: [f64; 3], to_screen
                     painter.line_segment([a, b], Stroke::new(1.0, c.gamma_multiply(0.5)));
                 }
             }
+        }
+        if let Some(at) = pointer(v).and_then(&to_screen) {
+            cursor(painter, at, c, &p.name);
         }
         let Some(at) = to_screen(v.eye) else { continue };
         if let Some(t) = to_screen(v.target) {
@@ -727,6 +753,16 @@ pub fn game_peers(dir: &std::path::Path) -> Vec<Peer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pointer_shows_only_off_the_middle_of_their_view() {
+        let mut v = View { eye: [0.0; 3], target: [8.0, 64.0, 8.0], area: Some([0.0, 0.0, 16.0, 16.0]), center: None };
+        assert_eq!(pointer(&v), None);
+        v.target = [2.5, 64.0, 8.5];
+        assert_eq!(pointer(&v), Some(v.target));
+        v.center = Some([2.0, 64.0, 8.0]);
+        assert_eq!(pointer(&v), None);
+    }
 
     #[test]
     fn links_are_read_back_and_bad_ones_refused() {
