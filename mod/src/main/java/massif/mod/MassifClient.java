@@ -15,7 +15,8 @@ public class MassifClient {
 
 	static void tick(Minecraft mc) {
 		if (SelfTest.ON) SelfTest.client(mc);
-		while (GOD_VIEW.consumeClick()) Bridge.open(mc);
+		// With F3 held, G is the game's chunk borders: the click is taken and nothing done.
+		while (GOD_VIEW.consumeClick()) if (!mc.options.keyDebugModifier.isDown()) Bridge.open(mc);
 		while (IMPORT_AREA.consumeClick()) Bridge.importKey(mc, false);
 		while (IMPORT_WORLD.consumeClick()) Bridge.importKey(mc, true);
 		Bridge.tickAll(mc);
