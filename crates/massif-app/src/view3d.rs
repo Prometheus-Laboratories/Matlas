@@ -7866,7 +7866,7 @@ impl View3d {
         }
         if self.noclip && !walking {
             let key = crate::keymap::get().label(crate::keymap::Action::Noclip).unwrap_or_default();
-            painter.text(rect.left_top() + vec2(10.0, 10.0), Align2::LEFT_TOP, tr!("Noclip ({key})", key), FontId::proportional(13.0), Color32::WHITE);
+            pill(&painter, rect.left_top() + vec2(6.0, 8.0), Align2::LEFT_TOP, tr!("Noclip ({key})", key));
         }
         if let Some(err) = &self.error {
             painter.text(rect.center(), Align2::CENTER_CENTER, err, FontId::proportional(13.0), pal.danger);
@@ -8027,11 +8027,7 @@ impl View3d {
             text.push_str(&tr!(" · {build_ms:.0} ms", build_ms = self.build_ms));
         }
         if self.walk.is_none() {
-            let at = rect.left_bottom() + vec2(10.0, -10.0);
-            let galley = painter.layout_no_wrap(text, FontId::proportional(10.5), Color32::WHITE);
-            let bg = Rect::from_min_size(at - vec2(4.0, galley.size().y + 4.0), galley.size() + vec2(8.0, 6.0));
-            painter.rect_filled(bg, 4, Color32::from_black_alpha(110));
-            painter.galley(at - vec2(0.0, galley.size().y + 1.0), galley, Color32::WHITE);
+            let bg = pill(&painter, rect.left_bottom() + vec2(6.0, -8.0), Align2::LEFT_BOTTOM, text);
             if self.density {
                 density_legend(&painter, bg.left_top() - vec2(0.0, 8.0));
             }
@@ -8052,6 +8048,15 @@ impl View3d {
             });
         }
     }
+}
+
+/// A line of white text on a dark ground, over the view; where it is.
+fn pill(painter: &egui::Painter, at: egui::Pos2, anchor: Align2, text: String) -> Rect {
+    let galley = painter.layout_no_wrap(text, FontId::proportional(10.5), Color32::WHITE);
+    let bg = anchor.anchor_size(at, galley.size() + vec2(8.0, 6.0));
+    painter.rect_filled(bg, 4, Color32::from_black_alpha(110));
+    painter.galley(bg.min + vec2(4.0, 3.0), galley, Color32::WHITE);
+    bg
 }
 
 /// A whole map put on the graphics card once, to draw pictures of it from
