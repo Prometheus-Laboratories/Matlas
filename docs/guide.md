@@ -39,7 +39,7 @@ Massif tells you when a new version is out, once a day at most (see [New version
 ### Your first map
 
 1. Start Massif. It opens on the [home screen](#the-home-screen). The very first time, it asks **Coming from WorldPainter?**: **Yes** lays the window out like WorldPainter and sets its keys; **No** keeps Massif's own layout.
-2. Choose **New map**, give it a size (1,024 × 1,024 blocks is a good first map), a **Land** (try **Hills**) and a **Seed**, and press **Create map** (or Enter).
+2. Choose **New map**: the sentence near the foot of the window already reads "A 1024 × 1024 map of Hills in Vanilla", a good first map. Change its words if you like, and press **Create map** (or Enter).
 3. The map opens on the **World** side. Pick **Raise / Lower** in the **Tools** panel and paint on the map: the left button raises the ground, the right button lowers it. The wheel sizes the brush.
 4. Pick **Paint terrain**, choose a terrain in the **Terrain** panel, and paint it on. **Ground cover** and **Objects** grow grass, flowers and trees where you paint them.
 5. Look at it in the **3D View** (drag to turn, scroll to come closer, WASD to fly).
@@ -78,20 +78,19 @@ On the left are the ways in:
 
 A `.massif`, a `.world` or a height map dropped on the window opens too.
 
-The settings of a new map sit beside a preview of the whole map, as tall as it is (the cross marks its centre), redrawn as you change them:
+A new map is one short sentence set large near the foot of the window, on the background: **A** *1024* 🔗 *1024* **map of** *Hills* **in** *Vanilla*, with **Create map** at its end (under it in a narrow window). The values in the accent colour, underlined, are its fields: click a number to type it (or drag it), a name to pick another, the chain between the sides to link them (one sets both, at first) or set them apart; Tab goes from one to the next. Each field is as wide as its longest value, so nothing moves whatever you pick (a name too long for it ends in an ellipsis); in a narrow window the sentence goes on a second line before *in*. The small line under the button sets the rest and says what the map makes: *384* **high from** *−64* · **sea off** · the game · its size on disk.
 
-- **Name your map**.
-- **Size**: width × depth in blocks, in whole tiles of 128 blocks, up to 65,536 (262,144 with **Settings ▸ Experimental ▸ Larger maps**, see [Settings](#settings)). Type any number: on Enter or leaving the field, it becomes the nearest multiple and a note says so (5000 becomes 4,992). The chain between the two links them for a square map; click it to set them apart. The line under it says how long the map takes to cross on foot.
-- **Height**: Minecraft's own (Y −64 to 320) or taller, in whole sections of 16 blocks, up to Y 2,032 and down to −2,032 (taller worlds come with a data pack the export writes).
-- **Land**: a landform (**Flat**, **Plains**, **Hills**, **Mountains**, **Islands**) with its **Relief** height, **Features** size and **Ground** level, or a template **From the terrain generator** (alpine range, continents, archipelago…), whose map then opens on the Terrain side with its nodes.
-- **Automatic surface** (grass, sand, rock and snow by height and slope) or one terrain for the whole ground.
-- **Water**: its **Level**, **Lava** in place of water (opaque and glowing, its shores scorched basalt and blackstone), and **Beaches** of sand along the water.
-- **Blocks**: the block palette the terrains are made of: **Vanilla**, a palette of a mod read for this map, or one of your own (see [Block palettes](#block-palettes)).
-- **Seed**, with **Another seed**: the same seed always gives the same land.
+- **Size**: width × depth in blocks, in whole tiles of 128 blocks, up to 65,536 (262,144 with **Settings ▸ Experimental ▸ Larger maps**, see [Settings](#settings)). Type any number: on Enter or leaving the field, it becomes the nearest multiple and a note says so (5000 becomes 4,992). The line under **Create map** says how much room the map takes.
+- **High** (in the small line): the world's height, from Minecraft's own 384 blocks to 2,048 and the most there is (a top at Y 2,032); **from** its bottom, −64 at first, in whole sections of 16 blocks down to −2,032. Taller worlds come with a data pack the export writes.
+- **Of**: the land, a landform (**Flat**, **Plains**, **Hills**, **Mountains**, **Islands**) or a template **From the terrain generator** (alpine range, archipelago, river valley…), whose map then opens on the Terrain side with its nodes; **Surprise me** picks one of them by the map's seed. Each makes its own relief, water and beaches, with the automatic surface (grass, sand, rock and snow by height and slope).
+- **in** *Vanilla*: the block palette, **Vanilla**, a palette of a mod read for this map, or one of your own (see [Block palettes](#block-palettes)).
+- **sea off** (in the small line) becomes **sea at** *63*, to set the level of the water; a click on **sea at** takes it off again.
+
+The map is named **New World** and gets a seed of its own; its name, seed, sea level and blocks can change later in the Info panel.
 
 **Create map** (Enter) makes it.
 
-[![New map selected on the home screen, with dimensions, land and water settings, a live preview and Create map.](assets/workspaces/new-map.webp)](assets/workspaces/new-map.webp)
+[![New map selected on the home screen: the sentence of the new map and Create map.](assets/workspaces/new-map.webp)](assets/workspaces/new-map.webp)
 
 ### The tour
 
@@ -118,14 +117,14 @@ WorldPainter](coming-from-worldpainter.md) has the whole table.
 
 Behind it is the background chosen in **Settings ▸ Appearance ▸ Home background**, one of four styles:
 
-- **Ridges**, the default: ranges of mountains seen from afar, one in front of the other, under a glow of the accent low on the right, made of dithered dots. The ranges drift and breathe; the glow pulses. **Palette** colours the glow and the crests (**Theme**, the accent, by default; **Ember**, **Glacier**, **Dusk**, **Forest**), **Height** sets how tall the ranges rise (60 to 140 %), **Glow** how strong the glow is (0 to 150 %) and **Ranges** how many there are (3 to 8).
-- **Waves**: smooth bands of colour rising from the foot and melting into each other. **Palette** (**Theme**, **Flamingo**, the default, **Lagoon**, **Ember**, **Glacier**, **Ink**), **Scale**, **Melt**, **Speed** and **Direction**.
-- **Pixel**: the same waves in large square pixels, with a **Pixel size**.
-- **Prism**: crisp columns of colour drawing a **Shape** (**Crest**, **Valley**, **Tide**, **Slant**, **Lens**), growing from the side **Direction** says and moving as **Motion** says (**Expand**, **Gather**, **Breathe**), in their own palettes (**Theme**, **Ember**, the default, **Ultraviolet**, **Petrol**, **Citron**, **Blue hour**).
+- **Pond**, the default: a pond seen from above, laid in blocks. Koi swim their rounds under the surface, their bodies bending from head to tail; lily pads bob, a lotus opens by them, willow strands hang from the top corners and sway; caustics dance on the bed, and the leaves, pads and fish cast shadows. Now and then a koi rises toward the light and rings spread from it, a petal lands and is pushed on by a koi's wake, a dragonfly lands on the lotus and leaves. In the light theme the light drifts from day to golden hour and back; in the dark one the pond is moonlit, with fireflies. It is a loop of 20 seconds that closes on itself, at 30 frames a second.
+- **Forest river**: a river seen from above in the same blocks, winding through a forest between low banks of sandy rock, grey boulders along the water and a little falls near the top. Conifers, broadleaf crowns, a few autumn trees, one or two in blossom and lilac bushes line the banks, each casting its shadow to the bottom right (long, to the right, at dusk). The view is fixed: only the water moves, its ripples and sparkles drifting downstream and its foam flickering at the falls and around the rocks, with a few crowns swaying; a summer day in the light theme; in the dark one a dusk, the low sun golden from the left, the ripples catching orange and pink, a few fireflies.
+- **Axolotl**: a pink and white axolotl floating on its back in the middle of a pond of the same blocks, its eyes closed in a smile and its little arms up. It breathes slowly, its belly rising, its frilly gills sway, it drifts and turns a little, and rings spread from it over the water while its soft shadow follows it on the bed. The light gathers in rounded cells that move slowly over the bed; tiny fish cross in shoals, bubbles rise in dotted trails, and frilly corals, seaweed and lily pads line the sides and the corners, leaving the middle open for the words. Pastel turquoise water with pink and lavender corals in the light theme; in the dark one a deep blue night, magenta and violet corals and small glowing motes twinkling. A loop of 20 seconds at 30 frames a second, as the pond.
+- **Solid colour**: one plain colour, picked among twelve (Sand, Clay, Rose, Lilac, Periwinkle, Sky, Lagoon, Sage, Moss, Butter, Stone, Slate) shown in the picture's place. Each is pale in the light theme and deep in the dark one.
 
-The words over it always stay legible: the colours are held toward the page's own under the text, and over Waves, Pixel and Prism the new map's settings sit on a solid surface. In the light theme the colours soften into pastels; in high contrast they turn to calm greys. The background moves at 12 frames a second at most, only while the home screen is in front; with **Animate the background** off, or Reduce motion on, it stands still.
+Nothing sits between the background and the words: the picture only shades gently towards its foot across its whole width, from nothing a little below its middle to its strongest at the bottom edge, lighter under the pond's dark words by day, darker under light words elsewhere; on a plain colour it does not. In high contrast the colours turn to calm greys. The background moves while the home screen is in front and, with **Animate in the background** on (the default), while another window is in front too, at 30 frames a second at most, so that a home screen left on a second screen stays alive; it stops while the window is minimised or hidden. With **Animate the background** off, or Reduce motion on, it stands still. Backgrounds chosen in versions before 1.5.1 (Ridges, Waves, Pixel, Prism) come back as the pond.
 
-![Settings ▸ Appearance: the Home background section with Waves chosen and its live picture](images/settings-appearance.png)
+![Settings ▸ Appearance: the Home background section with Forest river chosen and its live picture](images/settings-appearance.png)
 
 ## The window
 
@@ -154,7 +153,7 @@ or **View ▸ Compact mode** puts the top of the window on one row, for small sc
 
 ### Workspaces
 
-Workspaces are the tabs along the top: arrangements of panels. **+** duplicates the one in front; right-click a tab to **reset** it (back to how it came, a copy back to what it was copied from), duplicate it, rename it or delete it. **View ▸ Reset workspaces** puts every one back as it came. The layout is saved and comes back the next time Massif opens.
+Workspaces are the tabs along the top: arrangements of panels. **+** duplicates the one in front; right-click a tab to **reset** it (back to how it came, a copy back to what it was copied from), duplicate it, rename it or delete it. **View ▸ Reset workspaces** puts every one back as it came. The layout is saved and comes back the next time Massif opens. Switching workspace keeps the 2D map where it was: the new workspace's map shows the same spot at the same zoom.
 
 ### Areas and the panel chooser
 
@@ -225,7 +224,7 @@ The menus hold every command, each item with its shortcut beside it (⌘ on a Ma
 - **Massif** (the Mac's app menu; the first menu on Windows and Linux): **About Massif**, **Settings…** (⌘,), **Check for Updates…**, **Full Screen** (F11), **Quit**.
 - **File**: **New World…** (⌘N), **Open…** (⌘O), **Import WorldPainter World…**, **Import Minecraft World…**, **Merge Massif Map…**, **New World from Height Map…**, **New World from a Real Place…**, **Open Recent**; **Save** (⌘S), **Save As…**, **Save Point…**, **World Information…**, **Import Report…** (after importing a WorldPainter world), **Game & mods…**; **Share Image…**, **Export Height Map…**, **Export Region…**, **Export Selection as Schematic…**, **Export to Minecraft…** (⌘E); **Run Script…**; **Import Pack…**, **Export Pack…**.
 - **Edit**: **Undo** and **Redo** (naming the step), **Select All**, **Deselect**, **Invert Selection**; **Auto biome: whole map**, **Auto paint: whole map…** (asks the style), **Automatic rules…**, **Smooth terrain…**, **Covers of Layers to Ground…**; **Whole map ▸** (Erosion, Thermal erosion, Rivers, Lakes, Smooth, Sharpen, Terraces, Strata, Scale and raise, then Snowfall… and Caves…), **Replace terrain…**, **Relief of a Real Place…**, **Import Mask…**, **Add Reference Image…**; **Ores…**, **Analyse the map…**.
-- **View**: the theme (**Follow the system**, **Light**, **Dark**), **Fit the whole map**, **Show Annotations**, **Reset workspaces**.
+- **View**: the theme (**Follow the system**, **Light**, **Dark**), **Fit the whole map**, **Show Annotations**, **Show Water** (⌥W), **Reset workspaces**.
 - **Help**: **Massif Help** (F1), **Keyboard shortcuts**, **Take the tour**, **Where are my WorldPainter tools?**, **Report a Problem…**, **Record Performance…**, **Join the Discord…**, **Home screen**.
 
 ## The map view
@@ -249,9 +248,11 @@ Picking **Paint biome** shows the Biome mode and **Paint terrain** the Terrain m
 
 The 2D map's header picks what it shows (Terrain, Height, Slope, Biome,
 Relief, True Colour) and what goes over it: contour lines, **Block steps**, **Objects** (the trees, bushes and rocks
-of the layers: shown with the Decor tools and in True Colour, hidden in
-the Slope, Biome and Relief views and with the Sculpt and Paint tools;
-on, the button keeps them shown everywhere) and the grid
+of the layers: never in the Height, Slope and Relief views, which read
+the shape of the ground; by itself, shown with the Decor tools and in
+True Colour, hidden in the Biome view and with the Sculpt and Paint tools;
+once the button is clicked, shown or hidden as it says whatever the tool,
+until its right-click's **Automatic**) and the grid
 of chunks (16 blocks), tiles (128 blocks) and region files (512 blocks).
 The region files' borders are the strong lines, each region named in its
 corner as the game names its file (`r.1.-2.mca`), and the map's footer adds
@@ -288,8 +289,10 @@ The **Info** panel (World) is WorldPainter's: it shows what is under the
 cursor, on the 2D map or in the 3D view, and follows it as it moves, in four
 parts. **Position**: the column's coordinates, its chunk and its region file,
 the levels that have it, and whether the selection takes it. **Ground**: its
-height (the block one stands on), the water over it and how deep, its
-terrain and its biome (painted, or the one the land calls for on automatic).
+height (the block one stands on; with **Settings ▸ Appearance ▸ Heights
+with decimals in Info**, the height as stored, such as 18.875 on a layered
+WorldPainter map), the water over it and how deep (to the same precision),
+its terrain and its biome (painted, or the one the land calls for on automatic).
 **Layers here**: every layer painted there — its ground cover, its tree or
 object layer and the one under the trees, its tree size, its underground
 pockets, its smoothed steps, the combined layers that may have painted it,
@@ -303,6 +306,13 @@ in, of the rock the pockets take). **Measure**: the results of the
 The world's own details — its name, seed, sea level, spawn and block
 palette, the map's size, the memory it takes and the map's cache, its
 file — are in **File ▸ World Information…**.
+
+**Cover steep terrain**, there too, is WorldPainter's option of the same
+name: on, the terrain painted on a column goes on down its sides to the
+lowest column around (its last layer, dirt under grass, a custom terrain's
+own blocks), so that cliffs and steep slopes show it in the export and in
+the 3D view rather than the stone under its top layers. It is off for a
+new map and for maps of before; a WorldPainter world brings its own.
 
 **Help ▸ Massif Help** (F1) opens the help: every part of Massif, topic by
 topic, with a search, and the keyboard shortcuts.
@@ -434,15 +444,30 @@ what the map shows:
   in blue and the heights on a scale beside it: the land at the heights the
   brush acts on, between the limits' lines, is in the accent. Each limit is
   a line across, dragged up or down (Shift: finely) or typed in. Under it,
-  the share of the map the brush acts on.
-- **Only on / except on**: terrains, biomes, water or dry land, and layers:
+  the share of the map the brush acts on. A whole height counts whole
+  blocks (a column is at the block its top is in); a height typed with its
+  decimals, such as 19.375 (three layers on block 19, as the Info panel
+  shows it with Heights with decimals on), is compared with the ground's
+  precise height, for maps of layered ground. With Heights with decimals
+  on, dragging a field moves it in eighths of a block.
+- **Only on / except on**: terrains, biomes, water or dry land, and layers.
+  Water and dry land are as the game has them: a column is under water
+  when its water stands over its top block, so a bank whose top block is
+  at the water's level is dry land. On a map smoothed with layers, the
+  layers under the waterline that Flood fills are under water too, as the
+  2D map, the 3D view, Info and the export have them. Then the layers:
   ground covers (ferns, tall grass, Frost…), tree and object layers, the
   layers under the trees, underground pockets and annotations. As in
   WorldPainter, **only on** asks for every kind listed at once: a ground
   cover and a terrain (meadow fescue and dirt) means that cover on that
   terrain, nowhere else; two of one kind that cannot share a column (two
   terrains, two biomes, two ground covers) mean either. **Except on** keeps
-  off any of what it lists. **Add**
+  off any of what it lists. A **palette** of the Layers panel is one entry
+  too, marked Palette in the list and by a layers icon on its chip: it
+  stands for every layer in it (only on a palette of three tree layers is
+  only on any of the three), whatever the palette holds when the brush
+  paints, so a layer moved in or out later counts or stops counting at
+  once; with a terrain, it means one of its layers on that terrain. **Add**
   opens a list to search, by name or kind, sorted three ways: **On the
   map** (what the map holds first, then the rest), **Recent** (what the
   filters were set to lately first) or **A–Z**. The **eyedropper** beside
@@ -473,6 +498,12 @@ what the map shows:
   columns on either side bare. A **soft edge** brings the brush back over
   that many blocks beyond, rather than at once. The brush outline hatches
   the columns it leaves alone, denser the less it acts there.
+- **Only nearby**: the inverse of Keep away — the brush acts only within a
+  distance of what you list, from the same list: sand along the water,
+  moss beside a village's paths, snow near a terrain. Within the
+  **distance** it acts in full; a **soft edge** fades it out over that many
+  blocks beyond. Both can be on at once: near the water but not on the
+  path. With **Dry land** in Only on, it paints a ring of the shore.
 
 The options are read by squares of 4 × 4 tiles in parallel, each with the
 ring of columns around it its tests need, so that a brush of any size takes
@@ -561,6 +592,9 @@ it, a quick way to try a part of a large map in the game.
 The **Sculpt terrain** group shapes the height of the ground, with the brush picked in **Brushes** and set in **Brush Settings**:
 
 - **Raise / Lower**: the left button raises the ground under the brush, the right button lowers it, by the brush's intensity and shape. With a terrain stamp from the Brushes panel, one click stamps a peak (or carves a valley with the right button).
+
+The tools that lower the ground keep water where it was: land lowered beside a lake or a river under its level stops at that level rather than letting the water spread over it, and a pit dug inland stays dry (Flood fills it). Land lowered into the sea is the exception: the sea runs into it, so that digging into the sea deepens and widens it.
+
 - **Smooth**: evens out the ground, block by block. Its strength and how far it reaches are in Tool Settings.
 - **Flatten**: levels the land to the height where the stroke starts (below).
 - **Set height**: sets the ground to the **Target height** of Tool Settings (the eyedropper beside it takes the height under the cursor).
@@ -596,7 +630,7 @@ A **terrain** is what the top of the ground is made of: grass, sand, stone, a mi
 - **Zones**: each column takes the terrain its height, slope and water call for (below).
 - **Gradient**: terrains blended across a boundary (see the Gradient brush below).
 
-The right button takes the ground back to the map's own terrain. **Paint biome** paints a biome from the **Biomes** panel the same way, its right button back to automatic.
+The right button takes the ground back to the map's own terrain. **Paint biome** paints a biome from the **Biomes** panel the same way, its right button back to automatic; with it in hand, **Tool Settings** lists the same biomes, with their search, to pick one there.
 
 ![The Painting workspace with Paint terrain in hand](images/painting-workspace.png)
 
@@ -780,7 +814,7 @@ first goes further out. A band can be any terrain of the map, a terrain mix,
 or any block of the game or of the mods read in Blocks (Conquest Reforged's,
 say): a block becomes a terrain the first time it is picked.
 
-**Across an edge**, the brush's main way, every column takes the band its
+**Edge**, across an edge, the brush's main way: every column takes the band its
 distance to the boundary says. The bands before the **edge** lie on the side
 of the gradient's first terrain, those after it on the side of its last; out
 of the box the edge falls in the first transition, so the first terrain
@@ -796,7 +830,7 @@ its first click left half painted. Past the gradient's ends the ground is
 left as it is. **Wander** widens and narrows the bands along the edge, so
 that a rim is wide here and thin there as on real ground; the edge itself
 stays where it is. With a selection, the gradient runs in from the
-selection's edge instead. **From the centre** lays it from the brush's centre
+selection's edge instead. **Centre** lays it from the brush's centre
 (its start) to its rim (its end): a patch with a core and rings. The right
 button paints the gradient the other way round.
 
@@ -807,6 +841,32 @@ and a stroke is one step to undo. The gradient is laid in world coordinates
 from the map's seed and its own: the same stroke paints the same ground, and
 strokes side by side join without a seam. A brush thousands of blocks wide
 is worked out a square of 1,024 blocks at a time.
+
+**Slope** lays the gradient by the slope of the ground instead of by
+distance: flat ground takes the first band, the steepest the last, and the
+bands between share the slopes in between, as WorldPainter's Slope Terrain
+Gradient plugin does. The slope is measured as the map's **Slope** view and
+the brush's slope filter measure it (the trend of the hillside over nine
+blocks), so the bands follow what the Slope view shows. In the editor,
+**Minimum slope** and **Maximum slope** bound the range: ground flatter than
+the minimum takes the first band, or is left as it is with **Flat ground ▸
+Untouched**; ground steeper than the maximum takes the last. Each band (and
+transition) takes its width's share of the range, its **Share**, and the bar
+shows the slopes each one covers; **Curve** gives the gentle bands more of
+the range (below 0) or the steep ones (above 0). The transitions blend the
+bands into each other as they do across an edge, so there are no contour
+lines. Any band can have a **Max height**: above it (a ragged line a few
+blocks either side) the band yields to the next, grass only below y 150 say,
+and the last band leaves the ground as it is. Paint with it, or click **Fill
+the selection** (with a selection; make one from a mask or a layer to fill
+that) or **Fill the whole map** in Tool Settings: one step to undo, the same
+ground every time and at any zoom, under water left as it is. A whole map of
+4,096 × 4,096 blocks fills in about a third of a second. The built-in
+**Alpine** (grass below y 150, coarse dirt, gravel, stone, andesite), **Desert
+canyon** (sand, red sand, sandstone, terracotta) and **Temperate hills**
+(grass, moss, coarse dirt, stone) are laid by slope: picking one switches the
+brush to Slope, and a gradient you save with slope settings keeps them,
+in the map, in your gradients and in packs.
 
 **Edit…** opens the gradient's editor. **Presets** along its top are the
 built-in gradients, yours and the map's: a click starts from one. The bar
@@ -1075,6 +1135,23 @@ kind of land, the three terrains of each biome. They are kept with the
 settings. Forests are told from the ground for now (podzol, coarse dirt);
 trees will count when layers exist.
 
+## Map size
+
+**Edit ▸ Map Size…** makes the map larger or smaller by whole tiles of 128 blocks, on any side, with nothing to redo by hand at its edges.
+
+- **Tiles on each side**: tiles added to the north, south, west or east of the map; a negative number crops that side. The tiles added make a whole band along the side, even where the map has holes.
+- **The picture**: a click on a tile adds it or takes it away, a drag does the same over every tile it crosses (the first tile decides which), as WorldPainter's Add/Remove Tiles. The tiles added show in the accent colour, those taken away crossed out, the new map's outline around them. **Reset** forgets the sides and the clicks.
+- **The land added**:
+  - **The edges continued**: the heights, water, terrains and biomes of the map's edges carried on outward. Next to the edge the land starts from the very column of the edge; farther out the heights are smoothed (as a membrane stretched from the edge) and take on some relief of their own, as much as the edge has about there. Seas and lakes along the edge go on.
+  - **Sea**: the land slopes down from the edges to a sea floor **Depth** blocks under the water level.
+  - **Flat land**: the edges ease to a plain at **Height**.
+  - **Generated**: the hills of the generator of new maps, seeded by the map's seed.
+
+  **Eased over** (Sea, Flat land, Generated) sets over how many blocks the edges ease into that land: no cliff at the seam.
+- The summary says the new size and how many tiles are added and taken away; a side is at most 32,768 blocks.
+
+**Apply** works in the background and is one step to undo. A tile taken away goes on every level, with its layers, streams, caves, sculpted matter and the trees a Forest node stood on it, and drops the selection; a structure, village, building, wall or graph area goes when none of it is left on the map. The tiles added are new land with nothing painted on it yet.
+
 ## Layers
 
 What WorldPainter calls layers — its custom plant layers, custom object
@@ -1265,8 +1342,11 @@ all), each with the pieces it may use: a box per kind, greyed where its top
 block has none in the game or the mods read. Those you change are in bold;
 the others take the defaults of their block, from the game (slabs and stairs
 for stone, bricks and planks, layers for snow) and from the mods' profiles —
-Conquest Reforged's gives its soils, sands and gravels layers and its rock
-and masonry the whole range. A block no rule names takes its height in
+Conquest Reforged's gives its soils, sands, gravels, mudstones (the game's
+terracottas), dripstone, rock and masonry the whole range: layers, and
+stairs, vertical slabs and corners where a slope climbs more than layers
+can follow. The game's deepslate has no pieces in Conquest, and stays
+whole. A block no rule names takes its height in
 layers or slabs, where it has them. **Back to the defaults** forgets the changes;
 **Apply** is one step to undo.
 
@@ -1448,8 +1528,15 @@ at all, typed or picked from the game's blocks — with its colour on the map
 and the **opacity** it shows at, a **density** (the
 share of the painted ground where something grows), a **height** (cane and
 cactus 1 to 3 blocks), **only on soil** (grass, dirt, podzol, moss, mud:
-plants pop off sand and stone in the game) and **under water** (seagrass,
-coral). The right button takes a cover off. The brush, its intensity and its
+plants pop off sand and stone in the game) and **where** it grows:
+**Ground**, **Ground & water** (on dry ground and in water no deeper than
+the plant is high, rising out of it and waterlogged where its block can be:
+reeds by a river, one cover for the bank and the shallows), **Under water**
+(seagrass, coral, at any depth) or **On water**, floating on
+the top of still water (lily pads, Conquest Reforged's duckweed): in the air
+just over the water's top block where that block is still, never on the
+flowing water at an edge or a fall, nor on dry ground (the **Lily pads**
+preset, among the water plants, is one). The right button takes a cover off. The brush, its intensity and its
 options (height band, slope, only on a terrain…) apply as with any paint;
 the eyedropper picks the cover under the cursor.
 
@@ -1496,36 +1583,125 @@ deep they go into the ground) and **replace the ground** (otherwise their
 blocks only take the place of air, water and plants). The right button takes
 a layer off; Add objects… reads more files into a layer.
 
+### Species of trees
+
+Every tool that grows trees picks them from one list, the map's **species**,
+so that a spruce is the same spruce wherever it grows:
+
+- the tree generator's ten (`oak`, `spruce`, `birch`, `cherry`, `palm`,
+  `willow`, `acacia`, `dead`, `great_oak`, `giant_sequoia`);
+- the tree pack's sixteen (`tall_spruces`, `slender_spruces`, `firs`,
+  `larches`, `giant_redwoods`, `big_oaks`, `pale_oaks`, `birches`,
+  `cherry_trees`, `acacias`, `willows`, `rainforest_giants`, `palm_trees`,
+  `dead_trees`, `bushes`, `azalea_bushes`), always the same trees;
+- the map's own, made with **Grow trees…**, and the generator's species
+  edited there (listed as *Edited for this map*).
+
+The Forest node's species, Populate's **Trees** of each family of biomes,
+vegetation groups, the Packs panel, the WorldPainter import and scripts
+all take them. A species is named by its id or its name (`Big oaks`,
+`big_oaks`), so maps, graphs and groups of before keep their trees. Every
+tree grown from a species remembers it: saving the species in Grow trees
+grows them all again (one step to undo). Trees added before 1.5.1 stay as
+they are.
+
 ### Growing trees
 
 **Grow trees…**, in the Objects tool's settings and beside Add objects… in
 a layer's, grows trees from a few settings rather than reading them from
-files. Start from a kind (Oak, Spruce, Birch, Cherry, Palm, Willow, Acacia,
-Dead tree, and two giants: Giant sequoia, about a hundred blocks tall, and
-Great oak) and change what makes it:
+files. It is the editor of the map's **species of trees**: start from a
+species (Oak, Spruce, Birch, Cherry, Palm, Willow, Acacia, Dead tree, two
+giants — Giant sequoia, about a hundred blocks tall, and Great oak — or one
+of the map's own) and change what makes it:
 
 | Setting | What it does |
 |---|---|
+| Scale | **Game**: the game's sizes, an oak 5 to 8 blocks tall on a trunk of one with its leaves within reach, a spruce 7 to 11, the giants as the game's dark oak and mega spruce on trunks of two by two. **Grand**: trees two to four times as tall, as every tree of Massif was before 1.5.1. Switching a built-in species takes its settings at the other sizes |
+| Blocks | **Survival**: only logs and leaves, the blocks a tree of the game has. **Detailed**: thin branches of fences and walls, trunks that flare at their foot with stairs and slabs |
+| Block set | **Minecraft**, the game's blocks, or **Conquest Reforged** (Experimental): the mod's logs, log branches of every thickness, bark, leaves and needle plates, by the part of the tree they make; its Wood and Leaves lists are the mod's. A map of them is for the mod |
+| Engine | **Rules**, the trees Massif has always grown. **Growth** (Experimental, offered in Grow trees with Conquest Reforged's blocks only for now; the game's blocks grow by Rules) grows them limb by limb towards the light, as a real tree fills its crown: a conifer's needles in pads and sprays, a broadleaf's leaves in clumps at its twigs' ends with the sky between them. With Conquest Reforged and a wood that has the mod's diagonal branches (oak, orange pine, beech, birch, acacia), it lays the tree as the mod's builders do: see below |
+| Form | **Alive**, or **Dead** (broken high up, a few bare limbs left), **Fallen** (lying along the ground, its root plate raised) or **Stump** (cut a block or a few above the ground) |
 | Height, Trunk width | The tree's size, up to 128 blocks tall and 9 across; each seed varies it a little |
 | Limbs | How many limbs leave the trunk, in a spiral (in whorls for a cone) |
 | Droop, Reach for the sun | How much branches bend down under their weight, and turn up to the light |
 | Crown | Cone, Round, Umbrella (flat clumps), Weeping (curtains of leaves), Palm (fronds) |
 | Clump size, Fullness | The clumps of leaves at the ends of the twigs; 0 % for a bare tree |
+| Leaf colour | Yellower or greener: patches of the leaves laid in a yellower or a darker kind, more of them the further from its own (the game's birch or dark oak leaves; the mod's autumn or dark beech, aspen, willow, larch… leaves) |
+| Snow | Layers of snow on the tops of the leaves and limbs open to the sky, on more of them and deeper as it rises |
 | Wood, Leaves | The blocks |
-| Survival friendly | Only logs and leaves, the blocks a tree of the game has (on at first; off for fences, walls, stairs and slabs) |
 | More settings | The trunk's flare, how far up it goes, where the limbs start, branch levels (1 to 4), their angle, length and how crooked they grow |
 
-The trunk flares into roots at its foot, smoothed with stairs and slabs.
-Every tree but a palm has roots as thick as its trunk (a thin one, one to
-four logs lying at its foot); they dip into the ground so that they hold
-to a slope, and the ground round the foot turns to rooted and coarse dirt
-(plain dirt before 1.17). A conifer's roots stay near the surface; a palm
-has a small bulb. Below the foot, roots and root ground only replace
+Species grow at **Game** scale with **Survival** blocks in a new map. A map
+made before 1.5.1 keeps the grand trees it had: its built-in species stay
+**Grand** in it, so its Forest, Populate and groups grow the same trees,
+block for block. The Forest node's **Size** and Populate's sizes still
+multiply a species' own. A script makes the two choices after an `@` in a
+species' id: `species.1: "oak@grand"`, `species.2: "spruce@game+detailed"`;
+the Forest's species picker shows them (**Oak · Grand**) and keeps them for
+the species picked, until **The species' own Scale and Blocks** takes them
+off. A bare id grows as the species says. A graph made before 1.5.1 has its
+Forests' built-in species written so (`oak@grand`), so that it grows the
+trees it grew.
+
+**Growth with Conquest Reforged** lays a tree as the mod's builders lay
+theirs by hand, piece by piece. The trunk stands on one block, three
+quarters of a block across, in the mod's pillars and quarter logs, the
+quarter's corner following the trunk as it leans; a trunk thicker than a
+block stands in four quarters round a corner. Each block a limb crosses
+takes the diagonal branch whose shape runs most as the limb does there,
+each piece starting where the last ends, and the limb ends in a spray of
+twigs. No piece floats: every one hangs from the trunk. The leaves lie
+against the wood, never two face to face, in clumps with notches between
+them, the crown starting about a quarter of the way up and the main limbs
+showing where they leave the trunk; a pine's needles (Orange pine with
+Pine needles) lie in pads, clumps with rims and short twigs under them and
+needles standing up at their edges. A tree takes about the blocks a
+hand-built one of its height does: an oak 17 high about two hundred.
+
+The settings stand in two columns beside the tree of the **Seed** in 3D,
+on a patch of its ground (grass, or podzol under a conifer, its shadow
+on it), seen in perspective as in the World 3D view: a drag turns it, from above
+or from below, a right or middle drag (or a drag with Shift) moves it, the
+wheel brings it nearer, a double click brings it back. Above it,
+**Procedural** shows the tree as it grows before it is laid in blocks, its
+limbs as tapered tubes whose bark turns with them and its leaves as soft
+clumps; **Minecraft** and **Conquest** show its blocks of that set, each
+of its own model and textures as the game draws it (a whole block as a
+box, Conquest Reforged's branches, leaves and needles of their models,
+fences and walls joined), whatever the species' Block set (they follow it
+when it changes). Conquest Reforged, as a Block set and as a view, is
+offered only with the mod loaded in **File ▸ Game & mods…**. What lies
+under the foot shows as patches of the ground, as in the game. The next
+four seeds' trees are under it: a click takes one.
+
+**Save species** keeps the settings as that species in the map, and every
+tree of the map grown from it grows again as it now says — the Forest
+node's, Populate's, a vegetation group's, the Packs panel's and those Grow
+trees added. Type a name under **New species** to save them as a new
+species of the map instead. See [Species of trees](#species-of-trees).
+
+The trunk flares at its foot, smoothed with stairs and slabs. A tree
+whose trunk is two blocks wide or more has short roots of bark that spread
+low round its foot and sink into the ground, so that they hold to a slope,
+and the ground round the foot turns to rooted and coarse dirt (plain dirt
+before 1.17); a thin trunk, a birch's or a small tree's, has none, and a
+palm has a small bulb. Below the foot, roots and root ground only replace
 ground, never air. In the tree,
-thick wood is logs laid along their axis, thinner branches walls (of the
+the trunk is logs laid along its axis, its limbs bark all round, thinner branches walls (of the
 stone closest to the bark), the thinnest fences (of the planks closest to
-it) that vanish into the leaves, whose clumps leave gaps the wood shows
-through; every leaf is persistent and
+it) that vanish into the leaves. The trunk bends a little on its way up
+(a conifer's and a palm's keep their own line) and narrows towards the top.
+The leaves gather in lobed clusters round the ends of the twigs, uneven
+and rough at their rim, thinner underneath, with round gaps the wood shows
+through; the twigs' wood stops short of their tips and every log end that
+would look out of the crown is under a leaf. A conifer's needles lie in
+plates along its branches, layer over layer, the leader leafy only near
+the top. Oaks mix in some dark oak leaves (and dark oaks some oak);
+willows and trees of jungle, dark oak or mangrove leaves have vines
+hanging from their crown; oaks, dark and pale oaks and birches drop leaf
+litter on the ground under them (cherries, pink petals), which lies only
+on the ground in the export and is not drawn in the 3D View. Every leaf
+is persistent and
 within the game's reach of wood (a palm's fronds reach further). Nothing
 floats: every block holds to the trunk. The picture shows the tree of the
 seed, and those of the next four seeds under it; a click on one takes its
@@ -1643,6 +1819,13 @@ height comes back to Where I click until you pick one.
   67,108,864 columns. Nothing was flooded.**). Stopped halfway, the water
   would stand cut off where it stopped, a wall of water over the land and
   the sea beyond it.
+- On layered ground (a map smoothed with layers or slabs, such as one
+  imported from WorldPainter with Conquest's layers), the water reaches the
+  shallowest step under its waterline: a column whose top block lies under
+  the water, though its height rounds up to it (19.6 under water at 20),
+  is flooded, and its piece is waterlogged on export. The 2D map shows the
+  water over it, the 3D views draw it, and the sculpting brushes and water
+  tools keep it under the water.
 
 **Water brush.** It lays water under the brush at the water height chosen;
 the right button takes water off.
@@ -1658,34 +1841,49 @@ step to undo.
 
 ## Streams
 
-The **Streams** tool (Water group) paints streams, brooks and ponds with a
-profile, the way a brush paints a terrain. Profiles are kept with the map
-and grouped by **Palette**; **New stream** copies the one chosen, and
-**Delete** takes it away. A profile has:
+The **Streams** tool (Water group) paints streams, brooks and ponds as a
+layer, the way WorldPainter paints its layers: the map's heights, terrains
+and water stay as they are. What a stream makes, its bed cut into the land,
+its water, its banks and its bed's terrain, is made when the world is
+exported, from the land as it is then; the 2D map and the 3D view show it
+already. Rub a stream out with the right button and nothing of it is left,
+even where the land was sculpted under it since; change its profile and
+every stream painted with it changes.
 
-- **Cut**: how far its bed lies under the land a block in from its banks;
-  twice as far two blocks in, and so on.
-- **Max depth**: the deepest its bed goes. A wide stream reaches it in its
-  middle; a narrow one stays shallower.
-- **Streambed**: a terrain for its bed, or **As painted** to keep the one
-  painted there.
-- **Non-full blocks** on the streambed and on the banks: layers, slabs and
-  stairs, waterlogged under the water, whatever the map's smoothing switch
-  says. **Width** is how far from the water the banks are smoothed.
-- **Smooth water** and **Water height**: the water stands under the land at
-  its banks, never over it, by the height given. Without Smooth water the
-  height is whole blocks. With it the height is in eighths of a block, kept
-  for a mod that makes water of part of a block, through its extension; the
-  game's own water stays in whole blocks under it. Where such water is a
-  block deep or less it takes the place of the streambed's non-full blocks,
-  and the settings warn of it.
+Profiles are kept with the map and grouped by **Palette**; **New stream**
+copies the one chosen, and **Delete** takes it away, with what its streams
+made. A profile has:
+
+- **Bed**: **Cut** is how far its bed lies under the land a
+  block in from its banks; twice as far two blocks in, and so on. **Max
+  depth** is the deepest it goes: a wide stream reaches it in its middle, a
+  narrow one stays shallower. **Terrain** is the terrain of its
+  bed, or **As painted** to keep the one painted there.
+- **Non-full blocks** **On the streambed** and **On the banks**: layers for
+  the mods that have them (Conquest Reforged), else slabs and stairs,
+  waterlogged under the water, whatever the map's smoothing switch says.
+  The banks are wrapped as smoothed land is: no side of a full block shows
+  along them. **Bank width** is how far from the water they are smoothed.
+- **Water**: the water stands under the land at its banks, never over it.
+  water **Height** lowers it, for a stream run dry: whole blocks, or with
+  **Smooth water** eighths of a block, kept for the Water Levels extension,
+  which writes them for the mod; the game's own water stays in whole blocks
+  under it. Without that extension, smooth water a block deep or less takes
+  the place of the streambed's non-full blocks, and the settings warn of it.
 
 Painted over flat land, a stream is a still pool, a pond shallower than a
-block included. Its water never stands higher than the land at its edges.
-The right button rubs a stream out and gives the land back as it was: a
-stream only notes how far it cut each column, so painting it again, or
-another over it, recomputes the bed. Trees, rocks and plants painted over
-it stand on its bed and banks at their height.
+block included. On layered land (Smooth terrain with layers or slabs) its
+water stands at the true height of its lowest bank, as Flood's does, and
+the layers under its waterline are waterlogged. A stream painted into a
+lake leaves the lake's water as it is and deepens its bed. Trees, rocks and
+plants painted over it stand on its bed and banks at their height.
+
+The River tool's **Draw only** paints a river's course with a stream's
+profile instead of digging it.
+
+Maps saved by Massif 1.4 and 1.5, whose streams were cut into the land, get
+their land back when opened; their streams are then made on export like
+the others.
 
 ## Rivers
 
@@ -2033,6 +2231,16 @@ objects per 100 blocks², from few (blue) to many (red), with its scale at
 the bottom left. Land where nothing is placed keeps its colours, and the
 objects step aside while the density shows, so that how thick each forest,
 thicket or scree will be can be seen before exporting.
+
+### Hiding the water
+
+**Show water** (the waves) in the header of the 2D map and of each 3D view
+shows or hides the water and lava over the land, in that view alone;
+**View ▸ Show Water** (⌥W) does it in every view at once. Hidden, the
+ground under them shows as if dry, to see and paint a lake's or the sea's
+floor: the brushes reach the ground under the water either way. Only the
+views change: the map keeps its water, and the export lays it.
+
 ### Underground on the 2D map
 
 **Underground** in the 2D map's header (the split square) cuts the map
@@ -2166,8 +2374,10 @@ savanna, or as a jungle by its river, stays bare.
 - **Trees**: how many, 100 % as the game.
 - **Clumping**: from trees one by one (0 %) to woods with wide clearings
   (100 %).
-- **Tree layer**: the tree pack's species, or one of the map's own object
-  layers (an imported schematic of palms) grown in their place.
+- **Trees**: the biome's own mix of the tree pack's species, one of the
+  map's [species](#species-of-trees) (the list the Forest node picks from),
+  or one of the map's own object layers (an imported schematic of palms)
+  grown in their place.
 - **Ground plants** and **Flowers**: how much of the ground grows plants,
   how many of them are flowers.
 - **Bushes** under the trees; in deserts, **Cacti**: the share of the
@@ -2262,7 +2472,7 @@ of the ground; the water and the ice of Frost stay as they are.
 
 - Left drag turns the view, right drag moves it. Scroll flies toward the land under the cursor and back; Alt + scroll comes closer around the point the view turns about, Shift + scroll moves the view. Double-click looks at the point under the cursor. The view never goes into the ground or under the sea: turned, moved or flown down against the land, it stays over it, rising over a hill behind it; walking in 3D Sculpt as a ghost still goes through. Seen from under the map, the bottom of the world is bedrock, as the export lays it (grey in Height, Slope and Biome).
 - **W A S D** or the arrows fly over the map, **Q** and **E** go down and up (Shift: faster).
-- The header picks the mode (**Terrain**, **Height**, **Slope**, **Biome**, **Relief**, **True Colour**), **Show water**, **X-ray** (the caves under the ground drawn through it, warm near the surface, cold deep down), **Objects** (the trees, bushes and rocks of the layers shown or hidden: shown by default in Terrain and True Colour, hidden in Height, Slope, Biome and Relief, each family of modes keeping its own choice) and **Density** (the land coloured by how many objects its layers will place, from few in blue to many in red), **Shaders** (the sun: the look of a Minecraft shader pack, with the sun's shadows cast by the hills and the trees, shade where blocks close in, warmer sunlight and the Render side's AgX colours; remembered from one session to the next), **Studio** (the aperture: a plain dark sky, without fog, haze, clouds or shaders, and the land's surface alone, without the map's outer sides; remembered from one session to the next), and buttons to look at the middle of the map view or show the whole map. In Height, Slope and Biome the map's outer sides are drawn in a neutral grey rather than in each edge column's colour all the way down.
+- The header picks the mode (**Terrain**, **Height**, **Slope**, **Biome**, **Relief**, **True Colour**), **Show water**, **X-ray** (the caves under the ground drawn through it, warm near the surface, cold deep down), **Objects** (the trees, bushes and rocks of the layers shown or hidden: shown by default in Terrain and True Colour, hidden in Height, Slope, Biome and Relief, each family of modes keeping its own choice) and **Density** (the land coloured by how many objects its layers will place, from few in blue to many in red), **Shaders** (the sun: the look of a Minecraft shader pack, with the sun's shadows cast by the hills and the trees, shade where blocks close in, warmer sunlight and the Render side's AgX colours; remembered from one session to the next), **Studio** (the aperture: a plain dark sky, without fog, haze, clouds or shaders, the land whole with its sides; remembered from one session to the next), and buttons to look at the middle of the map view or show the whole map. In Height, Slope and Biome the map's outer sides are drawn in a neutral grey rather than in each edge column's colour all the way down.
 - In the **Terrain** look every block shows its texture from the game and from the mods and resource packs read in the Blocks panel. **Settings ▸ Graphics ▸ Game textures in the 3D views** turns it off.
 - Large maps are drawn coarser far away and every block near the eyes; **Settings ▸ Graphics** sets how much the views load (see [Settings](#settings)).
 
@@ -2344,10 +2554,12 @@ to the shared one.)
   sculpts 64 blocks around at most: the work of a dab grows with the cube
   of its size — a dab of Raise / Lower takes about 18 ms at 64, 50 ms at
   96 and 145 ms at 128, smoothing sculpted matter 32, 200 and 310 ms —, so
-  a larger brush works as 64 for the tools that shape or paint matter
-  (Raise / Lower, Paint terrain), the top of the view showing its size in
-  the accent and Brush Settings saying so under **Size**; the map's
-  brushes go as wide as on the map.
+  a larger brush works as 64 for the tools that shape matter
+  (Raise / Lower, smoothing), the top of the view showing its size in
+  the accent and Brush Settings saying so under **Size**. **Paint
+  terrain** and the map's brushes go as wide as on the map: Paint takes
+  whole columns and the matter sculpted in them, about 4 ms a dab at 256
+  and 48 ms at 2000.
 - **Player** walks in the view as in Minecraft with Axiom, to see and
   sculpt the land at a player's height: it comes down where the middle of
   the view looks, with Minecraft's body (0.6 × 1.8 blocks, its eyes at
@@ -2657,7 +2869,10 @@ every block and shape, ticked or not. A whole
 block becomes a terrain and any other (a plant, a shape) a ground cover, as
 the game's do. The terrains of a mod mix, lay in patterns and beds, and
 serve the automatic paint like any other. A mod's tall plants (its lilacs,
-peonies…) grow in their two halves, and its plants grow
+peonies…) grow in their two halves, the upper one a block over the
+lower with its other properties, and none where there is no room for it
+(any block whose states have a lower and an upper half, however it came to
+the map), and its plants grow
 on its own ground: its grass, moss, forest floors, dirts, soils, silts,
 muds and peat count as soil.
 
@@ -2887,7 +3102,8 @@ A world, or a part of one, from the relief of a real place on the Earth.
   (over 16,384 blocks a side) or that may not fit in the computer's
   memory. Size and relief are one step: undo puts the map back as it was,
   size and all. (In the Terrain Generator, the graph's **Terrain size**
-  in Node Properties sets how much of the world the terrain covers.)
+  is the terrain's own scale, not the map's: Apply stretches the terrain
+  over the map whatever its size.)
 - **Source.** **Terrain Tiles** are the heights of the whole Earth, about
   30 m apart (finer where better data exists), ocean floors included,
   downloaded as needed. **A file** reads one you downloaded: a GeoTIFF
@@ -3268,11 +3484,13 @@ from a height map takes a height too.
 
 #### General
 
-- **Where to save it**: the **Saves folder** (your Minecraft saves, found by itself; **Choose the folder** for another) and the **Name** of the world in Minecraft.
-- **Minecraft**: the version to write for, from 1.7.10 to 26.3 and every newer game installed (the installed ones are marked). A line says what that version's chunks hold (Y −64 to 320 for today's chunks, 0 to 255 before 1.18). With mods on the map, a note says when the version does not suit them, with a button to export for theirs.
+- **Where to save it**: the **Saves folder** (the folder of your last export, else your Minecraft saves, found by itself; **Choose the folder** for another) and the **Name** of the world in Minecraft, made from **Settings ▸ Export ▸ World names** (the map's name by default) and free in that folder (`-2`, `-3` after it otherwise).
+- **Minecraft**: the version to write for, from 1.7.10 to 26.3 and every newer game installed (the installed ones are marked). It opens on the version of your last export. When the folder chosen is in an instance (Prism Launcher, MultiMC, CurseForge, the Modrinth app or Minecraft's own launcher), the version that instance plays is proposed, else that of the world last saved there, with a line saying why (a 1.12 instance: 1.12.2); you can still pick another. A line says what that version's chunks hold (Y −64 to 320 for today's chunks, 0 to 255 before 1.18). With mods on the map, a note says when the version does not suit them, with a button to export for theirs.
 - **Game**: **Allow cheats**, **Structures beyond the map** (Minecraft generates villages, strongholds and the like in the land it makes around the map), and **Only the selection** when there is one (only the tiles of 128 × 128 blocks it reaches are written).
 - **World border**: its **Centre** and **Size**, and **Fit the map** to centre it on the map, just large enough.
 - **Data packs**: zips or folders copied into the world and enabled (**Add data packs**, **Add a data pack folder**, **Remove**).
+
+The map keeps, in its file, what its last export was made with: its rules, **Only the selection**, a test export's part (blocks typed in, regions picked) and its data packs. Exporting the same map again, the dialog offers them as they were; a data pack no longer where it was is left out.
 
 [![General tab showing the saves folder, world name, Minecraft version, world border and data packs.](assets/workspaces/export-general.webp)](assets/workspaces/export-general.webp)
 
@@ -3544,6 +3762,16 @@ objects, ores and water), with the game's textures and models, nearest
 the view first: the image fills in from the middle out. While the view
 stays still it adds a sample a pixel a frame and grows clean; moving, it
 draws a quarter of the pixels and starts again.
+
+Mods' blocks are drawn with their own models too: the JSON models of the
+game's kind and the OBJ models mods load with Forge's or Porting Lib's
+loader (Conquest Reforged's needles, leaf plates, branches and many of its
+props), turned as their block states say. A model may reach past its
+block, as Conquest Reforged's pine needles spread over the blocks around
+them: it is drawn there too, unless a whole block stands there. The
+textures of models larger than the game's 16 pixels (Conquest Reforged's
+are 32 and 64) keep up to 64 pixels, so fine needles stay sharp up close.
+The 3D views still draw such blocks as cubes or leave them out.
 
 Its panels are editors as any other, in the **Render** section of an
 area's chooser: **Render Viewport**, **Sun and Sky**, **Camera**, **Render
@@ -4018,6 +4246,13 @@ their own:
   (not while their tiles are still being built), a quiet note suggests the
   preset one step lower, with a button that applies it; its × stops the
   suggestion for good.
+- **Export**: **Minecraft worlds**, what the export dialog opens with:
+  the **Folder** worlds go to and the **Version** they are for (each
+  export keeps its own for the next, across restarts), **Detect the
+  version** from the instance or the worlds of the folder chosen, and
+  **World names**, a template of the same tokens as the files' (`{name}`
+  by default, `{name} {date}`, `{name} {counter}`…), made a name every
+  system takes and free in the folder.
 - **Export**: **File names**, the name every export is offered under
   (worlds, schematics, height maps, render images and animations, Share
   Image pictures): a template of tokens — `{name}` (the map's), `{kind}`

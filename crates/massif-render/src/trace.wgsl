@@ -33,6 +33,8 @@
 // A resource pack's LabPBR maps, layer for layer with the atlas.
 @group(0) @binding(16) var normal_maps: texture_2d_array<f32>;
 @group(0) @binding(17) var specular_maps: texture_2d_array<f32>;
+// The models' textures larger than the game's, 64 pixels a side.
+@group(0) @binding(18) var fine_atlas: texture_2d_array<f32>;
 
 const UNIFORM: u32 = 0x80000000u;
 const CLASS_CUTOUT: u32 = 2u;
@@ -151,6 +153,12 @@ fn triangle(o: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32
 fn texture_lod(t: f32, facing: f32) -> f32 {
     let size = t * P.up.w * 16.0 / sqrt(max(facing, 0.05));
     return clamp(log2(max(size, 1e-6)), 0.0, 4.0);
+}
+
+// The same for a texture of the fine atlas, 64 pixels a side.
+fn fine_lod(t: f32, facing: f32) -> f32 {
+    let size = t * P.up.w * 64.0 / sqrt(max(facing, 0.05));
+    return clamp(log2(max(size, 1e-6)), 0.0, 6.0);
 }
 
 // Whether a texture of alpha `a` (filtered: the share of its pixels there
@@ -276,11 +284,16 @@ struct Quad {
     origin: vec3<f32>,
     u: vec3<f32>,
     v: vec3<f32>,
-    uv: vec4<f32>,
+    // The texture's coordinates at the corner, and how they go along u
+    // (xy) and along v (zw).
+    st: vec2<f32>,
+    ds: vec4<f32>,
     layer: u32,
-    turn: u32,
     tinted: bool,
     holes: bool,
+    triangle: bool,
+    // Its layer is in the fine atlas.
+    fine: bool,
 }
 
 fn quad_at(i: u32) -> Quad {
@@ -292,56 +305,56 @@ fn quad_at(i: u32) -> Quad {
     var q: Quad;
     q.origin = bitcast<vec3<f32>>(a.xyz);
     q.layer = a.w & 0xffffu;
-    q.turn = (a.w >> 16u) & 3u;
     q.tinted = ((a.w >> 18u) & 1u) != 0u;
     q.holes = ((a.w >> 19u) & 1u) != 0u;
+    q.triangle = ((a.w >> 20u) & 1u) != 0u;
+    q.fine = ((a.w >> 21u) & 1u) != 0u;
     q.u = bitcast<vec3<f32>>(b.xyz);
     q.v = bitcast<vec3<f32>>(c.xyz);
-    q.uv = bitcast<vec4<f32>>(d);
+    q.st = vec2<f32>(bitcast<f32>(b.w), bitcast<f32>(c.w));
+    q.ds = bitcast<vec4<f32>>(d);
     return q;
 }
 
-// Where on a quad the point h (the block's space) lies: (a, b) along its
-// edges.
+// Where on a face the point h (the block's space) lies: (a, b) along its
+// edges, which need not be square to each other.
 fn quad_coords(q: Quad, h: vec3<f32>) -> vec2<f32> {
     let d = h - q.origin;
-    return vec2<f32>(dot(d, q.u) / max(dot(q.u, q.u), 1e-12), dot(d, q.v) / max(dot(q.v, q.v), 1e-12));
+    let uu = dot(q.u, q.u);
+    let uv = dot(q.u, q.v);
+    let vv = dot(q.v, q.v);
+    let du = dot(d, q.u);
+    let dv = dot(d, q.v);
+    return vec2<f32>(vv * du - uv * dv, uu * dv - uv * du) / max(uu * vv - uv * uv, 1e-20);
 }
 
-// The texture's coordinates at (a, b) on a quad, turned as the model says.
+// Whether (a, b) is on the face: its parallelogram, or its triangle.
+fn quad_inside(q: Quad, ab: vec2<f32>) -> bool {
+    if (any(ab < vec2<f32>(0.0)) || any(ab > vec2<f32>(1.0))) {
+        return false;
+    }
+    return !q.triangle || ab.x + ab.y <= 1.0;
+}
+
+// The texture's coordinates at (a, b) on a face.
 fn quad_uv(q: Quad, ab: vec2<f32>) -> vec2<f32> {
-    var s = ab;
-    if (q.turn == 1u) {
-        s = vec2<f32>(ab.y, 1.0 - ab.x);
-    } else if (q.turn == 2u) {
-        s = vec2<f32>(1.0 - ab.x, 1.0 - ab.y);
-    } else if (q.turn == 3u) {
-        s = vec2<f32>(1.0 - ab.y, ab.x);
-    }
-    return mix(q.uv.xy, q.uv.zw, s);
+    return q.st + ab.x * q.ds.xy + ab.y * q.ds.zw;
 }
 
-// The nearest face of a shaped block in the cell at `cell` that a ray from
-// ro along rd crosses between t0 and t1 (holes in its texture let it
-// through): (t, the face's number in the material), or y < 0.
-fn shaped_hit(mat: u32, ro: vec3<f32>, rd: vec3<f32>, cell: vec3<i32>, t0: f32, t1: f32) -> vec2<f32> {
-    let w = materials[mat * 3u + 1u];
-    let first = w.y;
-    let count = w.z;
-    let o = ro - vec3<f32>(cell);
-    var best = vec2<f32>(t1, -1.0);
-    // The box around the model's faces first: most rays miss a carpet.
-    let b = w.w;
-    let lo = vec3<f32>(f32(b & 31u), f32((b >> 5u) & 31u), f32((b >> 10u) & 31u)) / 16.0 - 1e-3;
-    let hi = vec3<f32>(f32((b >> 15u) & 31u), f32((b >> 20u) & 31u), f32((b >> 25u) & 31u)) / 16.0 + 1e-3;
-    let inv = 1.0 / select(rd, select(vec3<f32>(-1e-12), vec3<f32>(1e-12), rd >= vec3<f32>(0.0)), abs(rd) < vec3<f32>(1e-12));
-    let ta = (lo - o) * inv;
-    let tb = (hi - o) * inv;
-    let near = max(max(min(ta.x, tb.x), min(ta.y, tb.y)), min(ta.z, tb.z));
-    let far = min(min(max(ta.x, tb.x), max(ta.y, tb.y)), max(ta.z, tb.z));
-    if (far < max(near, 0.0) || near > t1) {
-        return best;
+// A face's texture at uv, seen from t away.
+fn quad_texel(q: Quad, uv: vec2<f32>, t: f32) -> vec4<f32> {
+    if (q.fine) {
+        return textureSampleLevel(fine_atlas, atlas_sampler, uv, i32(q.layer), fine_lod(t, 1.0));
     }
+    return textureSampleLevel(atlas, atlas_sampler, uv, i32(q.layer), texture_lod(t, 1.0));
+}
+
+// The nearest of the `count` faces from `first` of the model of the block
+// at `owner` that a ray from ro along rd crosses between t0 and t1 (holes
+// in their texture let it through): (t, the face's number), or y < 0.
+fn faces_hit(first: u32, count: u32, ro: vec3<f32>, rd: vec3<f32>, owner: vec3<i32>, t0: f32, t1: f32, cell: vec3<i32>) -> vec2<f32> {
+    let o = ro - vec3<f32>(owner);
+    var best = vec2<f32>(t1, -1.0);
     for (var k = 0u; k < count; k++) {
         let q = quad_at(first + k);
         let n = cross(q.u, q.v);
@@ -355,13 +368,70 @@ fn shaped_hit(mat: u32, ro: vec3<f32>, rd: vec3<f32>, cell: vec3<i32>, t0: f32, 
             continue;
         }
         let ab = quad_coords(q, o + rd * t);
-        if (any(ab < vec2<f32>(0.0)) || any(ab > vec2<f32>(1.0))) {
+        if (!quad_inside(q, ab)) {
             continue;
         }
-        if (q.holes && !covers(textureSampleLevel(atlas, atlas_sampler, quad_uv(q, ab), i32(q.layer), texture_lod(t, 1.0)).a, cell)) {
+        if (q.holes && !covers(quad_texel(q, quad_uv(q, ab), t).a, cell)) {
             continue;
         }
         best = vec2<f32>(t, f32(k));
+    }
+    return best;
+}
+
+// The face of a model met in a cell: how far, its number in the model
+// (-1: none), the model's material and its block.
+struct ShapedHit {
+    t: f32,
+    quad: i32,
+    mat: u32,
+    cell: vec3<i32>,
+}
+
+// The nearest face a ray from ro along rd crosses in the cell at `cell`,
+// of material mat, between t0 and t1: of its own model, or of the models
+// of the neighbours that reach into it.
+fn shaped_hit(mat: u32, ro: vec3<f32>, rd: vec3<f32>, cell: vec3<i32>, t0: f32, t1: f32) -> ShapedHit {
+    var best: ShapedHit;
+    best.t = t1;
+    best.quad = -1;
+    best.mat = mat;
+    best.cell = cell;
+    let w = materials[mat * 3u + 1u];
+    // The box around the model's faces first: most rays miss a carpet.
+    let o = ro - vec3<f32>(cell);
+    let b = w.w;
+    let lo = vec3<f32>(f32(b & 31u), f32((b >> 5u) & 31u), f32((b >> 10u) & 31u)) / 16.0 - 1e-3;
+    let hi = vec3<f32>(f32((b >> 15u) & 31u), f32((b >> 20u) & 31u), f32((b >> 25u) & 31u)) / 16.0 + 1e-3;
+    let inv = 1.0 / select(rd, select(vec3<f32>(-1e-12), vec3<f32>(1e-12), rd >= vec3<f32>(0.0)), abs(rd) < vec3<f32>(1e-12));
+    let ta = (lo - o) * inv;
+    let tb = (hi - o) * inv;
+    let near = max(max(min(ta.x, tb.x), min(ta.y, tb.y)), min(ta.z, tb.z));
+    let far = min(min(max(ta.x, tb.x), max(ta.y, tb.y)), max(ta.z, tb.z));
+    if (w.z > 0u && far >= max(near, 0.0) && near <= t1) {
+        let own = faces_hit(w.y, w.z, ro, rd, cell, t0, t1, cell);
+        if (own.y >= 0.0) {
+            best.t = own.x;
+            best.quad = i32(own.y);
+        }
+    }
+    var ghosts = materials[mat * 3u + 2u].w;
+    while (ghosts != 0u) {
+        let bit = firstTrailingBit(ghosts);
+        ghosts &= ghosts - 1u;
+        let n = cell + vec3<i32>(i32(bit % 3u) - 1, i32((bit / 3u) % 3u) - 1, i32(bit / 9u) - 1);
+        let nm = material_at(n);
+        if (nm == 0u || class_of(materials[nm * 3u]) != CLASS_SHAPED) {
+            continue;
+        }
+        let nw = materials[nm * 3u + 1u];
+        let g = faces_hit(nw.y, nw.z, ro, rd, n, t0, best.t, cell);
+        if (g.y >= 0.0) {
+            best.t = g.x;
+            best.quad = i32(g.y);
+            best.mat = nm;
+            best.cell = n;
+        }
     }
     return best;
 }
@@ -398,6 +468,53 @@ fn rank(lo: u32, hi: u32, i: u32) -> u32 {
 fn voxel_material(index: u32) -> u32 {
     let w = voxels[index >> 1u];
     return (w >> ((index & 1u) * 16u)) & 0xffffu;
+}
+
+// The material of the block at v (0: air, or nothing kept there).
+fn material_at(v: vec3<i32>) -> u32 {
+    let dims = vec3<i32>(P.grid.x * 16, P.grid.z, P.grid.y * 16);
+    if (any(v < vec3<i32>(0)) || any(v >= dims)) {
+        return 0u;
+    }
+    let cx = v.x >> 4u;
+    let cz = v.z >> 4u;
+    if (v.y >= top_at(0u, cx, cz)) {
+        return 0u;
+    }
+    let slot = grid[u32(cz) * u32(P.grid.x) + u32(cx)];
+    if (slot == 0u) {
+        return 0u;
+    }
+    let rec = (slot - 1u) * P.info.x;
+    let entry = records[rec + 4u + u32(v.y >> 4u)];
+    if (entry == 0u) {
+        return 0u;
+    }
+    if ((entry & UNIFORM) != 0u) {
+        return entry & 0xffffu;
+    }
+    let base = records[rec + 1u];
+    let root = base + entry - 1u;
+    let b = (v & vec3<i32>(15)) >> vec3<u32>(2u);
+    let bi = u32(b.x + b.z * 4 + b.y * 16);
+    let mlo = tree[root];
+    let mhi = tree[root + 1u];
+    if (!has_bit(mlo, mhi, bi)) {
+        return 0u;
+    }
+    let brick = base + tree[root + 2u] + rank(mlo, mhi, bi) * 3u;
+    let w = v & vec3<i32>(3);
+    let vi = u32(w.x + w.z * 4 + w.y * 16);
+    let blo = tree[brick];
+    let bhi = tree[brick + 1u];
+    if (!has_bit(blo, bhi, vi)) {
+        return 0u;
+    }
+    let data = tree[brick + 2u];
+    if ((data & UNIFORM) != 0u) {
+        return data & 0xffffu;
+    }
+    return voxel_material(records[rec + 2u] + data + rank(blo, bhi, vi));
 }
 
 fn class_of(m: vec4<u32>) -> u32 {
@@ -571,13 +688,13 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>, tmax: f32, mode: u32) -> Hit {
             // A model's faces, inside the cell.
             let exit = (select(vec3<f32>(v), vec3<f32>(v + 1), rd > vec3<f32>(0.0)) - ro) * inv;
             let q = shaped_hit(mat, ro, rd, v, t, min(min(exit.x, exit.y), exit.z) + 1e-4);
-            if (q.y >= 0.0) {
+            if (q.quad >= 0) {
                 h.found = true;
-                h.t = q.x;
-                h.mat = mat;
+                h.t = q.t;
+                h.mat = q.mat;
                 h.axis = -1;
-                h.quad = u32(q.y);
-                h.cell = v;
+                h.quad = u32(q.quad);
+                h.cell = q.cell;
                 return h;
             }
         } else if (mat != 0u && axis >= 0) {
@@ -1287,6 +1404,8 @@ fn radiance(ro_in: vec3<f32>, rd_in: vec3<f32>, seed: ptr<function, u32>) -> vec
         var bitangent = vec3<f32>(0.0, 0.0, 1.0);
         var blade = 1.0;
         let is_blade = hit.axis == -2;
+        // A model's face with a texture of the fine atlas.
+        var fine = false;
         if (is_blade) {
             // A blade of grass, rounded across, toward the eyes: the grass
             // block's colour (its texture averaged, the biome's tint),
@@ -1328,6 +1447,7 @@ fn radiance(ro_in: vec3<f32>, rd_in: vec3<f32>, seed: ptr<function, u32>) -> vec
             }
             let ab = quad_coords(q, p - vec3<f32>(hit.cell));
             uvl = vec3<f32>(quad_uv(q, clamp(ab, vec2<f32>(0.0), vec2<f32>(1.0))), f32(q.layer));
+            fine = q.fine;
             tint = select(vec3<f32>(1.0), unpack_rgb(m.z), q.tinted);
             tangent = normalize(q.u);
             bitangent = normalize(q.v);
@@ -1362,7 +1482,12 @@ fn radiance(ro_in: vec3<f32>, rd_in: vec3<f32>, seed: ptr<function, u32>) -> vec
         // shade, its texture averaged (between thin blades, its pixels
         // would show as a pattern).
         let under = hit.axis == 1 && rd.y < 0.0 && look.z == 1u;
-        let tex = textureSampleLevel(atlas, atlas_sampler, uvl.xy, i32(uvl.z), select(lod, 4.0, is_blade || under));
+        var tex: vec4<f32>;
+        if (fine) {
+            tex = textureSampleLevel(fine_atlas, atlas_sampler, uvl.xy, i32(uvl.z), fine_lod(hit.t, abs(dot(n, rd))));
+        } else {
+            tex = textureSampleLevel(atlas, atlas_sampler, uvl.xy, i32(uvl.z), select(lod, 4.0, is_blade || under));
+        }
         if (under) {
             tint *= vec3<f32>(0.5, 0.56, 0.52);
         }
@@ -1376,7 +1501,7 @@ fn radiance(ro_in: vec3<f32>, rd_in: vec3<f32>, seed: ptr<function, u32>) -> vec
         var occlusion = 1.0;
         var emission = 0.0;
         var f0 = 0.04;
-        if (P.wet.w > 0.5) {
+        if (P.wet.w > 0.5 && !fine) {
             let nm = textureSampleLevel(normal_maps, atlas_sampler, uvl.xy, i32(uvl.z), lod);
             let xy = nm.rg * 2.0 - 1.0;
             let local = vec3<f32>(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));

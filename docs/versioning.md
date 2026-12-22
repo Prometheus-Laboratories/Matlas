@@ -81,6 +81,20 @@ the branch it is on. Click a version for its picture and what to do with
 it: **Restore**, **Compare**, **Open as a copy**, **Open read-only**,
 **Rename…**, **Delete…**.
 
+**Restore a zone…** puts back only a part of the map, chunk by chunk (16 ×
+16 blocks), and leaves the rest as it is: say a village was right in an
+older version and everything around it has moved on since. The map shows
+its chunk grid, and where the version differs as **Compare** does. Click a
+chunk or drag over chunks to pick them; **Shift** adds to the pick, **Cmd**
+(**Ctrl**) takes chunks out; **Add the selection** takes the chunks a
+selection made before touches (a selection already there when the zone
+opens is its start). **Now** and **Version**, in the bar at the foot of the
+window, show the picked chunks as the map is and as the version had them,
+on the 2D map and in 3D. **Restore** puts back everything in them as the
+version holds it: heights, water, terrains, biomes, layers, caves, streams,
+the blocks sculpted in 3D, and the structures standing wholly within them,
+as one step to undo. **Cancel** or **Esc** leaves the map as it was.
+
 The **Versions** button at the right of the top bar names the version the
 map stands on (with its branch) and opens the panel; a dot on it says that
 a contribution waits in the map's shared folder or is under review.
@@ -192,6 +206,15 @@ conflict: three pictures, the map's tiles (**Mine**), the contribution's
 (**Theirs**) and the result, and **Keep**: Mine, Theirs, or **Tile by tile**,
 a choice for each tile in conflict. The other tiles of the area, changed by
 the contributor alone, are taken too unless turned off.
+
+To take only part of an area, switch on **Pick tiles on the map**: a click
+or a drag over the map picks tiles of 128 × 128 blocks, Shift adds to the
+pick and Cmd (Ctrl) takes tiles out, as Restore a zone picks chunks. Then
+**Accept** or **Reject** beside the count decides the tiles picked, in every
+area they fall in; the rest of each area stays as it was decided (pending
+tiles are left out). An area partly taken says how many of its tiles are, as
+**3 of 7 tiles**, and the map draws the tiles taken in their colour and those
+left out in grey; **Undo** takes the whole area back to undecided.
 
 The settings of the map the contribution changes (sea level, seed, ores,
 gradients…) are listed apart, each with its old and new value and a switch:

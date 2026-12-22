@@ -44,11 +44,14 @@ pub mod preview;
 pub mod registry;
 pub mod space;
 pub mod underground;
+pub mod update;
 pub mod util;
 pub mod world;
 
 pub use space::TILE;
 /// SatMap's palettes: their colours, blocks, swatches and previews.
 pub use nodes::satmap;
+/// The Forest's species and trees, which Apply grows.
+pub use nodes::forest;
 /// The Region mask's basin and what it keeps, for the viewer's outline.
 pub use nodes::masks::{Keep, basin, region_keep};

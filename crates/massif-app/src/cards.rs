@@ -289,6 +289,24 @@ pub fn tool_card(tool: Tool) -> Card<'static> {
             Some(tr!("Its chests keep their loot tables, its spawners their mobs, its villages their villagers.")),
             Some(Demo::Structure),
         ),
+        Tool::VillagePlan => card(
+            tr!("Draws a village on the map — a rectangle or a free outline — then its districts inside it. Tool Settings lists the village's districts and buildings, and fills it with buildings."),
+            vec![(tr!("Drag"), tr!("Draw a village or a district")), (tr!("Click"), tr!("Select a village")), (tr!("Delete"), tr!("Delete it"))],
+            Some(tr!("A preview of 1.6: the buildings' blocks are placeholders until Architecture Packs come.")),
+            Some(Demo::Village),
+        ),
+        Tool::BuildingPlace => card(
+            tr!("Places a building with a click, its footprint shown under the pointer: one type, or a random type of a list. Or draws a wall along a line."),
+            vec![(tr!("Click"), tr!("Place it")), (tr!("R"), tr!("Turn it")), (tr!("Enter"), tr!("End a wall"))],
+            Some(tr!("A building placed inside a village joins it, and its district.")),
+            Some(Demo::Building),
+        ),
+        Tool::Selection => card(
+            tr!("Selects buildings, walls, districts and villages. The transform box moves them, its corners spread them, its round handle turns them."),
+            vec![(tr!("Click"), tr!("Select")), (tr!("Shift-click"), tr!("Add to the selection")), (tr!("Drag"), tr!("A box, or move")), (tr!("R"), tr!("Turn")), (tr!("Delete"), tr!("Delete"))],
+            Some(tr!("Copy and paste work over the map; each change is one step to undo.")),
+            Some(Demo::Select),
+        ),
         Tool::Building => card(
             tr!("Changes one building of a village placed from a pack: moves it, turns it, takes it away, swaps it for another of the pack or draws it again. The village keeps each change when it is built again."),
             vec![(tr!("Click"), tr!("Select a building")), (tr!("Drag"), tr!("Move it")), (tr!("R"), tr!("Turn it")), (tr!("Delete"), tr!("Take it away"))],

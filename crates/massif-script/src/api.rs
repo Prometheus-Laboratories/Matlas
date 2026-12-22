@@ -454,6 +454,12 @@ fn add_cover(reg: &mut massif_core::registry::Registry, def: &Value) -> R<u16> {
     if let Some(v) = flag(def, "underwater")? {
         cover.underwater = v;
     }
+    if let Some(v) = flag(def, "on_water")? {
+        cover.on_water = v;
+    }
+    if let Some(v) = flag(def, "on_land")? {
+        cover.on_land = v;
+    }
     match colour(def)? {
         Some(c) => cover.color = c,
         None if existing.is_none() => cover.color = cover.plants.first().map(|p| plant_color(&p.0).unwrap_or_else(|| massif_core::objects::guess_color(&p.0))).unwrap_or(cover.color),

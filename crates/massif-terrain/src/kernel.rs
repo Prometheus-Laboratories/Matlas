@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub struct Ctx<'a> {
     pub space: &'a Space,
     /// The level of detail of the samples made.
-    pub lod: u8,
+    pub lod: i8,
     /// The samples made.
     pub rect: Rect,
     /// The node's own seed, mixed with the terrain's.
@@ -19,7 +19,7 @@ pub struct Ctx<'a> {
     /// sample over `rect`, when one does (see [`Ctx::num_at`]).
     pub driven: &'a [Option<&'a [f32]>],
     /// Where a local kernel's inputs were read: level and samples.
-    pub reads: &'a [Option<(u8, Rect)>],
+    pub reads: &'a [Option<(i8, Rect)>],
     /// The world outside the graph: the map, files.
     pub env: &'a dyn Env,
     /// For each input (by its index), the geometry feeding it, made whole
@@ -69,7 +69,7 @@ impl Ctx<'_> {
 /// the other.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid {
-    pub lod: u8,
+    pub lod: i8,
     pub rect: Rect,
     pub planes: usize,
     pub data: Vec<f32>,
@@ -77,13 +77,13 @@ pub struct Grid {
 
 impl Grid {
     /// The planes are as many as `data` holds.
-    pub fn new(lod: u8, rect: Rect, data: Vec<f32>) -> Self {
+    pub fn new(lod: i8, rect: Rect, data: Vec<f32>) -> Self {
         let planes = (data.len() / rect.area().max(1)).max(1);
         debug_assert_eq!(data.len(), rect.area() * planes);
         Self { lod, rect, planes, data }
     }
 
-    pub fn filled(lod: u8, rect: Rect, v: f32) -> Self {
+    pub fn filled(lod: i8, rect: Rect, v: f32) -> Self {
         Self::new(lod, rect, vec![v; rect.area()])
     }
 
@@ -202,7 +202,7 @@ impl Stats {
 /// many samples around the samples it makes (at that level).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Footprint {
-    pub lod: u8,
+    pub lod: i8,
     pub halo: u32,
     /// Read elsewhere than under the samples made: around where this
     /// affine map sends them (a Transform). Positions are fractions of the
@@ -270,6 +270,11 @@ impl Geo {
 /// when `cancel` says so (giving `Err`).
 pub type GeometryFn = fn(&Ctx, &[Option<&Grid>], &(dyn Fn() -> bool + Sync)) -> Result<Vec<Geo>, String>;
 
+/// The raster outputs of a geometry node at the samples `ctx.rect` of
+/// `ctx.lod`, from the geometry it made (its geometry outputs, in order):
+/// `out` has one plane set per output, the geometry ones left empty.
+pub type RasterizeFn = fn(&Ctx, &[Arc<Geo>], &mut [Vec<f32>]);
+
 /// Blocks a side of a brick of a volume.
 pub const BRICK: i32 = 16;
 
@@ -303,7 +308,7 @@ pub type PointFn = fn(&Ctx, &[Option<&[f32]>], &mut [Vec<f32>]);
 /// Fills the outputs from the inputs read where their footprint says.
 pub type LocalFn = fn(&Ctx, &[Option<&Grid>], &mut [Vec<f32>]);
 /// Where a local kernel reads input `input` when it makes samples at `lod`.
-pub type FootprintFn = fn(&Params, u8, usize) -> Footprint;
+pub type FootprintFn = fn(&Params, i8, usize) -> Footprint;
 /// A point kernel given figures over each whole input.
 pub type StatsFn = fn(&Ctx, &[Option<Stats>], &[Option<&[f32]>], &mut [Vec<f32>]);
 /// Makes the outputs over the whole terrain (`ctx.rect`) from the inputs
@@ -316,7 +321,7 @@ pub type GlobalFn = fn(&Ctx, &[Option<&Grid>], &(dyn Fn() -> bool + Sync)) -> Op
 /// them (at level `coarse`, brought to the window: values, the carried
 /// ones added to their input), it gives its outputs over the window. The
 /// engine blends overlapping windows so that no seam shows.
-pub type RefineFn = fn(&Ctx, &[Option<&Grid>], &[Grid], u8, &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>>;
+pub type RefineFn = fn(&Ctx, &[Option<&Grid>], &[Grid], i8, &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>>;
 /// A global kernel on the graphics card: the inputs and outputs are grids
 /// over the whole terrain in its memory. `None` when cancelled or when the
 /// device refused it (the engine then runs the CPU kernel, unless
@@ -384,7 +389,7 @@ pub trait Env: Send + Sync {
 
     /// Fills `out` (`rect` at `lod` of `space`, row by row) with the map's
     /// `layer`; `false` when there is no map.
-    fn read_map(&self, layer: MapLayer, space: &Space, lod: u8, rect: Rect, out: &mut [f32]) -> bool {
+    fn read_map(&self, layer: MapLayer, space: &Space, lod: i8, rect: Rect, out: &mut [f32]) -> bool {
         let _ = (layer, space, lod, rect, out);
         false
     }
@@ -432,6 +437,21 @@ pub trait Env: Send + Sync {
     /// ground cover, an object layer).
     fn painted_id(&self, name: &str) -> Option<u32> {
         let _ = name;
+        None
+    }
+
+    /// The species of tree `key` names (an id, or an older name): the
+    /// map's, else a built-in one.
+    fn species(&self, key: &str) -> Option<massif_core::species::Species> {
+        massif_core::species::find(&[], key)
+    }
+
+    /// The block at the top of the map's ground at column `(x, z)` (in
+    /// blocks of the world), as the export lays it; None where there is no
+    /// map. The Generator Viewer shows a Forest's trees where its Grows on
+    /// lets them stand on the map as it is.
+    fn ground_block(&self, x: i32, z: i32) -> Option<String> {
+        let _ = (x, z);
         None
     }
 }

@@ -1,0 +1,22 @@
+{ "terrain": { "size": 4096, "seed": 41 },
+  "nodes": {
+    "coast": { "type": "coast.coastline", "params": { "land": 0.55, "scale": 3000, "height": 70 } },
+    "inner": { "type": "adjust.levels", "inputs": { "in": "coast.land" }, "params": { "in_low": 0.5, "in_high": 1, "out_low": 0, "out_high": 1 } },
+    "keep": { "type": "adjust.blur", "inputs": { "in": "inner" }, "params": { "radius": 300 } },
+    "range": { "type": "mountain.range", "params": { "spine": [{"x":0.25,"z":0.15},{"x":0.45,"z":0.4},{"x":0.5,"z":0.65},{"x":0.62,"z":0.9}], "height": 190, "width": 1100, "base": 0 } },
+    "hills": { "type": "noise.fbm", "params": { "scale": 700, "height": 40, "base": 0, "seed": 3 } },
+    "relief": { "type": "combine.blend", "inputs": { "a": "range", "b": "hills" }, "params": { "mode": "add" } },
+    "land": { "type": "combine.blend", "inputs": { "a": "coast", "b": "relief", "mask": "keep" }, "params": { "mode": "add" } },
+    "wind": { "type": "climate.wind@2", "inputs": { "height": "land" }, "params": { "direction": 10, "speed": 35, "scale": 500 } },
+    "hum": { "type": "climate.humidity@2", "inputs": { "height": "land", "wind": "wind" } },
+    "temp": { "type": "climate.temperature@2", "inputs": { "height": "land", "humidity": "hum" }, "params": { "toward": 90, "warm": 27, "cold": 2 } },
+    "biomes": { "type": "climate.biomes@2", "inputs": { "temperature": "temp", "humidity": "hum", "height": "land" } },
+    "forest": { "type": "points.forest", "inputs": { "density": "biomes.trees", "height": "land", "temperature": "temp", "humidity": "hum", "biome": "biomes" }, "params": { "spacing": 9, "seed": 5 } },
+    "out": { "type": "output.map", "inputs": { "height": "land", "albedo": "biomes.color", "biome": "biomes", "temperature": "temp", "humidity": "hum", "forest": "forest.trees" } }
+  },
+  "ui": {
+    "coast": { "pos": [0, 0] }, "inner": { "pos": [260, 0] }, "keep": { "pos": [520, 0] }, "range": { "pos": [0, 220] }, "hills": { "pos": [0, 440] },
+    "relief": { "pos": [260, 300] }, "land": { "pos": [780, 120] }, "wind": { "pos": [1040, 0] }, "hum": { "pos": [1300, 0] },
+    "temp": { "pos": [1300, 260] }, "biomes": { "pos": [1560, 120] }, "forest": { "pos": [1820, 300] }, "out": { "pos": [2080, 120] }
+  }
+}

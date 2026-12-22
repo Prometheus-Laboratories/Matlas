@@ -152,3 +152,195 @@ fn render_feet() {
     }
     image::imageops::resize(&sheet, w * 3, h * 3, image::imageops::FilterType::Nearest).save(format!("{dir}/feet.png")).unwrap();
 }
+
+/// A player's height beside the trees: two red blocks.
+fn player() -> ObjectDef {
+    ObjectDef::new("player", [1, 2, 1], vec!["minecraft:air".into(), "minecraft:red_concrete".into()], vec![1, 1])
+}
+
+/// Each preset at the game's sizes (four seeds) beside its grand tree, a
+/// player's height between them:
+/// `TREEGEN_RENDER_DIR=<dir> cargo test -p massif-core --test treegen_render scales -- --nocapture`.
+#[test]
+fn render_scales() {
+    use massif_core::treegen::TreeScale;
+    let Ok(dir) = std::env::var("TREEGEN_RENDER_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rows = Vec::new();
+    for preset in TreePreset::ALL {
+        let mut defs = vec![player()];
+        for seed in 1..5 {
+            let mut p = preset.params_at(TreeScale::Game);
+            p.seed = seed;
+            let d = grow(&p, preset.name());
+            println!("{} game seed {seed}: {:?}", preset.name(), d.size);
+            defs.push(d);
+        }
+        defs.push(player());
+        defs.push(grow(&preset.params_at(TreeScale::Grand), preset.name()));
+        let r = row(&defs, 2);
+        r.save(format!("{dir}/scale-{}.png", preset.name().to_lowercase().replace(' ', "-"))).unwrap();
+        rows.push(r);
+    }
+    let w = rows.iter().map(|r| r.width()).max().unwrap();
+    let h: u32 = rows.iter().map(|r| r.height() + 10).sum();
+    let mut sheet = image::RgbaImage::from_pixel(w, h, image::Rgba([235, 235, 232, 255]));
+    let mut y = 0;
+    for r in &rows {
+        image::imageops::overlay(&mut sheet, r, 0, y as i64);
+        y += r.height() + 10;
+    }
+    sheet.save(format!("{dir}/scales.png")).unwrap();
+}
+
+/// Only the game-size trees, larger, with the player: to judge their shape.
+#[test]
+fn render_game() {
+    use massif_core::treegen::TreeScale;
+    let Ok(dir) = std::env::var("TREEGEN_RENDER_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut defs = vec![player()];
+    for preset in TreePreset::ALL {
+        let mut p = preset.params_at(TreeScale::Game);
+        p.seed = 2;
+        defs.push(grow(&p, preset.name()));
+    }
+    row(&defs, 4).save(format!("{dir}/game.png")).unwrap();
+}
+
+/// The object seen from the side, the nearest block of each column, each
+/// block `px` pixels, its anchor's layer on a grass line.
+fn side(def: &ObjectDef, px: u32) -> image::RgbaImage {
+    let [w, h, l] = def.size.map(|s| s as usize);
+    let mut img = image::RgbaImage::from_pixel(w as u32 * px, h as u32 * px, image::Rgba([235, 235, 232, 255]));
+    for y in 0..h {
+        for x in 0..w {
+            if let Some((z, k)) = (0..l).map(|z| (z, def.at(x, y, z))).find(|&(_, k)| k != 0) {
+                let c = def.color(k);
+                let f = 1.0 - 0.35 * z as f32 / l.max(1) as f32;
+                let s = |v: u8| (v as f32 * f) as u8;
+                for dy in 0..px {
+                    for dx in 0..px {
+                        let edge = dx == 0 || dy == 0;
+                        let g = if edge { 0.85 } else { 1.0 };
+                        img.put_pixel(x as u32 * px + dx, (h - 1 - y) as u32 * px + dy, image::Rgba([(s(c[0]) as f32 * g) as u8, (s(c[1]) as f32 * g) as u8, (s(c[2]) as f32 * g) as u8, 255]));
+                    }
+                }
+            }
+        }
+    }
+    img
+}
+
+/// Side views in a row, standing on one line at their anchors, a player's
+/// two blocks first, with a line every five blocks of height.
+fn side_row(defs: &[ObjectDef], px: u32) -> image::RgbaImage {
+    let pics: Vec<_> = defs.iter().map(|d| (side(d, px), d.anchor[1] as u32)).collect();
+    let above = pics.iter().map(|(p, a)| p.height() / px - a).max().unwrap_or(1) + 1;
+    let below = pics.iter().map(|(_, a)| *a).max().unwrap_or(0);
+    let w: u32 = pics.iter().map(|(p, _)| p.width() + 2 * px).sum::<u32>() + 2 * px;
+    let h = (above + below) * px;
+    let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([235, 235, 232, 255]));
+    for k in (0..above).step_by(5) {
+        let y = (above - k) * px;
+        for x in 0..w {
+            out.put_pixel(x, y.min(h - 1), image::Rgba([200, 200, 196, 255]));
+        }
+    }
+    let mut x = px;
+    for (p, a) in &pics {
+        let top = (above - (p.height() / px - a)) * px;
+        image::imageops::overlay(&mut out, p, x as i64, top as i64);
+        x += p.width() + 2 * px;
+    }
+    out
+}
+
+/// Every preset from the side at the game's sizes, then at grand ones,
+/// a player's height first:
+/// `TREEGEN_RENDER_DIR=<dir> cargo test -p massif-core --test treegen_render sides -- --nocapture`.
+#[test]
+fn render_sides() {
+    use massif_core::treegen::TreeScale;
+    let Ok(dir) = std::env::var("TREEGEN_RENDER_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut game = vec![player()];
+    for preset in TreePreset::ALL {
+        for seed in 1..3 {
+            let mut p = preset.params_at(TreeScale::Game);
+            p.seed = seed;
+            game.push(grow(&p, preset.name()));
+        }
+    }
+    side_row(&game, 6).save(format!("{dir}/sides-game.png")).unwrap();
+    for preset in TreePreset::ALL {
+        let mut defs = vec![player()];
+        for seed in 1..5 {
+            let mut p = preset.params_at(TreeScale::Game);
+            p.seed = seed;
+            defs.push(grow(&p, preset.name()));
+        }
+        side_row(&defs, 10).save(format!("{dir}/side-{}.png", preset.name().to_lowercase().replace(' ', "-"))).unwrap();
+    }
+    let mut grand = vec![player()];
+    grand.extend(TreePreset::ALL.iter().filter(|p| !matches!(p, TreePreset::GiantSequoia | TreePreset::GreatOak)).map(|p| grow(&p.params(), p.name())));
+    side_row(&grand, 3).save(format!("{dir}/sides-grand.png")).unwrap();
+}
+
+/// The families at the game's sizes, each alive, dead, fallen and a stump,
+/// then bent by the wind, in Detailed:
+/// `TREEGEN_RENDER_DIR=<dir> cargo test -p massif-core --test treegen_render families -- --nocapture`.
+#[test]
+fn render_families() {
+    use massif_core::treegen::{Form, TreeScale};
+    let Ok(dir) = std::env::var("TREEGEN_RENDER_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let sheet = |rows: Vec<image::RgbaImage>, file: &str| {
+        let w = rows.iter().map(|r| r.width()).max().unwrap();
+        let h: u32 = rows.iter().map(|r| r.height() + 10).sum();
+        let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([235, 235, 232, 255]));
+        let mut y = 0;
+        for r in &rows {
+            image::imageops::overlay(&mut out, r, 0, y as i64);
+            y += r.height() + 10;
+        }
+        out.save(format!("{dir}/{file}")).unwrap();
+    };
+    for scale in TreeScale::ALL {
+        let mut rows = Vec::new();
+        for preset in TreePreset::ALL {
+            if preset == TreePreset::GiantSequoia && scale == TreeScale::Grand {
+                continue;
+            }
+            let mut trees = Vec::new();
+            for seed in 1..3 {
+                for form in Form::ALL {
+                    let mut p = preset.params_at(scale);
+                    p.seed = seed;
+                    p.survival = false;
+                    p.form = form;
+                    p.moss = if form == Form::Alive { 0.0 } else { 0.7 };
+                    trees.push(grow(&p, preset.name()));
+                }
+            }
+            rows.push(row(&trees, 3));
+        }
+        sheet(rows, &format!("families-{}.png", scale.id()));
+    }
+    // The wind, from calm to strong, and thin rims.
+    let mut rows = Vec::new();
+    for preset in [TreePreset::Oak, TreePreset::Pine, TreePreset::Spruce, TreePreset::Birch, TreePreset::Beech] {
+        let trees: Vec<_> = [0.0, 0.3, 0.6, 1.0]
+            .iter()
+            .map(|&lean| {
+                let mut p = preset.params_at(TreeScale::Grand);
+                p.survival = false;
+                p.lean = lean;
+                p.edge = 0.6;
+                grow(&p, "t")
+            })
+            .collect();
+        rows.push(row(&trees, 2));
+    }
+    sheet(rows, "wind.png");
+}

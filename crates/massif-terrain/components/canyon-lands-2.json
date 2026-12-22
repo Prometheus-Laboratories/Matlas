@@ -6,7 +6,7 @@
     {"name": "height", "label": "Height", "from": "slide.height"},
     {"name": "flow", "label": "Flow", "from": "carve.flow"},
     {"name": "canyons", "label": "Canyons", "from": "carve.wear"},
-    {"name": "talus", "label": "Talus", "from": "benches.talus"},
+    {"name": "talus", "label": "Scree", "from": "benches.scree"},
     {"name": "scree", "label": "Scree", "from": "slide.scree"},
     {"name": "rock", "label": "Rock", "from": "slide.rock"}
   ],

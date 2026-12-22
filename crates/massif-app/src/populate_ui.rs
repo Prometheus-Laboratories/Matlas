@@ -215,13 +215,40 @@ impl PopulateForm {
             };
             row(ui, tr!("Trees"), |ui| field(ui, trees_on, &mut t.trees, MAX_DENSITY));
             row(ui, tr!("Clumping"), |ui| field(ui, trees_on, &mut t.clumping, 1.0));
-            row(ui, tr!("Tree layer"), |ui| {
-                let shown = if t.layer.is_empty() { tr!("The tree pack's").to_owned() } else { t.layer.clone() };
+            row(ui, tr!("Trees"), |ui| {
+                // The biome's own mix, a species of the map's (the same list
+                // as the Forest node's), or one of its object layers.
+                let own = crate::species_ui::own(ui.ctx());
+                let shown = if !t.species.is_empty() {
+                    crate::species_ui::label(ui.ctx(), &t.species)
+                } else if !t.layer.is_empty() {
+                    t.layer.clone()
+                } else {
+                    tr!("The biome's own").to_owned()
+                };
                 ui.add_enabled_ui(trees_on, |ui| {
-                    crate::widgets::combo("populate tree layer").selected_text(shown).width(190.0).height(320.0).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut t.layer, String::new(), tr!("The tree pack's"));
+                    crate::widgets::combo("populate tree layer").selected_text(shown).width(190.0).height(360.0).show_ui(ui, |ui| {
+                        let weak = Palette::of(ui).weak;
+                        if ui.selectable_label(t.species.is_empty() && t.layer.is_empty(), tr!("The biome's own")).clicked() {
+                            (t.species, t.layer) = (String::new(), String::new());
+                        }
+                        let mut last = "";
+                        for sp in massif_core::species::all(&own) {
+                            let f = crate::species_ui::family(&sp, &own);
+                            if f != last {
+                                ui.label(RichText::new(crate::i18n::tr_name(f)).size(11.0).color(weak));
+                                last = f;
+                            }
+                            let on = massif_core::species::find(&own, &t.species).is_some_and(|c| c.id == sp.id);
+                            if ui.selectable_label(on, crate::i18n::tr_name(&sp.name)).clicked() {
+                                (t.species, t.layer) = (sp.id.clone(), String::new());
+                            }
+                        }
+                        ui.label(RichText::new(tr!("Object layers")).size(11.0).color(weak));
                         for l in reg.object_layers.iter().filter(|l| !l.removed) {
-                            ui.selectable_value(&mut t.layer, l.name.clone(), &l.name);
+                            if ui.selectable_label(t.species.is_empty() && t.layer == l.name, &l.name).clicked() {
+                                (t.species, t.layer) = (String::new(), l.name.clone());
+                            }
                         }
                     });
                 });

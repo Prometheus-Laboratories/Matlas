@@ -91,7 +91,8 @@ pub fn lex(src: &str, file: u32) -> Result<Vec<Token>, Error> {
             }
             i += 1;
             Tok::Ident(src[start + 1..i - 1].to_owned(), true)
-        } else if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+        } else if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit) && !(start > 0 && (b[start - 1].is_ascii_alphanumeric() || b[start - 1] == b'_' || b[start - 1] == b'`'))) {
+            // `.5` is a number, but `species.1` is a name and its number: a dot glued to a name stays a dot.
             while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
                 i += 1;
             }
@@ -630,6 +631,8 @@ impl<'a> Parser<'a> {
         loop {
             match self.peek_at(k) {
                 Tok::Ident(s, _) => name.push_str(s),
+                // `species.1:`, a numbered setting.
+                Tok::Num(n) if name.ends_with('.') && n.fract() == 0.0 && *n >= 0.0 => name.push_str(&(*n as u64).to_string()),
                 _ => return None,
             }
             k += 1;

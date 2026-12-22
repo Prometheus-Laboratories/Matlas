@@ -326,6 +326,9 @@ static CATALOGUE: RwLock<Option<Arc<Catalogue>>> = RwLock::new(None);
 /// The last table made, and what it was made for.
 static CURRENT: Mutex<Option<(u64, Arc<TrueColors>)>> = Mutex::new(None);
 
+/// How many times the blocks noted changed.
+static NOTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Note the blocks read: the colours of the views follow them.
 pub fn note_catalogue(cat: Option<&Arc<Catalogue>>) {
     if let Ok(mut c) = CATALOGUE.write() {
@@ -336,8 +339,18 @@ pub fn note_catalogue(cat: Option<&Arc<Catalogue>>) {
         };
         if !same {
             *c = cat.cloned();
+            NOTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
+}
+
+/// How many times the blocks noted changed: pictures made while it stays
+/// the same have the same colours. Each frame of an app's tests notes its
+/// own blocks, so in the whole suite they may change and change back
+/// between two pictures, their [`key`] the same before and after.
+#[cfg(test)]
+pub fn noted() -> u64 {
+    NOTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether the game's blocks were read: else the colours are the

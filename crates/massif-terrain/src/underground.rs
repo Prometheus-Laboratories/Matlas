@@ -277,7 +277,8 @@ impl HandEdits {
 /// The map's tiles under the graph's terrain.
 fn tiles_of(c: &Compiled, dim: &Dimension) -> Vec<TilePos> {
     let s = &c.space;
-    let rect = BlockRect::new(s.x0, s.z0, s.x0 + s.size as i32, s.z0 + s.size as i32);
+    let (x1, z1) = s.world_end();
+    let rect = BlockRect::new(s.x0, s.z0, x1, z1);
     let ground = dim.ground();
     rect.tiles().filter(|t| ground.contains(*t)).collect()
 }
@@ -290,7 +291,7 @@ fn tile_grid(f: &Fetch, c: &Compiled, src: (usize, u8), pos: TilePos, cancel: Ca
     }
     let engine = f.engine;
     let (x0, z0) = pos.origin();
-    let rect = Rect::new(x0 - c.space.x0, z0 - c.space.z0, TILE_SIZE as u32, TILE_SIZE as u32).intersect(&c.space.whole(0));
+    let rect = c.space.samples_under(x0, z0, x0 + TILE_SIZE, z0 + TILE_SIZE).intersect(&c.space.whole(0));
     if rect.is_empty() {
         return Ok(None);
     }
@@ -307,7 +308,7 @@ fn grids(engine: &Fetch, c: &Compiled, src: (usize, u8), batch: &[TilePos], canc
 /// Plane `p` of a layer at block `(x, z)`, 0 outside the grid.
 fn layer_at(c: &Compiled, grids: &HashMap<TilePos, Grid>, p: usize, x: i32, z: i32) -> f32 {
     let Some(g) = grids.get(&TilePos::containing(x, z)) else { return 0.0 };
-    let (sx, sz) = (x - c.space.x0, z - c.space.z0);
+    let (sx, sz) = c.space.sample_at(x, z);
     if sx < g.rect.x || sz < g.rect.z || sx >= g.rect.x1() || sz >= g.rect.z1() {
         return 0.0;
     }
@@ -613,7 +614,8 @@ fn reach(engine: &Engine, c: &Compiled, n: usize, cancel: Cancel, memo: &mut Has
     let node = &c.nodes[n];
     let p = &node.params;
     let space = &c.space;
-    let at = |fx: &str, fz: &str| [space.x0 as f32 + p.f(fx) * space.size as f32, space.z0 as f32 + p.f(fz) * space.size as f32];
+    let side = space.world_side() as f32;
+    let at = |fx: &str, fz: &str| [space.x0 as f32 + p.f(fx) * side, space.z0 as f32 + p.f(fz) * side];
     let geo = |k: usize| -> Result<Option<Arc<crate::kernel::Geo>>, EvalError> { node.inputs.get(k).copied().flatten().map(|src| engine.geometry(c, src, cancel)).transpose() };
     let input = |k: usize, memo: &mut HashMap<usize, Aabb>| -> Result<Aabb, EvalError> {
         match node.inputs.get(k).copied().flatten() {
@@ -654,7 +656,7 @@ fn reach(engine: &Engine, c: &Compiled, n: usize, cancel: Cancel, memo: &mut Has
                 None => {
                     let r = p.f("radius").max(0.5) * swell;
                     p.points("path").iter().fold(Aabb::EMPTY, |b, q| {
-                        b.union(Aabb::around([space.x0 as f32 + q.x as f32 * space.size as f32, p.f("y") - depth, space.z0 as f32 + q.z as f32 * space.size as f32], [r; 3]))
+                        b.union(Aabb::around([space.x0 as f32 + q.x as f32 * side, p.f("y") - depth, space.z0 as f32 + q.z as f32 * side], [r; 3]))
                     })
                 }
             }
@@ -725,6 +727,33 @@ fn shape(chunk: &mut VoxelChunk, carve: Option<&Brick>, add: Option<&Brick>, han
     }
 }
 
+/// [`slice`] of a terrain stretched over the map: each sample reads the
+/// block of the map it lies on.
+#[allow(clippy::too_many_arguments)]
+fn slice_stretched(engine: &Engine, c: &Compiled, src: (usize, u8), y: i32, by: i32, rect: Rect, mut out: Grid, cancel: Cancel) -> Result<Grid, EvalError> {
+    let block = |i: u32, k: u32| {
+        let (x, z) = c.space.world((rect.x + i as i32) as f64, (rect.z + k as i32) as f64);
+        (x.floor() as i32, z.floor() as i32)
+    };
+    let ((wx0, wz0), (wx1, wz1)) = (block(0, 0), block(rect.w - 1, rect.h - 1));
+    let mut origins = Vec::new();
+    for bz in wz0.div_euclid(BRICK)..=wz1.div_euclid(BRICK) {
+        for bx in wx0.div_euclid(BRICK)..=wx1.div_euclid(BRICK) {
+            origins.push([bx * BRICK, by, bz * BRICK]);
+        }
+    }
+    let bricks: HashMap<[i32; 2], Arc<Brick>> = engine.bricks(c, src, &origins, cancel)?.into_iter().map(|b| ([b.origin[0], b.origin[2]], b)).collect();
+    for k in 0..rect.h {
+        for i in 0..rect.w {
+            let (x, z) = block(i, k);
+            if let Some(b) = bricks.get(&[x.div_euclid(BRICK) * BRICK, z.div_euclid(BRICK) * BRICK]) {
+                out.data[(k * rect.w + i) as usize] = fill(b.at(x, y, z)) as f32 / 255.0;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// A volume cut at height `y` over `rect` (samples of level 0 from the
 /// terrain's corner), as a mask: 1 inside, 0 outside, the edge in between —
 /// the panel's preview of a volume, and a 2D cut of it.
@@ -735,6 +764,9 @@ pub fn slice(engine: &Engine, c: &Compiled, src: (usize, u8), y: i32, rect: Rect
         return Ok(out);
     }
     let by = y.div_euclid(BRICK) * BRICK;
+    if c.space.scale != 1.0 {
+        return slice_stretched(engine, c, src, y, by, rect, out, cancel);
+    }
     let (wx0, wz0) = (c.space.x0 + rect.x, c.space.z0 + rect.z);
     let (wx1, wz1) = (wx0 + rect.w as i32, wz0 + rect.h as i32);
     let mut origins = Vec::new();

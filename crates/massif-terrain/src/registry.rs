@@ -245,6 +245,8 @@ pub enum Unit {
     Count,
     Celsius,
     Percent,
+    /// Kilometres an hour.
+    Speed,
 }
 
 impl Unit {
@@ -258,6 +260,7 @@ impl Unit {
             Unit::Count => "count",
             Unit::Celsius => "celsius",
             Unit::Percent => "percent",
+            Unit::Speed => "kmh",
         }
     }
 
@@ -268,6 +271,7 @@ impl Unit {
             Unit::Degrees => "°",
             Unit::Celsius => " °C",
             Unit::Percent => " %",
+            Unit::Speed => " km/h",
             _ => "",
         }
     }
@@ -351,11 +355,34 @@ pub struct ParamSpec {
     /// and Global kernels; a local kernel gets the field at its own
     /// samples).
     pub drivable: bool,
+    /// What a Text setting is picked from, rather than typed.
+    pub picker: Picker,
+}
+
+/// The list a Text setting is picked from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picker {
+    /// None: typed.
+    Typed,
+    /// The map's species of trees, by their ids (see
+    /// `massif_core::species`).
+    Species,
+    /// The ground covers Populate lays and the plant presets, by their
+    /// names.
+    Plants,
+    /// Blocks, by their ids, separated by commas.
+    Blocks,
 }
 
 impl ParamSpec {
     const fn of(name: &'static str, label: &'static str, kind: ParamKind, help: &'static str) -> Self {
-        Self { name, label, help, kind, section: Section::Main, drivable: false }
+        Self { name, label, help, kind, section: Section::Main, drivable: false, picker: Picker::Typed }
+    }
+
+    /// Picked from `picker` rather than typed.
+    pub const fn picked(mut self, picker: Picker) -> Self {
+        self.picker = picker;
+        self
     }
 
     pub const fn float(name: &'static str, label: &'static str, unit: Unit, default: f64, min: f64, max: f64, help: &'static str) -> Self {
@@ -499,6 +526,10 @@ pub struct NodeSpec {
     /// A, B, C… (`in.1` is A) rather than In 1, In 2…
     pub open_letters: bool,
     pub outputs: &'static [PortSpec],
+    /// Outputs renamed since, as (old name, new name): a graph naming the
+    /// old one still reads it (see [`NodeSpec::output`]), and is rewritten
+    /// with the new name when it loads.
+    pub renamed: &'static [(&'static str, &'static str)],
     pub params: &'static [ParamSpec],
     pub kernel: Kernel,
     pub reads: Reads,
@@ -506,6 +537,15 @@ pub struct NodeSpec {
     /// finer than the simulations' (see [`crate::kernel::RefineFn`]); the
     /// others bring their whole result there smoothly.
     pub refine: Option<crate::kernel::RefineFn>,
+    /// Whether the refinement changes anything, given the node's settings,
+    /// when the simulations run `spacing` blocks apart: where it would give
+    /// the whole result back as it is, the finer tiles take that result
+    /// brought to them smoothly, and no window is made. `None`: always.
+    pub refines: Option<fn(&crate::params::Params, f64) -> bool>,
+    /// A geometry node's raster outputs (a Forest's coverage), made tile by
+    /// tile from its geometry (see [`crate::kernel::RasterizeFn`]); its
+    /// geometry outputs come first.
+    pub rasterize: Option<crate::kernel::RasterizeFn>,
 }
 
 impl NodeSpec {
@@ -524,11 +564,28 @@ impl NodeSpec {
         open_params: &[],
         open_letters: false,
         outputs: &[],
+        renamed: &[],
         params: &[],
         kernel: Kernel::Output,
         reads: Reads::Nothing,
         refine: None,
+        refines: None,
+        rasterize: None,
     };
+
+    /// Whether this node refines its result window by window over tiles
+    /// finer than its simulation, run `spacing` blocks apart with `params`.
+    /// Never over a simulation run a block a sample or finer: a block is
+    /// the finest a map is made at (Apply, Live and the map's views go no
+    /// finer, so this never changes what they make), and views finer than
+    /// that (the Generator Viewer's 8K of a 4096-block terrain) take the
+    /// whole run's result enlarged smoothly. Refined, every simulation of a
+    /// chain was made again window by window, sixteen windows a node at 8K,
+    /// and again when the cache had let them go: 375 s for Caldera at 8K
+    /// rather than 39 (Caldera 1.0.12, whose Micro erosion and Rock slide are version 2).
+    pub fn refines_at(&self, params: &crate::params::Params, spacing: f64) -> bool {
+        self.refine.is_some() && matches!(self.kernel, Kernel::Global { .. }) && spacing > 1.0 && self.refines.is_none_or(|f| f(params, spacing))
+    }
 }
 
 impl std::fmt::Debug for NodeSpec {
@@ -568,8 +625,18 @@ impl NodeSpec {
         self.open_inputs.is_some() && !self.is_output()
     }
 
+    /// The output named `name`, or named so before it was renamed.
     pub fn output(&self, name: &str) -> Option<usize> {
+        let name = self.current_output(name);
         self.outputs.iter().position(|p| p.name == name)
+    }
+
+    /// The name output `name` has now, if it was renamed since.
+    pub fn current_output<'a>(&self, name: &'a str) -> &'a str
+    where
+        'static: 'a,
+    {
+        self.renamed.iter().find(|(old, _)| *old == name).map_or(name, |(_, new)| *new)
     }
 
     pub fn is_output(&self) -> bool {

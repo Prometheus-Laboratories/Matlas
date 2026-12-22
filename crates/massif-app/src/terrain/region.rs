@@ -59,8 +59,8 @@ pub fn outline(p: &TerrainPanel, id: &str) -> Option<Segments> {
     if at.is_empty() {
         at.push(n / 2 * n + n / 2);
     }
-    let inside = basin(h, n, n, &at);
     let spacing = massif_terrain::space::Space::spacing(lod) as f32;
+    let inside = basin(h, n, n, &at, params.f("rim_width") / spacing);
     let mask = region_keep(h, n, n, &inside, Keep { keep: params.choice("keep"), floor: params.f("floor"), rim: params.f("rim_width"), fade: 0.0, spacing });
     Some(contour(&mask, n, 0.5))
 }

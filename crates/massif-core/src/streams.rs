@@ -1,5 +1,5 @@
-//! Streams: a layer painted like the others whose columns become the bed
-//! of a stream, a brook or a pond, with its water.
+//! Streams: a layer painted like the others whose columns become, in the
+//! exported world, the bed of a stream, a brook or a pond, with its water.
 //!
 //! A stream's profile ([`StreamDef`]) says how deep it cuts into the land
 //! (deeper the further from its banks, so deeper the wider it is, down to
@@ -9,13 +9,21 @@
 //! with partial blocks (layers, slabs, stairs: waterlogged under the
 //! water), and the terrain of its bed.
 //!
-//! What the stream does is kept apart from the land it was painted on, in
-//! each ground tile: how far each column was lowered ([`Tile::stream_cut`]),
-//! the terrain it had before its bed's ([`Tile::stream_was`]) and which
-//! columns are smoothed for it ([`Tile::stream_marks`]). So the stream is
-//! made again from the land as it was whenever it is painted, widened or
-//! rubbed out ([`apply`]): a column rubbed out gets its height and terrain
-//! back, and its water goes.
+//! Painting a stream changes nothing but its layer ([`Tile::streams`]): the
+//! map's heights, terrains and water stay as they are, as with any of
+//! WorldPainter's layers. The stream is made from them on a copy of the
+//! land ([`bake`]): when the world is exported, and for the views, a tile
+//! at a time ([`baked_excerpt`]). Rubbing a stream out takes its layer
+//! away, and with it everything it did; the land under it, sculpted since
+//! or not, is what is exported.
+//!
+//! On the copy, each column of a stream notes how far it was lowered
+//! ([`Tile::stream_cut`]), the terrain it had before its bed's
+//! ([`Tile::stream_was`]) and whether it is smoothed for it
+//! ([`Tile::stream_marks`]), so that the parts of a big map baked one after
+//! the other agree where they overlap. A map saved by Massif 1.4 and 1.5,
+//! whose streams were cut into its land, gets its land back when it is read
+//! ([`migrate`]).
 //!
 //! The water's height is kept to an eighth of a block: [`Tile::fluid`] is
 //! the whole blocks of water (what the game's water can be), and
@@ -26,8 +34,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::coords::{BlockRect, TilePos, local_index};
-use crate::history::Edit;
+use crate::level::Level;
 use crate::tile::{NO_FLUID, Tile};
+use crate::world::Dimension;
 
 /// The profile of a stream: a brush of the Streams panel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,8 +124,13 @@ pub const BANK: u16 = 2;
 /// there before the stream, and stays.
 pub const LAKE: u16 = 4;
 
-/// A cut of [`Tile::stream_cut`] is in these parts of a block.
-pub const CUT_SCALE: f32 = 64.0;
+/// A cut of [`Tile::stream_cut`] is in these parts of a block: those of the
+/// heights, so that the land is made again exactly from a column baked.
+pub const CUT_SCALE: f32 = crate::codec::HEIGHT_SCALE;
+
+/// The parts of a block the cuts of Massif 1.4 and 1.5 were noted in (see
+/// [`migrate`]).
+const OLD_CUT_SCALE: f32 = 64.0;
 
 /// How far from a column painted (or rubbed out) the stream may change: the
 /// depth reaches its greatest within this many blocks of the banks, and
@@ -129,13 +143,14 @@ pub fn smoothed(tile: &Tile, i: usize) -> bool {
     tile.stream_marks.get(i) & (BED | BANK) != 0
 }
 
-/// Make the streams painted around `rect` again, from the land as it was
-/// before them: the columns of the streams lowered as their profiles ask,
-/// their water, their bed's terrain and the marks of their smoothed bed
-/// and banks; the columns rubbed out given back their height, terrain and
-/// no water. On the ground level only. Columns changed.
-pub fn apply(edit: &mut Edit, rect: BlockRect, defs: &[StreamDef]) -> usize {
-    if edit.level_index() != 0 || rect.is_empty() {
+/// Make the streams painted around `rect` in `ground` (a copy of a map's
+/// ground: see [`bake`]), from the land as it was before them: the columns
+/// of the streams lowered as their profiles ask, their water, their bed's
+/// terrain and the marks of their smoothed bed and banks; the columns
+/// whose stream went given back their height, terrain and no water.
+/// Columns changed.
+pub fn bake_rect(ground: &mut Level, rect: BlockRect, defs: &[StreamDef]) -> usize {
+    if rect.is_empty() {
         return 0;
     }
     let write = rect.expand(REACH);
@@ -145,7 +160,6 @@ pub fn apply(edit: &mut Edit, rect: BlockRect, defs: &[StreamDef]) -> usize {
     // The land as it was, the streams painted.
     let mut id = vec![0u16; n];
     let mut land = vec![f32::NAN; n];
-    let ground = edit.dim().ground();
     let mut any = false;
     for pos in read.tiles() {
         let Some(t) = ground.view(pos) else { continue };
@@ -223,12 +237,12 @@ pub fn apply(edit: &mut Edit, rect: BlockRect, defs: &[StreamDef]) -> usize {
     }
     let mut changed = 0;
     for pos in write.tiles() {
-        if edit.dim().ground().view(pos).is_none() {
+        if !ground.contains(pos) {
             continue;
         }
         let (ox, oz) = pos.origin();
         let r = BlockRect::new(ox, oz, ox + crate::TILE_SIZE, oz + crate::TILE_SIZE).intersect(&write);
-        let Some(t) = edit.tile_mut(pos) else { continue };
+        let Some(t) = ground.tile_mut(pos) else { continue };
         for z in r.z0..r.z1 {
             for x in r.x0..r.x1 {
                 let i = local_index(x, z);
@@ -358,18 +372,110 @@ fn chamfer(dist: &mut [f32], mut carry: Option<&mut [f32]>, w: usize, d: usize) 
     }
 }
 
-/// Paint stream `n` (0 rubs streams out) under the brush, and make the
-/// streams around it again. `salt` should change from dab to dab.
-pub fn paint(edit: &mut Edit, brush: &crate::Brush, cx: f32, cz: f32, n: u16, salt: u64, defs: &[StreamDef]) {
+/// Paint stream `n` (0 rubs streams out) under the brush: its layer only,
+/// the land left as it is. `salt` should change from dab to dab.
+pub fn paint(edit: &mut crate::history::Edit, brush: &crate::Brush, cx: f32, cz: f32, n: u16, salt: u64) {
     crate::ops::paint_streams(edit, brush, cx, cz, n, salt);
-    let r = brush.radius.ceil() as i32 + 1;
-    let (x, z) = (cx.floor() as i32, cz.floor() as i32);
-    apply(edit, BlockRect::new(x - r, z - r, x + r + 1, z + r + 1), defs);
 }
 
-/// The tiles a stream's change around `rect` may touch.
+/// The tiles a stream painted or rubbed out within `rect` changes the look
+/// of: those its bed, its water and its banks may reach.
 pub fn reach(rect: BlockRect) -> impl Iterator<Item = TilePos> {
-    rect.expand(REACH).tiles()
+    rect.expand(2 * REACH).tiles()
+}
+
+/// Whether any of `defs` may be painted and made.
+pub fn live(defs: &[StreamDef]) -> bool {
+    defs.iter().any(|d| !d.removed)
+}
+
+/// Whether a stream is painted on `tile`.
+pub fn painted(tile: &Tile) -> bool {
+    tile.streams.uniform_value() != Some(0)
+}
+
+/// Make every stream painted on `dim`'s ground into its land, its water and
+/// its bed's terrain, as the export writes them: on a copy of the map (the
+/// map itself keeps only the streams' layer). Columns changed.
+pub fn bake(dim: &mut Dimension, defs: &[StreamDef]) -> usize {
+    use rayon::prelude::*;
+    if !live(defs) {
+        return 0;
+    }
+    let ground = dim.ground();
+    let positions: Vec<TilePos> = ground.positions().collect();
+    let found: Vec<TilePos> = positions.par_iter().copied().filter(|&p| ground.view(p).is_some_and(|t| painted(&t))).collect();
+    // A block of tiles at a time, so that the arrays stay small on a big
+    // map; where two blocks meet, the second makes the columns they share
+    // from the land as it was (its height plus the cut noted).
+    const BLOCK: i32 = 4;
+    let blocks: std::collections::BTreeSet<(i32, i32)> = found.iter().map(|p| (p.z.div_euclid(BLOCK), p.x.div_euclid(BLOCK))).collect();
+    let span = BLOCK * crate::TILE_SIZE;
+    let mut changed = 0;
+    for (bz, bx) in blocks {
+        changed += bake_rect(dim.ground_mut(), BlockRect::new(bx * span, bz * span, (bx + 1) * span, (bz + 1) * span), defs);
+    }
+    changed
+}
+
+/// The tiles around `pos` (it and the eight beside it) with its streams
+/// made, for a view to draw what the export writes: `None` where no stream
+/// is painted near enough to change it.
+pub fn baked_excerpt(dim: &Dimension, pos: TilePos, defs: &[StreamDef]) -> Option<Dimension> {
+    if !live(defs) {
+        return None;
+    }
+    let around: Vec<TilePos> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| pos.offset(dx, dz))).collect();
+    let ground = dim.ground();
+    if !around.iter().any(|&p| ground.view(p).is_some_and(|t| painted(&t))) {
+        return None;
+    }
+    let mut out = dim.excerpt(&around);
+    let (ox, oz) = pos.origin();
+    bake_rect(out.ground_mut(), BlockRect::new(ox, oz, ox + crate::TILE_SIZE, oz + crate::TILE_SIZE), defs);
+    Some(out)
+}
+
+/// Give a map saved by Massif 1.4 or 1.5, whose streams were cut into its
+/// land, its land back: each column of a stream its height, its terrain and
+/// no water of the stream's, the stream's layer kept, to be made again on
+/// export. A stream whose profile was deleted stays cut, as it was left.
+/// Tiles changed.
+pub fn migrate(dim: &mut Dimension, defs: &[StreamDef]) -> usize {
+    use rayon::prelude::*;
+    if defs.is_empty() {
+        return 0;
+    }
+    let ground = dim.ground();
+    let positions: Vec<TilePos> = ground.positions().collect();
+    let old = |t: &Tile| t.stream_cut.uniform_value() != Some(0) || t.stream_was.uniform_value() != Some(0) || t.stream_marks.uniform_value() != Some(0) || t.fluid_eighths.uniform_value() != Some(0);
+    let found: Vec<TilePos> = positions.par_iter().copied().filter(|&p| ground.view(p).is_some_and(|t| old(&t))).collect();
+    for &pos in &found {
+        let Some(t) = dim.ground_mut().tile_mut(pos) else { continue };
+        for i in 0..crate::TILE_AREA {
+            let (cut, was, marks) = (t.stream_cut.get(i), t.stream_was.get(i), t.stream_marks.get(i));
+            let s = t.streams.get(i);
+            let kept = s != 0 && defs.get(s as usize - 1).is_none_or(|d| d.removed);
+            if (cut != 0 || was != 0) && !kept {
+                let land = t.top.get(i) + cut as f32 / OLD_CUT_SCALE;
+                t.top.set(i, crate::codec::snap_height(land));
+                if was != 0 {
+                    t.terrain.set(i, was - 1);
+                }
+                if marks & LAKE == 0 && t.fluid.get(i) != NO_FLUID && (t.fluid.get(i) as i32) <= crate::ops::wet_top(land) + 1 {
+                    t.fluid.set(i, NO_FLUID);
+                }
+            }
+            if cut != 0 || was != 0 || marks != 0 {
+                t.fluid_eighths.set(i, 0);
+            }
+            t.stream_cut.set(i, 0);
+            t.stream_was.set(i, 0);
+            t.stream_marks.set(i, 0);
+        }
+        t.compact();
+    }
+    found.len()
 }
 
 #[cfg(test)]
@@ -387,24 +493,25 @@ mod tests {
         w
     }
 
-    fn paint_rect(w: &mut World, r: BlockRect, n: u16, defs: &[StreamDef]) {
-        let mut h = crate::History::new(4);
-        h.begin("stream", 0);
-        {
-            let mut e = h.edit(w, 0);
-            for pos in r.tiles() {
-                let (ox, oz) = pos.origin();
-                if let Some(t) = e.tile_mut(pos) {
-                    for z in r.z0.max(oz)..r.z1.min(oz + 128) {
-                        for x in r.x0.max(ox)..r.x1.min(ox + 128) {
-                            t.streams.set(local_index(x, z), n);
-                        }
+    /// Paint stream `n` over `r`: its layer only.
+    fn paint_rect(w: &mut World, r: BlockRect, n: u16) {
+        for pos in r.tiles() {
+            let (ox, oz) = pos.origin();
+            if let Some(t) = w.dims[0].ground_mut().tile_mut(pos) {
+                for z in r.z0.max(oz)..r.z1.min(oz + 128) {
+                    for x in r.x0.max(ox)..r.x1.min(ox + 128) {
+                        t.streams.set(local_index(x, z), n);
                     }
                 }
             }
-            apply(&mut e, r, defs);
         }
-        h.commit();
+    }
+
+    /// The world as the export makes it.
+    fn baked(w: &World, defs: &[StreamDef]) -> World {
+        let mut out = w.clone();
+        bake(&mut out.dims[0], defs);
+        out
     }
 
     fn at(w: &World, x: i32, z: i32) -> (f32, i16, u16, u16) {
@@ -420,7 +527,9 @@ mod tests {
     fn a_stream_over_flat_land_is_a_still_pool() {
         let defs = vec![StreamDef::default()];
         let mut w = flat(64.0);
-        paint_rect(&mut w, BlockRect::new(-10, -3, 10, 4), 1, &defs);
+        paint_rect(&mut w, BlockRect::new(-10, -3, 10, 4), 1);
+        assert_eq!(at(&w, 0, 0), (64.0, NO_FLUID, 0, 0), "the map's land as it was");
+        let w = baked(&w, &defs);
         // Seven wide: a block, two, three deep, the most.
         assert_eq!(at(&w, 0, -3).0, 63.0);
         assert_eq!(at(&w, 0, -2).0, 62.0);
@@ -431,8 +540,11 @@ mod tests {
         }
         assert_eq!(at(&w, 0, 4).3, BANK);
         assert_eq!(at(&w, 0, 5).3, 0);
-        // Rubbed out: the land back, no water.
-        paint_rect(&mut w, BlockRect::new(-10, -3, 10, 4), 0, &defs);
+        // Rubbed out: the land as it was, no water.
+        let mut w = flat(64.0);
+        paint_rect(&mut w, BlockRect::new(-10, -3, 10, 4), 1);
+        paint_rect(&mut w, BlockRect::new(-10, -3, 10, 4), 0);
+        let w = baked(&w, &defs);
         for z in -4..6 {
             assert_eq!(at(&w, 0, z), (64.0, NO_FLUID, 0, 0), "z {z}");
         }
@@ -458,16 +570,17 @@ mod tests {
             }
         }
         h.commit();
-        paint_rect(&mut w, BlockRect::new(-40, -20, -20, -10), 1, &defs);
+        paint_rect(&mut w, BlockRect::new(-40, -20, -20, -10), 1);
+        let b = baked(&w, &defs);
         // Its bed half a block to a block under the land: a pond shallower
         // than a block (its top block layers, waterlogged), in whole blocks
         // no water over 63.
-        let (top, fluid, eighths, _) = at(&w, -30, -15);
+        let (top, fluid, eighths, _) = at(&b, -30, -15);
         assert!((62.5..63.0).contains(&top), "{top}");
         assert_eq!((fluid, eighths), (63, 0));
         defs[0].smooth_water = true;
-        paint_rect(&mut w, BlockRect::new(-40, -20, -20, -10), 1, &defs);
-        let (_, fluid, eighths, _) = at(&w, -30, -15);
+        let b = baked(&w, &defs);
+        let (_, fluid, eighths, _) = at(&b, -30, -15);
         assert_eq!((fluid, eighths), (63, 5), "five eighths over 63, the bank's height");
     }
 
@@ -488,9 +601,10 @@ mod tests {
             let mut edit = h.edit(&mut w, 0);
             let brush = crate::Brush { radius: 3.0, ..Default::default() };
             for x in -20..20 {
-                paint(&mut edit, &brush, x as f32, 0.5, 1, 0, &defs);
+                paint(&mut edit, &brush, x as f32, 0.5, 1, 0);
             }
         }
+        let w = baked(&w, &defs);
         let g = w.dims[0].ground();
         for (x, z) in [(0, 0), (0, 3), (0, 8)] {
             let t = g.view(TilePos::containing(x, z)).unwrap();
@@ -510,7 +624,8 @@ mod tests {
             }
         }
         let defs = vec![StreamDef { cut: 1.0, max_depth: 3.0, ..Default::default() }];
-        paint_rect(&mut w, BlockRect::new(-40, -3, 40, 4), 1, &defs);
+        paint_rect(&mut w, BlockRect::new(-40, -3, 40, 4), 1);
+        let w = baked(&w, &defs);
         let g = w.dims[0].ground();
         let at = |x: i32, z: i32| {
             let t = g.view(TilePos::containing(x, z)).unwrap();
@@ -538,11 +653,80 @@ mod tests {
     fn the_bed_has_its_terrain() {
         let defs = vec![StreamDef { bed: Some(7), ..StreamDef::default() }];
         let mut w = flat(64.0);
-        paint_rect(&mut w, BlockRect::new(0, 0, 3, 3), 1, &defs);
-        let t = w.dims[0].ground().view(TilePos::new(0, 0)).unwrap();
+        paint_rect(&mut w, BlockRect::new(0, 0, 3, 3), 1);
+        let b = baked(&w, &defs);
+        let t = b.dims[0].ground().view(TilePos::new(0, 0)).unwrap();
         assert_eq!(t.terrain.get(local_index(1, 1)), 7);
-        paint_rect(&mut w, BlockRect::new(0, 0, 3, 3), 0, &defs);
         let t = w.dims[0].ground().view(TilePos::new(0, 0)).unwrap();
-        assert_eq!(t.terrain.get(local_index(1, 1)), 1);
+        assert_eq!(t.terrain.get(local_index(1, 1)), 1, "the map's terrain as painted");
+    }
+
+    /// Jack's case: a stream drawn, the land sculpted under it, the stream
+    /// rubbed out: the land is the sculpted land, nothing of the stream
+    /// left; and a stream's profile changed changes what is exported.
+    #[test]
+    fn rubbing_a_stream_out_leaves_the_land_as_sculpted() {
+        let mut defs = vec![StreamDef::default()];
+        let mut w = flat(64.0);
+        let r = BlockRect::new(-10, -3, 10, 4);
+        paint_rect(&mut w, r, 1);
+        // Sculpted under it after.
+        w.dims[0].ground_mut().tile_mut(TilePos::new(0, 0)).unwrap().top.set(local_index(0, 0), 66.0);
+        assert_eq!(at(&baked(&w, &defs), 0, 0).0, 63.0, "its bed three blocks under the land sculpted");
+        defs[0].max_depth = 1.0;
+        assert_eq!(at(&baked(&w, &defs), 0, 0).0, 65.0, "a block under it, the profile changed");
+        paint_rect(&mut w, r, 0);
+        let b = baked(&w, &defs);
+        assert_eq!(at(&b, 0, 0), (66.0, NO_FLUID, 0, 0));
+        assert_eq!(at(&b, 0, 2), (64.0, NO_FLUID, 0, 0));
+        // A deleted profile makes nothing either.
+        paint_rect(&mut w, r, 1);
+        defs[0].removed = true;
+        assert_eq!(at(&baked(&w, &defs), 0, 2), (64.0, NO_FLUID, 0, 0));
+    }
+
+    /// A view's tile made with its neighbours shows what the whole map's
+    /// export writes on it.
+    #[test]
+    fn a_views_excerpt_agrees_with_the_export() {
+        let defs = vec![StreamDef { cut: 0.75, max_depth: 2.5, ..StreamDef::default() }];
+        let mut w = flat(64.0);
+        // Across the seam of the four tiles, and into tile (0, 0).
+        paint_rect(&mut w, BlockRect::new(-30, -6, 40, 5), 1);
+        paint_rect(&mut w, BlockRect::new(10, -40, 17, 40), 1);
+        let whole = baked(&w, &defs);
+        for pos in [TilePos::new(0, 0), TilePos::new(-1, -1)] {
+            let part = baked_excerpt(&w.dims[0], pos, &defs).unwrap();
+            let (a, b) = (whole.dims[0].ground().view(pos).unwrap(), part.ground().view(pos).unwrap());
+            for i in 0..crate::TILE_AREA {
+                assert_eq!((a.top.get(i), a.fluid.get(i), a.stream_marks.get(i)), (b.top.get(i), b.fluid.get(i), b.stream_marks.get(i)), "{pos:?} cell {i}");
+            }
+        }
+        assert!(baked_excerpt(&flat(64.0).dims[0], TilePos::new(0, 0), &defs).is_none(), "no stream, nothing to make");
+    }
+
+    /// A map whose streams were cut into its land (Massif 1.4, 1.5) gets
+    /// its land back when read, the stream's layer kept.
+    #[test]
+    fn a_map_with_streams_cut_gets_its_land_back() {
+        let defs = vec![StreamDef { bed: Some(7), ..StreamDef::default() }];
+        let mut w = flat(64.0);
+        paint_rect(&mut w, BlockRect::new(-10, -3, 10, 4), 1);
+        // As the stream of 1.5 left it: the land of the baked copy.
+        let mut old = baked(&w, &defs);
+        assert_ne!(at(&old, 0, 0), at(&w, 0, 0));
+        // Noted in 64ths, as 1.5 did.
+        for pos in [TilePos::new(-1, -1), TilePos::new(0, -1), TilePos::new(-1, 0), TilePos::new(0, 0)] {
+            let t = old.dims[0].ground_mut().tile_mut(pos).unwrap();
+            for i in 0..crate::TILE_AREA {
+                t.stream_cut.set(i, (t.stream_cut.get(i) as f32 * OLD_CUT_SCALE / CUT_SCALE).round() as u16);
+            }
+        }
+        assert_eq!(migrate(&mut old.dims[0], &defs), 4);
+        for z in -5..6 {
+            assert_eq!(at(&old, 0, z), at(&w, 0, z), "z {z}");
+        }
+        let t = old.dims[0].ground().view(TilePos::new(0, 0)).unwrap();
+        assert_eq!((t.terrain.get(local_index(0, 0)), t.streams.get(local_index(0, 0))), (1, 1));
     }
 }

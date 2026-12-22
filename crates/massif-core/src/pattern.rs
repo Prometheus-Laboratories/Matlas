@@ -589,7 +589,7 @@ mod tests {
         world.dims = vec![dim];
         let sampler = Pattern::default().sampler(&[(t("Podzol"), 1.0), (t("Gravel"), 1.0)]);
         let filter = Filter {
-            above: Some(80),
+            above: Some(80.0),
             ..Filter::default()
         };
         let mut history = History::new(4);

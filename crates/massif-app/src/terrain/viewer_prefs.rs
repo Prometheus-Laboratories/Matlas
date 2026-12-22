@@ -17,6 +17,8 @@ pub struct ViewerPrefs {
     pub sides: bool,
     pub sky: bool,
     pub contours: bool,
+    /// Arrows over a wind in 2D.
+    pub wind: bool,
     pub relief: f32,
     pub mask: f32,
     pub resolution: u32,
@@ -30,7 +32,7 @@ pub struct ViewerPrefs {
 impl Default for ViewerPrefs {
     fn default() -> Self {
         let look = super::eval::ViewerLook::default();
-        Self { three_d: look.three_d, clay: false, sides: look.sides, sky: look.sky, contours: look.contours, relief: look.relief, mask: look.overlay, resolution: look.resolution, sun: look.sun, render: Default::default(), live: false }
+        Self { three_d: look.three_d, clay: false, sides: look.sides, sky: look.sky, contours: look.contours, wind: look.wind, relief: look.relief, mask: look.overlay, resolution: look.resolution, sun: look.sun, render: Default::default(), live: false }
     }
 }
 
@@ -42,7 +44,7 @@ impl ViewerPrefs {
         // Worked out each frame from the relief; the sun is `sun`.
         render.exaggeration = 1.0;
         (render.sun_azimuth, render.sun_elevation) = (l.sun[0], l.sun[1]);
-        Self { three_d: l.three_d, clay: l.surface == Surface::Clay, sides: l.sides, sky: l.sky, contours: l.contours, relief: l.relief, mask: l.overlay, resolution: l.resolution, sun: l.sun, render, live: p.live_on }
+        Self { three_d: l.three_d, clay: l.surface == Surface::Clay, sides: l.sides, sky: l.sky, contours: l.contours, wind: l.wind, relief: l.relief, mask: l.overlay, resolution: l.resolution, sun: l.sun, render, live: p.live_on }
     }
 
     /// Show them in the viewer in `p`'s fields.
@@ -53,6 +55,7 @@ impl ViewerPrefs {
         l.sides = self.sides;
         l.sky = self.sky;
         l.contours = self.contours;
+        l.wind = self.wind;
         l.relief = self.relief.clamp(0.25, 4.0);
         l.overlay = self.mask.clamp(0.0, 1.0);
         l.resolution = if super::viewer::RESOLUTIONS.contains(&self.resolution) { self.resolution } else { 0 };

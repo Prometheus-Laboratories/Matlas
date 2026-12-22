@@ -1,3 +1,0 @@
-**Region mask: a basin's real outline**
-
-A new mask node, **Region** (Masks), follows the real outline of a crater, a caldera, a valley or any hollow instead of a circle. Select it and click the terrain in the Generator Viewer, in 2D or on the 3D relief, to place its seeds; it grows from them over its Height up to the crest that rings the basin, as rising water would, and stops on the crest all round. **Keep** chooses what the mask covers: the **Floor**, the **Inside** up to the crest, the **Rim** (a band of **Rim width** blocks astride the crest) or the **Outside**, with a **Fade** in blocks for a soft edge (0 is sharp). The viewer draws its outline while it is selected. In MassifScript it is `RegionMask`, also called `Basin` or `Watershed`.

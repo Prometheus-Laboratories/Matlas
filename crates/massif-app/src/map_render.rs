@@ -138,7 +138,7 @@ pub fn note_layers(g: &massif_core::Tile, cell: usize) -> [u8; 3] {
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn ground_sample(top: f32, terrain: u16, fluid: i16, biome: u16, (cover, cover_under): (u16, u16), objects: u16, annotation: u16, understory: u16, size: u16, pockets: u16, slabs: u16) -> Sample {
-    let fluid = if fluid != NO_FLUID && fluid as i32 > block_top(top) {
+    let fluid = if massif_core::ops::under_water(top, fluid, LAYERED_WATER.load(std::sync::atomic::Ordering::Relaxed)) {
         fluid
     } else {
         NO_FLUID
@@ -159,6 +159,39 @@ fn ground_sample(top: f32, terrain: u16, fluid: i16, biome: u16, (cover, cover_u
         flags: if slabs != 0 { FLAG_SLABS } else { 0 },
         levels: 1,
     }
+}
+
+/// The map drawn is smoothed: the water stands over the layers and slabs
+/// under its waterline, as Flood lays it and the export waterlogs them
+/// (see [`massif_core::ops::under_water`]).
+static LAYERED_WATER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the map drawn is smoothed (see [`LAYERED_WATER`]); whether that
+/// changed, and its columns are to be read again.
+pub fn set_layered_water(on: bool) -> bool {
+    LAYERED_WATER.swap(on, std::sync::atomic::Ordering::Relaxed) != on
+}
+
+/// The streams' profiles of the map drawn (see [`set_streams`]).
+static STREAMS: std::sync::RwLock<Option<Arc<Vec<massif_core::streams::StreamDef>>>> = std::sync::RwLock::new(None);
+
+/// The streams' profiles of the map drawn: the tiles near a stream are
+/// drawn as the export makes them, its bed cut and its water. Whether they
+/// changed.
+pub fn set_streams(defs: &[massif_core::streams::StreamDef]) -> bool {
+    let Ok(mut s) = STREAMS.write() else { return false };
+    if s.as_deref().map(|v| v.as_slice()) == Some(defs) {
+        return false;
+    }
+    *s = Some(Arc::new(defs.to_vec()));
+    true
+}
+
+/// Tile `pos` and those around with their streams made, if one is painted
+/// near it.
+fn with_streams(dim: &Dimension, pos: TilePos) -> Option<Dimension> {
+    let defs = STREAMS.read().ok().and_then(|s| s.clone())?;
+    crate::streams_ui::excerpt(dim, pos, &defs)
 }
 
 /// Reusable buffers for composing columns.
@@ -286,6 +319,8 @@ const CUT_SKIN: i32 = 4;
 
 impl Columns {
     pub fn of(dim: &Dimension, pos: TilePos) -> Option<Columns> {
+        let baked = with_streams(dim, pos);
+        let dim = baked.as_ref().unwrap_or(dim);
         let stack = TileStack::new(dim, pos, false)?;
         let mut c = Columns { min_y: stack.min_y, start: Vec::with_capacity(TILE_AREA + 1), spans: Vec::new(), fstart: Vec::with_capacity(TILE_AREA + 1), fluids: Vec::new(), annotations: Vec::with_capacity(TILE_AREA), cave_biomes: stack.ground().cave_biomes.clone() };
         let (mut spans, mut ground, mut caves) = (Vec::new(), Vec::new(), Vec::new());
@@ -354,6 +389,8 @@ impl SurfaceGrid {
     }
 
     pub fn build(dim: &Dimension, pos: TilePos) -> Option<SurfaceGrid> {
+        let baked = with_streams(dim, pos);
+        let dim = baked.as_ref().unwrap_or(dim);
         let stack = TileStack::from_above(dim, pos, false)?;
         let samples = if stack.is_ground_only() {
             let g = stack.ground();
@@ -403,6 +440,8 @@ impl Summary {
     }
 
     pub fn build(dim: &Dimension, pos: TilePos, size: usize) -> Option<Summary> {
+        let baked = with_streams(dim, pos);
+        let dim = baked.as_ref().unwrap_or(dim);
         let stack = TileStack::from_above(dim, pos, false)?;
         let mut sampler = ColumnSampler::default();
         let step = 128 / size;
@@ -482,11 +521,21 @@ impl Default for MapStyle {
             palette: 0,
             cut: None,
             objects: true,
+            layered: false,
+            water: true,
         }
     }
 }
 
 impl MapMode {
+    /// The views that read the shape of the ground (Height, Slope,
+    /// Relief): clean of what stands on it, the trees and objects of the
+    /// object layers and the structures, which the Terrain, Biome and True
+    /// Colour views show.
+    pub fn is_analysis(self) -> bool {
+        matches!(self, MapMode::Height | MapMode::Slope | MapMode::Relief)
+    }
+
     pub const ALL: [MapMode; 6] = [
         MapMode::Terrain,
         MapMode::Height,
@@ -556,6 +605,12 @@ pub struct MapStyle {
     pub cut: Option<i32>,
     /// The objects of the layers drawn, seen from above.
     pub objects: bool,
+    /// The map is smoothed: water over the layers and slabs under its
+    /// waterline (see [`set_layered_water`]).
+    pub layered: bool,
+    /// The water and lava over the land drawn; off, the ground under them
+    /// shows as if dry (the map keeps its water).
+    pub water: bool,
 }
 
 /// How the contour lines are drawn: as WorldPainter's, a dark line every
@@ -806,9 +861,16 @@ pub struct Colorizer<'a> {
     mat: massif_core::compose::Materializer<'a>,
     /// The structures placed, drawn over the land where they stand on it.
     structures: &'a [Arc<massif_core::structures::Structure>],
+    /// The trees of Forest nodes.
+    forest: Option<&'a massif_core::forest::Forest>,
 }
 
 impl<'a> Colorizer<'a> {
+    /// The same, drawing the trees of Forest nodes `forest` too.
+    pub fn with_forest(self, forest: &'a massif_core::forest::Forest) -> Self {
+        Self { forest: Some(forest), ..self }
+    }
+
     /// The same, drawing the structures `structures` too.
     pub fn with_structures(self, structures: &'a [Arc<massif_core::structures::Structure>]) -> Self {
         Self { structures, ..self }
@@ -840,6 +902,7 @@ impl<'a> Colorizer<'a> {
             truth: (style.mode == MapMode::TrueColour).then(|| crate::true_color::current(reg)),
             mat: massif_core::compose::Materializer::new(reg, style.seed, -64),
             structures: &[],
+            forest: None,
         }
     }
 
@@ -884,21 +947,39 @@ impl<'a> Colorizer<'a> {
     /// something grows in that column and lighter where the ground is bare
     /// ([`BARE`]); from afar (`None`), as thick as it grows. Nothing where it
     /// does not grow: off soil, or in the air for a cover of the water.
-    fn with_cover(&self, ground: Rgb, c: &Sample, at: Option<(i32, i32)>) -> Rgb {
+    /// `afloat`: the covers that float on the water (lily pads), drawn over
+    /// it, rather than those of the ground.
+    fn with_cover(&self, ground: Rgb, c: &Sample, at: Option<(i32, i32)>, afloat: bool) -> Rgb {
         let Some(def) = self.shown_cover(c) else { return ground };
         let wet = c.water_depth() > 0.0;
-        if def.underwater != wet || (wet && self.style.lava) || (def.soil_only && !self.soil.get(c.terrain as usize).copied().unwrap_or(false)) {
+        // Where it grows, as the export: in water a plant of land and water
+        // only as deep as it is high (from afar, as its tallest).
+        let depth = if wet { (c.water_depth().ceil() as i32).max(1) } else { 0 };
+        let growth = at.and_then(|(x, z)| def.growth(x, z, self.style.seed as u64));
+        let tallest = if def.plants.iter().any(|p| massif_core::registry::is_tall_plant(&p.0)) { 2 } else { def.height[1].max(1) as i32 };
+        let placed = match &growth {
+            Some(g) => def.grows_at(g, depth),
+            None if depth > 0 => def.underwater && !def.on_water && (!def.on_land || depth <= tallest),
+            None => def.on_dry_ground(),
+        };
+        let grows = if def.on_water { wet && !self.style.lava } else { placed && !(wet && self.style.lava) && (!def.soil_only || self.soil.get(c.terrain as usize).copied().unwrap_or(false)) };
+        // What floats, and a plant of land and water rising out of it, show
+        // over the water.
+        let over_water = def.on_water || (def.underwater && def.on_land && wet);
+        if over_water != afloat || !grows {
             return ground;
         }
+        // Open water stays as it is between what floats on it.
+        let bare = if over_water { 0.0 } else { BARE };
         let share = match at {
             Some((x, z)) => {
                 if def.growth(x, z, self.style.seed as u64).is_some() {
                     1.0
                 } else {
-                    BARE
+                    bare
                 }
             }
-            None => BARE + (1.0 - BARE) * def.density.clamp(0.0, 1.0),
+            None => bare + (1.0 - bare) * def.density.clamp(0.0, 1.0),
         };
         // In True Colour, the plants as the game colours them in the
         // column's biome: the one growing there, or all of them by weight.
@@ -1013,7 +1094,7 @@ impl<'a> Colorizer<'a> {
             MapMode::Terrain => {
                 let ground = self.terrain_rgb(c.terrain);
                 // What grows on it shows over it, as thick as it grows.
-                let ground = self.with_cover(ground, c, at);
+                let ground = self.with_cover(ground, c, at, false);
                 scale(ground, shade)
             }
             MapMode::Height => scale(rgb(height_color_to(level(c.height), self.sea, self.style.top as f32)), 0.7 + 0.3 * shade),
@@ -1036,7 +1117,7 @@ impl<'a> Colorizer<'a> {
                 Some(t) => {
                     let biome = self.auto.resolve(self.reg, c, self.sea);
                     let ground = self.true_ground(t, c, at, biome, [l, r, u, d]);
-                    let ground = self.with_cover(ground, c, at);
+                    let ground = self.with_cover(ground, c, at, false);
                     scale(ground, shade)
                 }
                 None => scale(self.terrain_rgb(c.terrain), shade),
@@ -1044,7 +1125,7 @@ impl<'a> Colorizer<'a> {
         };
 
         let depth = c.water_depth();
-        if depth > 0.0 && !matches!(self.style.mode, MapMode::Slope | MapMode::Biome) {
+        if depth > 0.0 && self.style.water && !matches!(self.style.mode, MapMode::Slope | MapMode::Biome) {
             let t = (depth / 18.0).min(1.0);
             let cover = self.shown_cover(c);
             let (frozen, lava) = cover.map_or((false, false), |d| (d.frost && !self.style.lava, d.lava));
@@ -1072,6 +1153,10 @@ impl<'a> Colorizer<'a> {
             } else {
                 let water = if self.style.mode == MapMode::Relief { [70.0, 110.0, 170.0] } else { WATER };
                 out = mix(out, water, 0.5 + 0.42 * t);
+            }
+            // What floats on it (lily pads), over the water.
+            if !frozen && !lava && matches!(self.style.mode, MapMode::Terrain | MapMode::TrueColour) {
+                out = self.with_cover(out, c, at, true);
             }
         }
 
@@ -1456,7 +1541,7 @@ fn build_chunk(key: ChunkKey, sources: &Sources, colorizer: &Colorizer) -> Color
 /// asked of the same grid as the export, from the columns the map knows.
 fn draw_objects(key: ChunkKey, sources: &Sources, colorizer: &Colorizer, pixels: &mut [Color32]) {
     let reg = colorizer.reg;
-    if key.lod > 2 || !colorizer.style.objects || !reg.object_layers.iter().any(|l| !l.removed && !l.hidden && !l.objects.is_empty()) {
+    if key.lod > 2 || !colorizer.style.objects || colorizer.style.mode.is_analysis() || !reg.object_layers.iter().any(|l| !l.removed && !l.hidden && !l.objects.is_empty()) {
         return;
     }
     let lod = key.lod as i64;
@@ -1606,6 +1691,28 @@ fn chunk_objects(key: ChunkKey, sources: &Sources, colorizer: &Colorizer) -> Vec
             }
         }
     }
+    // The trees of Forest nodes reaching over the chunk.
+    if let Some(forest) = colorizer.forest.filter(|f| !f.is_empty()) {
+        for tz in t0.z..=t1.z {
+            for tx in t0.x..=t1.x {
+                for t in forest.in_tile(TilePos::new(tx, tz)) {
+                    let Some(def) = reg.objects.get(t.object as usize) else { continue };
+                    let r = def.reach() as i64;
+                    if (t.x as i64) + r < x0 || (t.x as i64) - r >= x0 + span || (t.z as i64) + r < z0 || (t.z as i64) - r >= z0 + span {
+                        continue;
+                    }
+                    if reg.object_layer(t.layer).is_some_and(|l| l.hidden || l.removed) {
+                        continue;
+                    }
+                    let at = sources.sample(0, t.x, t.z);
+                    if at.is_empty() || at.water_depth() > 0.0 {
+                        continue;
+                    }
+                    placed.push(massif_core::objects::Placement { layer: t.layer, object: t.object, x: t.x, y: 0, z: t.z, turn: t.turn, mirror: t.mirror, under: false });
+                }
+            }
+        }
+    }
     // The sub-canopy first: the canopy hides it from above.
     placed.sort_unstable_by_key(|p| (!p.under, p.layer, p.x, p.z));
     placed
@@ -1616,7 +1723,7 @@ fn chunk_objects(key: ChunkKey, sources: &Sources, colorizer: &Colorizer) -> Vec
 /// paths; an Ancient City, under it, shows nothing), when a pixel is at
 /// most four blocks across.
 fn draw_structures(key: ChunkKey, sources: &Sources, colorizer: &Colorizer, pixels: &mut [Color32]) {
-    if key.lod > 2 || colorizer.structures.is_empty() || colorizer.style.mode == MapMode::Slope {
+    if key.lod > 2 || colorizer.structures.is_empty() || colorizer.style.mode.is_analysis() {
         return;
     }
     let lod = key.lod as i64;
@@ -1662,7 +1769,7 @@ fn draw_structures(key: ChunkKey, sources: &Sources, colorizer: &Colorizer, pixe
         let land = if at.is_empty() { i32::MIN } else { block_top(at.height) };
         // Under the land (and its water): hidden. A path one block down,
         // in the land's top, shows.
-        let water = if at.fluid != NO_FLUID { at.fluid as i32 } else { i32::MIN };
+        let water = if at.fluid != NO_FLUID && colorizer.style.water { at.fluid as i32 } else { i32::MIN };
         if y + 1 < land.max(water) {
             continue;
         }
@@ -1728,6 +1835,8 @@ pub struct MapCache {
     busy: bool,
     /// The height the grids and summaries were cut through at.
     cut: Option<i32>,
+    /// The water over the layers drawn ([`MapStyle::layered`]).
+    layered: bool,
     /// The tiles' columns at every height, while the map is cut: another
     /// height reads them rather than composing the tiles again. With when
     /// each was last used.
@@ -1764,6 +1873,7 @@ impl Default for MapCache {
             max_chunks: 1400,
             busy: false,
             cut: None,
+            layered: false,
             columns: HashMap::new(),
             columns_bytes: 0,
         }
@@ -1902,6 +2012,17 @@ impl MapCache {
         budget: Duration,
     ) -> bool {
         profiling::scope!("map tiles");
+        // The tiles a profile changed touches are made dirty by the Streams
+        // settings.
+        set_streams(&reg.streams);
+        // Smoothed or not: the water over the layers shown or not.
+        set_layered_water(style.layered);
+        if style.layered != self.layered {
+            self.layered = style.layered;
+            self.columns.clear();
+            self.columns_bytes = 0;
+            self.restale();
+        }
         // Cut through at another height: every column read again.
         if style.cut != self.cut {
             self.cut = style.cut;
@@ -1943,7 +2064,7 @@ impl MapCache {
         if todo.is_empty() {
             return false;
         }
-        let colorizer = Colorizer::new(reg, style, sea).with_structures(&dim.structures);
+        let colorizer = Colorizer::new(reg, style, sea).with_structures(&dim.structures).with_forest(&dim.forest);
         let ground = dim.ground();
         let mut cursor = 0;
         // The chunk whose tiles are being read: the tiles it needs, and those
@@ -2210,7 +2331,8 @@ pub fn render_region(
     chunks_x: i32,
     chunks_z: i32,
 ) -> ColorImage {
-    let colorizer = Colorizer::new(reg, style, sea).with_structures(&dim.structures);
+    set_layered_water(style.layered);
+    let colorizer = Colorizer::new(reg, style, sea).with_structures(&dim.structures).with_forest(&dim.forest);
     let first = ChunkKey {
         lod,
         x: x0.div_euclid((CHUNK_PX as i32) << lod),
@@ -2549,6 +2671,84 @@ mod tests {
         assert_eq!((outside, hidden), (0, 0), "nothing where they are not painted, nor while they are not");
     }
 
+    /// Jack (1.5.0): water flooded over layered ground "doesn't show in
+    /// the 2D view". Flood fills the layers under its waterline (their
+    /// height rounds up to it) and the export waterlogs them; the map took
+    /// them for dry land. On a smoothed map it shows the water over them;
+    /// on another, whose export keeps them whole blocks, the ground.
+    #[test]
+    fn flooded_layers_show_on_the_map() {
+        let mut w = World::new(massif_core::world::WorldMeta::default());
+        let t = w.registry.terrain_by_name("Grass").unwrap();
+        for z in -1..1 {
+            for x in -1..1 {
+                w.dims[0].ground_mut().insert(TilePos::new(x, z), massif_core::tile::Tile::ground(23.0, t.0, massif_core::NO_FLUID));
+            }
+        }
+        let mut h = History::default();
+        h.begin("flood", 0);
+        {
+            let mut e = h.edit(&mut w, 0);
+            let hard = |radius: f32| Brush { shape: BrushShape::Circle, radius, profile: Profile::Constant, strength: 1.0, rotation: 0.0, mask: None, filter: None, repeat: 1.0 };
+            // A shallow pond of layers (19.6: five eighths of block 19)
+            // with a deeper middle at 17.
+            ops::set_height(&mut e, &hard(60.0), 0.0, 0.0, 19.6, Surface::Top);
+            ops::set_height(&mut e, &hard(20.0), 0.0, 0.0, 17.0, Surface::Top);
+            ops::flood_fill(&mut e, 0, 0, ops::Flood::Fill(20), usize::MAX).unwrap();
+        }
+        h.commit();
+        let dim = &w.dims[0];
+        assert_eq!(ops::water_at(dim, 40, 0), Some(20), "Flood filled the layers");
+        let stack = massif_core::TileStack::from_above(dim, TilePos::containing(40, 0), false).unwrap();
+        let mut sampler = ColumnSampler::default();
+        let cell = massif_core::coords::local_index(40, 0);
+        set_layered_water(true);
+        let smoothed = sampler.sample(&stack, cell).fluid;
+        set_layered_water(false);
+        let whole = sampler.sample(&stack, cell).fluid;
+        assert_eq!((smoothed, whole), (20, NO_FLUID));
+        let img = render_region(dim, &w.registry, 63.0, MapStyle { layered: true, ..MapStyle::default() }, 0, -128, -128, 2, 2);
+        set_layered_water(false);
+        save("map-flooded-layers.png", &img);
+    }
+
+    /// A WorldPainter map's custom terrains and layers in the colours
+    /// WorldPainter draws them, as the app shows the map once the game's
+    /// blocks are read: `MASSIF_WP_WORLD=<.world>` with
+    /// `MASSIF_SNAPSHOT_DIR`, and `MASSIF_WP_AT=x,z` for a closer look.
+    #[test]
+    fn worldpainter_colours_on_a_real_map() {
+        let (Some(path), Some(_)) = (std::env::var_os("MASSIF_WP_WORLD"), std::env::var_os("MASSIF_SNAPSHOT_DIR")) else { return };
+        let (mut w, _) = massif_legacy::worldpainter::import_world(std::path::Path::new(&path), None).unwrap();
+        if let Some(Ok(cat)) = massif_assets::load_newest() {
+            massif_assets::apply_colors(&mut w.registry, &cat);
+        }
+        let reg = &w.registry;
+        for (i, t) in reg.terrains.iter().enumerate().skip(Registry::vanilla().terrains.len()) {
+            eprintln!("terrain {i} {:?} {:?} set {}", t.name, t.color, reg.terrain_color_set(i as u16));
+        }
+        for c in &reg.covers {
+            eprintln!("cover {:?} {:?} {}", c.name, c.color, c.opacity);
+        }
+        for l in &reg.object_layers {
+            eprintln!("objects {:?} {:?}", l.name, l.color);
+        }
+        let dim = &w.dims[0];
+        let (lo, hi) = dim.bounds().unwrap();
+        let style = MapStyle { layered: w.meta.smooth.on, ..MapStyle::default() };
+        let blocks = ((hi.x - lo.x + 1) * 128).max((hi.z - lo.z + 1) * 128);
+        let lod = (0..8u8).find(|&l| blocks >> l <= 3072).unwrap_or(8);
+        let chunks = |n: i32| (((n * 128) >> lod) as u32).div_ceil(CHUNK_PX as u32) as i32;
+        let img = render_region(dim, reg, w.meta.sea_level as f32, style, lod, lo.x * 128, lo.z * 128, chunks(hi.x - lo.x + 1), chunks(hi.z - lo.z + 1));
+        save("wp-colours-map.png", &img);
+        if let Ok(at) = std::env::var("MASSIF_WP_AT") {
+            let [x, z] = at.split(',').map(|v| v.trim().parse::<i32>().unwrap()).collect::<Vec<_>>()[..] else { panic!("MASSIF_WP_AT=x,z") };
+            let img = render_region(dim, reg, w.meta.sea_level as f32, style, 0, x - 512, z - 512, 8, 8);
+            save("wp-colours-detail.png", &img);
+        }
+        set_layered_water(false);
+    }
+
     /// WorldPainter's Frost, Lava and annotations as the map shows them:
     /// ice over the water painted with Frost, lava where Lava is painted,
     /// open water around; the colour of an annotation over the land, gone
@@ -2564,6 +2764,8 @@ mod tests {
         {
             let mut e = h.edit(&mut w, 0);
             ops::set_height(&mut e, &hard(30.0), -60.0, -60.0, 50.0, Surface::Top);
+            // Dug land stays dry: filled with Flood.
+            ops::flood_fill(&mut e, -60, -60, ops::Flood::Fill(63), usize::MAX).unwrap();
             ops::set_height(&mut e, &hard(20.0), 60.0, 60.0, 90.0, Surface::Top);
             ops::paint_cover(&mut e, &hard(10.0), -70.0, -60.0, frost, 1);
             ops::paint_cover(&mut e, &hard(8.0), -45.0, -60.0, lava, 2);
@@ -2584,6 +2786,13 @@ mod tests {
         let land = at(&hidden, 60, 60);
         assert!(land.g() >= land.r(), "the land without its annotation {land:?}");
         assert_eq!(at(&hidden, -70, -60), ice, "only the annotations go");
+        // The water hidden (Jack, to paint under it): the pond's floor, as
+        // dry land of its terrain shows it; the land around unchanged.
+        let dry = render_region(dim, &w.registry, 63.0, MapStyle { water: false, ..MapStyle::default() }, 0, -128, -128, 2, 2);
+        save("map-water-hidden.png", &dry);
+        let floor = at(&dry, -60, -40);
+        assert!(floor.b() < floor.r() + 20, "no water over the floor {floor:?}");
+        assert_eq!(at(&dry, 60, 60), mark, "the land as it was");
     }
 
     /// A ground cover painted on grass in bands of three of its densities
@@ -3058,6 +3267,192 @@ mod tests {
             }
         }
         assert!(seen.0 > 1000 && seen.1 > 100, "objects drawn: {seen:?}");
+    }
+
+    /// The Height, Slope and Relief views are clean of what stands on the
+    /// ground: the trees of an object layer (a Forest node's, grown by
+    /// Apply) are drawn over the Terrain, Biome and True Colour views only.
+    /// With MASSIF_SNAPSHOT_DIR, renders the Slope view of a forest
+    /// (analysis-slope-after.png) and, for comparison, the same with the
+    /// trees laid over it as they were drawn before
+    /// (analysis-slope-before.png: the pixels the trees change in the
+    /// Terrain view, copied over).
+    /// Lily pads painted over a pond and the land beside it show over the
+    /// water, one by one, and nowhere on the land; rendered to
+    /// MASSIF_SNAPSHOT_DIR (map-lily-pads-*.png).
+    #[test]
+    fn floating_covers_show_over_the_water() {
+        let mut w = generate(&GenParams { tiles_x: 2, tiles_z: 2, seed: 3, ..GenParams::default() });
+        let lily = massif_core::packs::PLANT_PRESETS.iter().find(|p| p.name == "Lily pads").unwrap().install(&mut w.registry);
+        w.registry.covers[lily as usize - 1].density = 0.35;
+        let (grass, sand) = (w.registry.terrain_by_name("Grass").unwrap(), w.registry.terrain_by_name("Sand").unwrap());
+        let pond = |x: i32, z: i32| (-100..-28).contains(&x) && (-100..-28).contains(&z);
+        let painted = |x: i32, z: i32| (-90..-10).contains(&x) && (-90..-40).contains(&z);
+        for pos in w.dims[0].ground().positions().collect::<Vec<_>>() {
+            let (ox, oz) = pos.origin();
+            let t = w.dims[0].ground_mut().tile_mut(pos).unwrap();
+            for i in 0..massif_core::TILE_AREA {
+                let (x, z) = (ox + (i % 128) as i32, oz + (i / 128) as i32);
+                t.top.set(i, if pond(x, z) { 60.0 } else { 66.0 });
+                t.fluid.set(i, if pond(x, z) { 64 } else { massif_core::NO_FLUID });
+                t.terrain.set(i, if pond(x, z) { sand.0 } else { grass.0 });
+                t.cover.set(i, if painted(x, z) { lily } else { 0 });
+                t.objects.set(i, 0);
+            }
+        }
+        let dim = &w.dims[0];
+        let grids: HashMap<TilePos, GridEntry> = dim.ground().positions().map(|t| (t, GridEntry { grid: SurfaceGrid::build(dim, t).map(Arc::new), used: 0 })).collect();
+        let summaries = HashMap::new();
+        let sources = Sources { grids: &grids, summaries: &summaries };
+        let key = ChunkKey::of_tile(TilePos::new(-1, -1), 0);
+        let image = |reg: &Registry, mode: MapMode| build_chunk(key, &sources, &Colorizer::new(reg, MapStyle { mode, ..MapStyle::default() }, w.meta.sea_level as f32));
+        let mut bare = w.registry.clone();
+        bare.covers[lily as usize - 1].hidden = true;
+        for mode in [MapMode::Terrain, MapMode::TrueColour] {
+            // True colour follows the game's blocks read, which other tests
+            // note at any time (and note back): both pictures made with the
+            // same.
+            let (with, without) = loop {
+                let noted = crate::true_color::noted();
+                let pair = (image(&w.registry, mode), image(&bare, mode));
+                if crate::true_color::noted() == noted {
+                    break pair;
+                }
+            };
+            let side = with.size[0];
+            let block = |k: usize| (-128 + (k % side * 128 / side) as i32, -128 + (k / side * 128 / side) as i32);
+            let changed: Vec<(i32, i32)> = with.pixels.iter().zip(&without.pixels).enumerate().filter(|(_, (p, q))| p != q).map(|(k, _)| block(k)).collect();
+            // Over the water, about a third of it; never on the land.
+            assert!(changed.len() > side * side / 20, "{mode:?}: {} pixels", changed.len());
+            assert!(changed.iter().all(|&(x, z)| pond(x, z) && painted(x, z)), "{mode:?}");
+            if let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(std::path::PathBuf::from) {
+                let rgba: Vec<u8> = with.pixels.iter().flat_map(|c| c.to_array()).collect();
+                let img = image::RgbaImage::from_raw(side as u32, with.size[1] as u32, rgba).unwrap();
+                let big = image::imageops::resize(&img, side as u32 * 4, with.size[1] as u32 * 4, image::imageops::FilterType::Nearest);
+                big.save(dir.join(format!("map-lily-pads-{mode:?}.png"))).unwrap();
+            }
+        }
+    }
+
+    /// Reeds of land and water painted over a shore, a shelf one block deep
+    /// and a pond four deep show on the shore and over the shelf's water,
+    /// never over the deep water; rendered to MASSIF_SNAPSHOT_DIR
+    /// (map-reeds-*.png).
+    #[test]
+    fn plants_of_land_and_water_show_in_the_shallows() {
+        let mut w = generate(&GenParams { tiles_x: 2, tiles_z: 2, seed: 3, ..GenParams::default() });
+        let mut def = massif_core::registry::CoverDef::new("Reeds", [230, 200, 40], &[("conquest:reeds", 1)], 0.6);
+        (def.soil_only, def.underwater, def.on_land, def.opacity) = (false, true, true, 1.0);
+        let reeds = w.registry.add_cover(def);
+        let (grass, sand) = (w.registry.terrain_by_name("Grass").unwrap(), w.registry.terrain_by_name("Sand").unwrap());
+        let pond = |x: i32, z: i32| (-100..-28).contains(&x) && (-100..-28).contains(&z);
+        let shelf = |x: i32, z: i32| pond(x, z) && x >= -44;
+        let painted = |x: i32, z: i32| (-70..-10).contains(&x) && (-90..-40).contains(&z);
+        for pos in w.dims[0].ground().positions().collect::<Vec<_>>() {
+            let (ox, oz) = pos.origin();
+            let t = w.dims[0].ground_mut().tile_mut(pos).unwrap();
+            for i in 0..massif_core::TILE_AREA {
+                let (x, z) = (ox + (i % 128) as i32, oz + (i / 128) as i32);
+                t.top.set(i, if shelf(x, z) { 63.0 } else if pond(x, z) { 60.0 } else { 66.0 });
+                t.fluid.set(i, if pond(x, z) { 64 } else { massif_core::NO_FLUID });
+                t.terrain.set(i, if pond(x, z) { sand.0 } else { grass.0 });
+                t.cover.set(i, if painted(x, z) { reeds } else { 0 });
+                t.objects.set(i, 0);
+            }
+        }
+        let dim = &w.dims[0];
+        let grids: HashMap<TilePos, GridEntry> = dim.ground().positions().map(|t| (t, GridEntry { grid: SurfaceGrid::build(dim, t).map(Arc::new), used: 0 })).collect();
+        let summaries = HashMap::new();
+        let sources = Sources { grids: &grids, summaries: &summaries };
+        let key = ChunkKey::of_tile(TilePos::new(-1, -1), 0);
+        let image = |reg: &Registry| build_chunk(key, &sources, &Colorizer::new(reg, MapStyle { mode: MapMode::Terrain, ..MapStyle::default() }, w.meta.sea_level as f32));
+        let mut bare = w.registry.clone();
+        bare.covers[reeds as usize - 1].hidden = true;
+        let (with, without) = (image(&w.registry), image(&bare));
+        let side = with.size[0];
+        let block = |k: usize| (-128 + (k % side * 128 / side) as i32, -128 + (k / side * 128 / side) as i32);
+        let changed: Vec<(i32, i32)> = with.pixels.iter().zip(&without.pixels).enumerate().filter(|(_, (p, q))| p != q).map(|(k, _)| block(k)).collect();
+        assert!(changed.iter().all(|&(x, z)| painted(x, z) && (!pond(x, z) || shelf(x, z))), "over the deep water");
+        assert!(changed.iter().filter(|&&(x, z)| shelf(x, z)).count() > 50 && changed.iter().filter(|&&(x, z)| !pond(x, z)).count() > 50);
+        if let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(std::path::PathBuf::from) {
+            let rgba: Vec<u8> = with.pixels.iter().flat_map(|c| c.to_array()).collect();
+            let img = image::RgbaImage::from_raw(side as u32, with.size[1] as u32, rgba).unwrap();
+            image::imageops::resize(&img, side as u32 * 4, with.size[1] as u32 * 4, image::imageops::FilterType::Nearest).save(dir.join("map-reeds.png")).unwrap();
+        }
+    }
+
+    #[test]
+    fn analysis_views_hide_the_objects() {
+        use massif_core::objects::{ObjectDef, ObjectLayerDef};
+        let mut w = generate(&GenParams { tiles_x: 4, tiles_z: 4, seed: 9, ..GenParams::default() });
+        let tree = w.registry.objects.len() as u32;
+        w.registry.objects.push(ObjectDef::new("tree", [5, 1, 5], vec!["minecraft:air".into(), "minecraft:oak_leaves".into()], vec![1; 25]));
+        let mut forest = ObjectLayerDef::new("Forest · Oak", &[tree], &w.registry);
+        (forest.soil_only, forest.density, forest.spacing) = (false, 0.8, 6);
+        let forest = w.registry.add_object_layer(forest);
+        let mut h = History::default();
+        h.begin("forest", 0);
+        {
+            let mut e = h.edit(&mut w, 0);
+            let brush = Brush { radius: 400.0, profile: Profile::Constant, strength: 1.0, ..Brush::default() };
+            ops::paint_objects(&mut e, &brush, 0.0, 0.0, forest, 1);
+        }
+        h.commit();
+        let dim = &w.dims[0];
+        let grids: HashMap<TilePos, GridEntry> = dim.ground().positions().map(|t| (t, GridEntry { grid: SurfaceGrid::build(dim, t).map(Arc::new), used: 0 })).collect();
+        let summaries = HashMap::new();
+        let sources = Sources { grids: &grids, summaries: &summaries };
+        let key = ChunkKey::of_tile(TilePos::new(0, 0), 0);
+        let image = |mode: MapMode, objects: bool| {
+            let colorizer = Colorizer::new(&w.registry, MapStyle { mode, objects, ..MapStyle::default() }, w.meta.sea_level as f32);
+            build_chunk(key, &sources, &colorizer)
+        };
+        let changed = |a: &ColorImage, b: &ColorImage| a.pixels.iter().zip(&b.pixels).filter(|(p, q)| p != q).count();
+        for mode in MapMode::ALL {
+            let n = changed(&image(mode, true), &image(mode, false));
+            if mode.is_analysis() {
+                assert_eq!(n, 0, "{mode:?} draws the trees");
+            } else if mode != MapMode::TrueColour {
+                assert!(n > 100, "{mode:?} draws no trees: {n}");
+            }
+        }
+        // Neither the map bar's Objects button nor a Decor tool brings them
+        // back there.
+        for mode in MapMode::ALL {
+            let mut view = crate::map_view::MapView::default();
+            (view.mode, view.objects) = (mode, Some(true));
+            assert_eq!(view.objects_shown(crate::tools::Tool::Objects), !mode.is_analysis(), "{mode:?}");
+            // Turned off, the button hides them whatever the tool and the
+            // view: with the Objects tool in hand, in True Colour (the user
+            // turned the trees off and they stayed).
+            view.objects = Some(false);
+            assert!(!view.objects_shown(crate::tools::Tool::Objects) && !view.objects_shown(crate::tools::Tool::Pan), "{mode:?}");
+            view.objects = None;
+            assert_eq!(view.objects_shown(crate::tools::Tool::Objects), !mode.is_analysis(), "automatic, {mode:?}");
+        }
+        if let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(std::path::PathBuf::from) {
+            let save = |img: &ColorImage, name: &str| {
+                let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                image::RgbaImage::from_raw(img.size[0] as u32, img.size[1] as u32, rgba).unwrap().save(dir.join(format!("analysis-{name}.png"))).unwrap();
+            };
+            let (with, without) = (image(MapMode::Terrain, true), image(MapMode::Terrain, false));
+            let after = image(MapMode::Slope, true);
+            let mut before = after.clone();
+            for (k, p) in before.pixels.iter_mut().enumerate() {
+                if with.pixels[k] != without.pixels[k] {
+                    *p = with.pixels[k];
+                }
+            }
+            save(&before, "slope-before");
+            save(&after, "slope-after");
+            save(&with, "terrain");
+            // The Objects tool in hand, the map bar's Objects button off:
+            // the trees stayed (before), they go (after).
+            let mut view = crate::map_view::MapView::default();
+            save(&image(MapMode::Terrain, view.objects_shown(crate::tools::Tool::Objects)), "objects-off-before");
+            view.objects = Some(false);
+            save(&image(MapMode::Terrain, view.objects_shown(crate::tools::Tool::Objects)), "objects-off-after");
+        }
     }
 
     /// A brush held in place redraws every part of the map under it, not

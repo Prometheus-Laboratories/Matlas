@@ -1319,6 +1319,8 @@ fn tint_of(id: &str) -> Tint {
         // tint: pink and pale grey as their textures.
         "cherry_leaves" | "pale_oak_leaves" => Tint::None,
         "lily_pad" => Tint::Fixed([0x20, 0x80, 0x30]),
+        // By the biome's dry foliage colour (a temperate wood's here).
+        "leaf_litter" => Tint::Fixed([0xa0, 0x77, 0x3c]),
         "redstone_wire" => Tint::Fixed([0xd0, 0x10, 0x10]),
         _ if n.contains("water") || n == "bubble_column" => Tint::Water,
         _ if n.contains("leaves") || n == "vine" => Tint::Foliage,
@@ -1935,7 +1937,7 @@ pub fn apply_colors(reg: &mut Registry, cat: &Catalogue) {
         }
     }
     let blocks = reg.blocks.clone();
-    for t in reg.terrains.iter_mut() {
+    for (i, t) in reg.terrains.iter_mut().enumerate() {
         let Some(top) = t.strata.first() else { continue };
         let total: u32 = top.blocks.iter().map(|b| b.1 as u32).sum::<u32>().max(1);
         let mut c = [0u32; 3];
@@ -1945,8 +1947,35 @@ pub fn apply_colors(reg: &mut Registry, cat: &Catalogue) {
                 c[k] += bc[k] as u32 * w as u32;
             }
         }
-        t.color = c.map(|v| (v / total) as u8);
+        let own = c.map(|v| (v / total) as u8);
+        // A colour the user set (or the map came with from WorldPainter)
+        // stays; its own, for Auto, is the blocks' real one.
+        match reg.terrain_colors.iter_mut().find(|(o, _)| *o as usize == i) {
+            Some((_, auto)) => *auto = own,
+            None => t.color = own,
+        }
     }
+}
+
+/// Give the covers' plants two blocks high their lower half
+/// (`mod:tall_plant` becomes `mod:tall_plant[half=lower]`), by what the
+/// blocks read say of them, so the export writes both halves and the 3D
+/// View draws them, however the plant came to the map (typed with its
+/// properties, by Populate, a pack, a map of before). Returns whether a
+/// cover changed.
+pub fn tall_halves(reg: &mut Registry, cat: &Catalogue) -> bool {
+    let mut changed = false;
+    for c in reg.covers.iter_mut().filter(|c| !c.removed) {
+        for (state, _) in &mut c.plants {
+            let (id, props) = state.split_once('[').map_or((state.as_str(), ""), |(id, p)| (id, p.trim_end_matches(']')));
+            if props.split(',').any(|kv| kv.split('=').next().is_some_and(|k| k.trim() == "half")) || !cat.block(id).is_some_and(|b| b.tall) {
+                continue;
+            }
+            *state = if props.trim().is_empty() { format!("{id}[half=lower]") } else { format!("{id}[{props},half=lower]") };
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The group of the terrains made of one real block.
@@ -2099,14 +2128,19 @@ pub fn terrain_block<'a>(reg: &Registry, cat: &'a Catalogue, terrain: TerrainId)
 /// lit, the two sides in shade. `size` pixels square, RGBA, transparent
 /// around the cube.
 pub fn cube_icon(cat: &Catalogue, block: &Block, size: usize) -> Vec<u8> {
-    let s = size as f32;
     let tex = |key: &Option<String>, tint: Tint| key.as_ref().and_then(|k| cat.texture(k)).map(|t| t.tinted(tint));
-    let top = tex(&block.top, block.top_tint);
-    let side = tex(&block.side, block.side_tint);
+    cube_of(tex(&block.top, block.top_tint).as_ref(), tex(&block.side, block.side_tint).as_ref(), [block.color, block.side_color], size)
+}
+
+/// A cube of `size` pixels as [`cube_icon`] draws it, of textures `top` and
+/// `side` (tinted already), or of the colours `plain` (top, side) where
+/// there is none.
+pub fn cube_of(top: Option<&Texture>, side: Option<&Texture>, plain: [[u8; 3]; 2], size: usize) -> Vec<u8> {
+    let s = size as f32;
     let mut out = vec![0u8; size * size * 4];
     // Corners of the cube's outline.
     let (t, r, b, l) = ((s / 2.0, 0.0), (s, s / 4.0), (s / 2.0, s / 2.0), (0.0, s / 4.0));
-    let sample = |tx: &Option<Texture>, u: f32, v: f32, fallback: [u8; 3]| -> [u8; 4] {
+    let sample = |tx: Option<&Texture>, u: f32, v: f32, fallback: [u8; 3]| -> [u8; 4] {
         match tx {
             Some(t) => {
                 let x = ((u.clamp(0.0, 0.999)) * t.width as f32) as usize;
@@ -2129,15 +2163,15 @@ pub fn cube_icon(cat: &Catalogue, block: &Block, size: usize) -> Vec<u8> {
             let inside = |u: f32, v: f32| (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v);
             let (u, v) = solve(p, t, (r.0 - t.0, r.1 - t.1), (l.0 - t.0, l.1 - t.1));
             let (c, shade) = if inside(u, v) {
-                (sample(&top, u, v, block.color), 1.0)
+                (sample(top, u, v, plain[0]), 1.0)
             } else {
                 let (u, v) = solve(p, l, (b.0 - l.0, b.1 - l.1), (0.0, s / 2.0));
                 if inside(u, v) {
-                    (sample(&side, u, v, block.side_color), 0.78)
+                    (sample(side, u, v, plain[1]), 0.78)
                 } else {
                     let (u, v) = solve(p, b, (r.0 - b.0, r.1 - b.1), (0.0, s / 2.0));
                     if inside(u, v) {
-                        (sample(&side, u, v, block.side_color), 0.6)
+                        (sample(side, u, v, plain[1]), 0.6)
                     } else {
                         continue;
                     }
@@ -2642,6 +2676,17 @@ mod tests {
         assert_eq!(reg.biome(b), &def);
         let p = reg.biome_by_id("minecraft:plains").unwrap();
         assert_eq!((reg.biome(p).name.as_str(), reg.biome(p).grass), ("Plains", Some([10, 200, 30])));
+
+        // A terrain's colour the user set (or WorldPainter's, brought in
+        // with the map) stays; Auto goes back to its blocks' real one.
+        let grass = reg.terrain_by_name("Grass").unwrap().0;
+        let real = reg.terrains[grass as usize].color;
+        let mut reg = Registry::vanilla();
+        reg.set_terrain_color(grass, Some([90, 90, 96]));
+        apply_colors(&mut reg, &cat);
+        assert_eq!(reg.terrains[grass as usize].color, [90, 90, 96]);
+        reg.set_terrain_color(grass, None);
+        assert_eq!(reg.terrains[grass as usize].color, real);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2874,6 +2919,15 @@ mod tests {
         assert_eq!(lantern.color, [128, 128, 128], "no texture, no map colour: grey");
         assert_eq!(cat.block("conquest:dead_bush_tall").unwrap().category, Category::Plants, "the list says it is a plant");
         assert!(cat.block("conquest:dead_bush_tall").unwrap().tall, "two halves");
+        // A tall plant of the mod however it came to the map (bare, typed
+        // with other properties) is kept as its lower half; one given its
+        // half already, and a plant one block high, stay as they are.
+        let mut reg = Registry::vanilla();
+        let covers: Vec<u16> = ["conquest:dead_bush_tall", "conquest:dead_bush_tall[waterlogged=false]", "conquest:dead_bush_tall[half=upper]", "minecraft:poppy"].iter().map(|s| reg.add_cover(massif_core::registry::CoverDef::new(s, [0; 3], &[(s, 1)], 0.5))).collect();
+        assert!(tall_halves(&mut reg, &cat));
+        let states: Vec<&str> = covers.iter().map(|&c| reg.covers[c as usize - 1].plants[0].0.as_str()).collect();
+        assert_eq!(states, ["conquest:dead_bush_tall[half=lower]", "conquest:dead_bush_tall[waterlogged=false,half=lower]", "conquest:dead_bush_tall[half=upper]", "minecraft:poppy"]);
+        assert!(!tall_halves(&mut reg, &cat), "once");
         assert!(!pillar.tall && !masonry_block.tall);
         assert_eq!(cat.block("conquest:dead_bush_tall").unwrap().color, [0, 0x7c, 0]);
         // Only the textures the blocks show are read.

@@ -2339,7 +2339,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "massif-anvil"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "fastanvil",
  "fastnbt",
@@ -2352,13 +2352,14 @@ dependencies = [
  "massif-objects",
  "massif-structures",
  "rayon",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "massif-app"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -2409,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "massif-assets"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "flate2",
  "image",
@@ -2421,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "massif-cli"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "image",
  "massif-anvil",
@@ -2440,7 +2441,7 @@ dependencies = [
 
 [[package]]
 name = "massif-core"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "blake3",
  "exr",
@@ -2461,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "massif-format"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "crc32c",
  "massif-core",
@@ -2474,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "massif-legacy"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "fastnbt",
  "flate2",
@@ -2491,7 +2492,7 @@ dependencies = [
 
 [[package]]
 name = "massif-objects"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "fastnbt",
  "flate2",
@@ -2501,7 +2502,7 @@ dependencies = [
 
 [[package]]
 name = "massif-packages"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "blake3",
  "massif-core",
@@ -2514,7 +2515,7 @@ dependencies = [
 
 [[package]]
 name = "massif-render"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "bytemuck",
  "exr",
@@ -2538,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "massif-script"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "fastnbt",
  "flate2",
@@ -2559,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "massif-structures"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "fastanvil",
  "fastnbt",
@@ -2575,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "massif-terrain"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "bytemuck",
  "image",
@@ -2594,7 +2595,7 @@ dependencies = [
 
 [[package]]
 name = "massif-thumbnails"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "image",
  "massif-core",
@@ -2605,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "massif-vcs"
-version = "1.4.2"
+version = "1.5.2"
 dependencies = [
  "log",
  "massif-core",

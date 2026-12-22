@@ -59,8 +59,9 @@ fn scatter(ctx: &Ctx, rasters: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Sy
             if u(3) as f32 >= sample(rasters[0], bx, bz, 1.0) {
                 continue;
             }
-            let y = sample(rasters[1], bx, bz, ctx.space.sea_level);
-            let pos = [ctx.space.x0 as f64 + bx, y as f64, ctx.space.z0 as f64 + bz];
+            let y = ctx.space.world_y(sample(rasters[1], bx, bz, ctx.space.sea_level));
+            let (wx, wz) = ctx.space.world(bx, bz);
+            let pos = [wx, y as f64, wz];
             items.push(Point { pos, turn: (u(4) * 360.0) as f32, scale: 1.0, id: ((j as u64) << 32) | i as u64, kind: String::new(), attrs: Attrs::new() });
         }
     }
@@ -88,7 +89,8 @@ fn points_mask(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
     let Some(points) = ctx.geo(0).and_then(Geo::points) else { return };
     let radius = ctx.params.num("radius");
     let soft = ctx.params.num("softness").max(1e-6);
-    let step = ctx.spacing();
+    // Points stand in the map's blocks.
+    let step = ctx.spacing() * ctx.space.scale;
     let r = ctx.rect;
     let (x0, z0) = (ctx.space.x0 as f64 + r.x as f64 * step, ctx.space.z0 as f64 + r.z as f64 * step);
     let (x1, z1) = (x0 + r.w as f64 * step, z0 + r.h as f64 * step);

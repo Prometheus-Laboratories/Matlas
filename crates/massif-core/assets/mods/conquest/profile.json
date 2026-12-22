@@ -49,7 +49,11 @@
      "fodder"
     ],
     "shapes": [
-     "layers"
+     "layers",
+     "slab",
+     "stairs",
+     "vertical_slab",
+     "corner"
     ]
    },
    {
@@ -85,7 +89,10 @@
      "shale",
      "flint",
      "obsidian",
-     "boulders"
+     "boulders",
+     "terracotta",
+     "mudstone",
+     "dripstone"
     ],
     "shapes": [
      "layers",

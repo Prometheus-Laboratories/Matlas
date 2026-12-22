@@ -30,6 +30,18 @@ impl Section {
             Section::Mixed(b) => b[(y * 16 + z) * 16 + x],
         }
     }
+
+    pub fn set(&mut self, x: usize, y: usize, z: usize, m: u16) {
+        if let Section::Uniform(u) = *self {
+            if u == m {
+                return;
+            }
+            *self = Section::Mixed(Box::new([u; VOLUME]));
+        }
+        if let Section::Mixed(b) = self {
+            b[(y * 16 + z) * 16 + x] = m;
+        }
+    }
 }
 
 /// The sections of a chunk, from the bottom of the scene up.

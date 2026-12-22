@@ -466,6 +466,19 @@ impl Document {
         Some(name)
     }
 
+    /// Put the chunks `chunks` of the dimension shown back as save point
+    /// `index` holds them, as one step to undo. Returns whether anything
+    /// changed.
+    pub fn restore_zone(&mut self, index: usize, chunks: &[(i32, i32)]) -> bool {
+        let Some(point) = self.world.points.get(index) else { return false };
+        let (name, then) = (point.name.clone(), point.world.clone());
+        let changed = self.history.restore_chunks(&mut self.world, &then, self.dim, chunks, tr!("Restore a zone of “{name}”", name));
+        if changed {
+            self.after_history();
+        }
+        changed
+    }
+
     /// Make the built-in terrains of the map of the blocks of `palette`
     /// (the game's, Conquest Reforged's, the player's own…), as one step to
     /// undo. Returns whether anything changed.
@@ -513,6 +526,14 @@ impl Document {
     /// `meta` and blocks and layers `registry`, as one step to undo.
     pub fn replace_dimension_with(&mut self, dim: usize, dimension: massif_core::world::Dimension, meta: massif_core::WorldMeta, registry: massif_core::registry::Registry, label: &str) {
         self.history.replace_dimension_and_settings(&mut self.world, dim, dimension, Some((meta, registry)), label);
+        self.after_history();
+    }
+
+    /// [`Document::replace_dimension`], the world's seed set to `seed` in
+    /// the same step.
+    pub fn replace_dimension_and_seed(&mut self, dim: usize, dimension: massif_core::world::Dimension, seed: i64, label: &str) {
+        let settings = (massif_core::WorldMeta { seed, ..self.world.meta.clone() }, self.world.registry.clone());
+        self.history.replace_dimension_and_settings(&mut self.world, dim, dimension, Some(settings), label);
         self.after_history();
     }
 

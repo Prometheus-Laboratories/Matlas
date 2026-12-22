@@ -48,8 +48,9 @@ peaks placed by hand, alpine and rounded massifs, volcanoes, mesas, canyons,
 glacial valleys, fault scarps, dunes, karst, craters, islands, archipelagos
 along a chain, coastlines), adjustments (levels, curves, terraces, strata,
 folds, warps, sharpening, transforms), simulations (thermal and stream
-erosion, water flow), climate (temperature, wind, rainfall with rain shadows,
-humidity, the game's biomes), masks of what the relief is (slope, height,
+erosion, water flow), climate (temperature with height and sunny slopes, wind
+shaped by the relief, rainfall with rain shadows, humidity, the game's
+biomes on Whittaker's diagram), masks of what the relief is (slope, height,
 curvature, facing, sunlight, openness, snow, wetness, distance, region), colours
 (gradients from nature, mixes) and terrains (layers by masks). Positions are
 fractions of the terrain, distances and heights blocks. Every node and
@@ -60,12 +61,15 @@ setting is listed in [terrain-nodes.md](terrain-nodes.md).
 **Region** (Masks) follows a basin's real outline rather than a circle. Its
 **Seeds** are placed on the Generator Viewer: with the node selected, click
 the terrain (in 2D, or on the 3D relief) to add one, drag one to move it,
-right-click one to take it away. From its seeds the region grows over its
-**Height** input as water rising there would, while water rises from the
-terrain's edges too: the two meet along the crest that rings the basin, so
-the region of a crater or a caldera stops on its rim's crest all round,
-whatever the rim's notches, and a seed in a valley takes the valley up to
-its ridges. **Keep** says what the mask covers: **Floor**, the bottom of the
+right-click one to take it away. With no seed it grows from the middle of
+the terrain. It reads its **Height** input at the scale of **Rim width**, so
+that gullies and notches narrower than the rim do not cut it: water rising
+from the seeds fills the basin up to its pour point, the lowest saddle of
+the rim, and the region is that lake and all that rises from it, up to the
+crest that rings it. A crater or a caldera thus stops on its rim's crest all
+round, its outer slopes and the valleys beyond its notches left out, and its
+outline is one closed line, smooth at that scale; a seed in a valley takes
+the valley up to its ridges. **Keep** says what the mask covers: **Floor**, the bottom of the
 basin (its lowest **Floor share** of the depth, a quarter at first);
 **Inside**, the floor and the inner walls up to the crest; **Rim**, a band
 **Rim width** blocks wide astride the crest; **Outside**, everything beyond
@@ -92,14 +96,20 @@ block) and **Seed**. Its gullies run down every flank and its relief is
 rugged at every scale, as if worn a little already. **Edges** eases it down
 before the terrain's edges (**Fall off**) or runs it on to them, cut as by
 a wall (**Walls**, for a piece of a larger land); **Drawn range**, the range
-that follows a line you draw, has the same setting. **Transform** then moves, turns, scales, stretches and
+that follows a line you draw, has the same setting (its version 2, the one
+new nodes get, reads a smooth distance to the line, so its flanks have no
+seams where version 1 drew straight ones from each bend and arcs inside
+each bend). **Transform** then moves, turns, scales, stretches and
 deforms a relief, at full detail, tile by tile (its first version worked at
 the simulations' resolution and stays for graphs made with it). **Combine**
 gathers any number of reliefs: connect **In 1**, and an empty **In 2**
 appears, and so on; each input after the first has a **Mask** of its own,
 and they combine in the order of their numbers by one mode (Blend, Add,
 Subtract, Max, Min, Multiply, Average, Difference, Screen, Overlay, Power)
-and **Strength**. In MassifScript the inputs are given in order,
+and **Strength**. Difference is |A − B|, how far the inputs lie apart: low
+where both are high, so mountains next to a caldera become hollows. To set
+one landform into another, use Max (a caldera into a range) or Blend
+through a mask. In MassifScript the inputs are given in order,
 `Mixer(a, b, c, mode: "max")`, a mask by its name in backquotes
 (`` `mask.2`: m ``); in a graph's JSON they are `in.1`, `in.2`… and
 `mask.2`, `mask.3`….
@@ -154,6 +164,38 @@ eight directions; the warps of every level add up into bends at every
 scale. It costs about a fifth more (0.69 s instead of 0.47 s on a
 2048² relief). Graphs made before keep version 2 (`Erosion@2`).
 
+Erosion's version 4 leaves ridges and summits sharp. In version 3 the
+slopes crept over about half the Erosion scale, and with its default 64
+blocks that wore every summit into a dome: on a mountain range the whole
+relief came out smoother than the shape it was given. Version 4 creeps
+over less than a fifth of what version 3 did, so creep only rounds what
+is well under the smallest valleys, and its defaults cut valleys up every
+slope: Duration 3, Downcutting 0.6, Erosion scale 16 blocks. The levels
+finer than the simulated ones, which only enlarge the change, are let
+slide to the talus angle, so no needle of uncut ground is left standing
+beside a valley. It takes the same time (7.3 s instead of 6.9 s for a
+4096² view of a 2048-block range). Graphs made before keep version 3
+(`Erosion@3`).
+
+Erosion's version 6 cuts plateaus back at their rims instead of wearing
+them down. Version 5 worked its coarse levels over the whole relief, and
+on a level 128 to 512 blocks a sample a mesa is a bump of a sample or
+two, eroded as a hill: at Duration 3 the tops of Mesas and buttes were
+lowered 23 blocks on average, only 4 % of them kept within 2 blocks,
+while its finest simulated level, 16 blocks a sample at the default
+Erosion scale, was too coarse to cut gullies into walls 30 blocks across.
+Version 6 makes flat ground standing over the land around it (under 10°,
+half the Erosion scale over the mean of eight scales around) as hard as
+**Cap rock** says (0.5 by default), each coarse level as hard as the
+hardest sample it covers, so that a mesa is not worn whole; it simulates
+the finest valleys four times finer (8 blocks a sample at the default
+scale); and it lays a gentle relief of a tenth of the Erosion scale under
+the run, taken off its result, so that water on a flat top gathers into
+rills instead of spreading. Branching gullies then notch every rim and
+reach further into the tops as Duration grows, the tops flat between
+them. It takes about 0.6 s instead of 0.2 s for the whole of a 1024²
+simulation. Graphs made before keep version 5 (`Erosion@5`).
+
 ### Fine erosion: Micro erosion, Rock slide, Glacial valleys
 
 Three nodes of the Simulate family finish a relief Erosion has shaped,
@@ -165,7 +207,7 @@ the way Gaea's erosion leaves it, at the simulation's full resolution:
   valleys as they are. **Scale** is how far apart the gullies run,
   **Strength** how deep they cut, **Debris** how much of what they cut
   stays at the slopes' feet; **Hardness** keeps rock smooth and **Mask**
-  says where it acts. Its **Gullies** and **Debris** masks colour them.
+  says where it acts. Its **Wear** and **Deposition** masks colour them.
 - **Rock slide** makes bare faces over scree: slopes steeper than **Cliff
   angle** shed rock, more down their hollows (chutes) than off their ribs;
   the rock falls while the ground is steeper than the **Talus angle**, then
@@ -201,6 +243,22 @@ over a wider patch. Graphs made before keep version 1 of both. The **Alpine Rang
 version 3 adds them too, with Glaciers and Gullies exposed; maps made
 before keep version 2.
 
+Version 3 of **Micro erosion** and **Rock slide** gives the same relief at
+every resolution. Both step from sample to sample (a rill one sample wide,
+loose rock cascading down one sample's way), so finer than 2 blocks a
+sample they stood up needles a block or two wide and up to some 40 blocks
+high that coarser views never showed: Caldera seen at 4096 samples a side
+of its 4096 blocks had 337 a square kilometre on its crater's walls, none
+at 1024. Version 3 works at 2 blocks a sample or more: on a finer grid
+(a 4K or 8K view of a 4096-block terrain, Apply a block a sample with the
+simulations at full resolution) its inputs are averaged down to 2 blocks,
+and the change it makes there is brought back over the grid's own detail.
+It also takes its noise by the place on the terrain, so that the windows
+of a large map and its whole run agree. Measured on Caldera at 1K, 2K and
+4K: no needles at any, and its heights within 6.3 blocks of the 1K view on
+average; at 4K it takes half the time (41 s of processor rather than 76).
+Graphs made before keep version 2 and their result.
+
 Version 4 of the **Alpine Range** composite is sharp at every scale: a
 Mountain range node set to Alpine stands on the drawn crest's mass, so
 that knife-edge crests, horns and arêtes rise from it before its rivers
@@ -213,6 +271,25 @@ gullies between them, young lava flows standing over them (**Lava
 flows**), a crater whose rim is broken on one side (**Breach**) and
 parasitic cones; with none placed, one fills the middle of the terrain.
 Maps made before keep version 3 of Alpine Range and version 1 of Volcano.
+Version 5 of the **Erosion** node cuts as plainly at its defaults: Rock
+softness 0.75, Sediment removal 0.9, Erosion scale 32, Talus 35° and
+Downcutting 0.35, so that at its default Duration of 3 an Alpine Range left
+uneroded is cut 10 blocks deep on average and 39 in the deepest valleys
+(version 4: 1.7 and 9.6), and Mesas 18 and 60 (version 4: 6 and 30); graphs
+made before keep version 4.
+Version 6 of the Alpine Range erodes plainly: at its default Erosion of 2
+its rivers cut about 9 blocks deep on average and 34 in the deepest valleys
+of a terrain of 4,096 blocks (version 5 cut 1 and 6), its softer rock
+giving way faster and the sediment carried out of its valleys. Version 2
+of **Mesas and buttes** lets the scree at a wall's foot rise to the wall
+and stay there, where version 1 left a lip along every foot, and version 3
+of the **Canyon** joins a network's side canyons to the main ones without a
+step through their walls.
+Version 4 of the Volcano makes a stratovolcano, a shield or a cinder cone
+(the Caldera composite makes calderas): with none placed, its foot is as
+wide as **Size** says (at 1 it spans the terrain) and its summit as high as
+**Height** says over **Ground level**, the plain it stands on. Graphs set to
+a collapsed caldera keep the version they have.
 
 ### SatMap
 
@@ -228,8 +305,12 @@ shows through some meadows. Hollows darken toward the gully colour and
 crests lighten (**Cavity**, over **Cavity size**), the water's paths darken
 on slopes and only faintly on the flats (**Flow**), worn ground shows rock
 (**Wear**), deposits take the sediment's colour (**Deposition**), a Rock
-slide's **Scree** a paler broken rock and its bare faces (**Cliffs**) the
-rock's colours. **Detail** darkens and lightens the finest rills and ribs,
+slide's (or Thermal erosion's) **Scree** a paler broken rock and its bare
+faces (**Rock**) the rock's colours. An input left empty says on the node
+what stands in: without Flow, hollows darken by Cavity alone; without Wear
+or Rock, the slope alone shows rock; without Deposition, the gentle floors
+of valleys (the lower under the ground around, the more) take the
+sediment's colour. **Detail** darkens and lightens the finest rills and ribs,
 a block or two across; **Tones** gives the rock beds and a fine grain, and
 the colours warmer and cooler patches. Fed by Micro erosion and Rock
 slide, whose masks are made at the simulation's full resolution, the
@@ -262,6 +343,16 @@ itself when its Terrain input is left empty: connecting the Colour to
 Albedo is enough. The Generator Viewer shows the map in the Albedo's
 colours, as SatMap's own preview does; the blocks show on the World side's
 map once applied.
+
+SatMap nodes added from 1.5.2 on (version 3) choose the blocks by the
+ground's shape more than by its height: on a face, the rock's lighter blocks
+(andesite for Alpine) run down the crests and spurs and its darker ones
+(stone) fill the gullies, the scree block gathers in steep hollows, and the
+ground's zones by height climb the crests and come down the hollows. Where
+zones meet by height they mingle over many blocks, in blots, rather than
+along one level line round the mountain, and no lone blocks are left. SatMap
+nodes already in a graph keep version 2, so maps already made export as
+they did.
 
 | Palette | Ground (low → high) | Rock | Scree · deposits · water's paths |
 |---|---|---|---|
@@ -337,6 +428,157 @@ is made in about 5 s. On the relief bench it stands at 0.32 from the
 Grand Canyon (drainage 0.03, ridges 0.03), where the Canyon node alone
 stands at 1.39.
 
+### Climate
+
+Version 2 of the climate nodes (Massif 1.5) works the climate out as the
+weather makes it, for biomes, forests and villages to follow. Maps made
+before keep the first versions, whose results never change; nodes added
+now are the second.
+
+- **Wind** blows the prevailing wind (**Direction**, **Speed** in km/h)
+  over the relief: it goes round hills (**Deflection**), lines up with
+  the valleys and speeds along those that lie with it, slower in those
+  across it (**Channelling**), speeds up over crests (**Ridges**), and
+  drops in the lee of high ground out to about twice **Scale** (**Lee**);
+  it blows a fifth faster over the sea. **Scale** is the size of the
+  relief that steers it, in blocks. Its outputs are the Wind (its way,
+  its length the speed, 1 for Speed), Speed (1 for 150 km/h) and km/h.
+  In 2D, the Generator Viewer draws arrows along the wind over whichever
+  of the node's outputs it shows, longer where it blows harder; the
+  wind button of its quick bar hides them. They are drawn into the
+  picture and never move.
+- **Temperature** falls **Lapse** degrees a kilometre (6.5), a block of
+  height standing for **Block height** metres (8: a summit 250 blocks up
+  is 13 °C colder); goes from **Cold** to **Warm** toward the warm side;
+  warms slopes facing the sun and cools those facing away by about
+  **Sun** degrees on a slope of 30° (the sun shines from the warm side,
+  **Sun height** high). Its **Heat** input adds **Ground heat** degrees
+  over volcanic land, geysers and hot springs; its **Humidity** input,
+  the one feedback, makes dry air up to **Dry warmth** degrees warmer.
+- **Humidity** carries the air's moisture along the Wind (or
+  **Direction**): the sea, and lakes from **Water**, give it back over
+  **Refill** blocks; it rains out over **Inland** blocks of flat land and
+  faster where the air climbs (**Orographic**), so that slopes facing the
+  wind are wet and the land behind mountains dry. The banks of large
+  rivers stay damp (**Rivers**, from the water's flow over the relief or
+  the **Flow** input). Its outputs are Humidity, from 0 to 1 (3,000 mm of
+  rain a year), and Rain, where it falls.
+- **Biomes** reads temperature and humidity on Whittaker's diagram: under
+  −5 °C tundra (snowy plains), to 3 °C taiga, to 18 °C steppe, forests,
+  dark forests and swamps, above deserts, badlands up high, savanna,
+  sparse jungle and jungle; the dry limit rises with the warmth. Oceans,
+  beaches, rivers and peaks come by height, as in the first version.
+  **Trees** is how densely trees grow, from 0 to 1.
+
+Wind and Humidity work on a grid of their own, cells a 24th of the
+wind's Scale (at most 1,024 a side) and 4 blocks or more (at most 512 a
+side), brought smoothly to the terrain's: the same terrain gives the same
+climate whether the preview makes it at 256 samples or Apply at 4,096.
+Everything is deterministic. On the example `m5-climate` (4,096 blocks),
+Wind takes 120 ms and Humidity 190 ms at the preview's 512 samples, 180 ms
+each at Apply's 4,096.
+
+The **Climate** composite (`massif:climate`, in the Node Library's Climate
+section) is the whole of it in one node: one input, **Height**, and the
+outputs **Wind**, **Temperature**, **Humidity**, **Rain**, **Biome**,
+**Trees** and **Colour**. Inside, Wind feeds Humidity, Humidity feeds
+Temperature (dry air is warmer), and both feed Biomes, each reading the
+relief; it gives exactly what those four nodes give wired so by hand. Its
+settings are the ones most maps change: **Wind direction** and **Wind
+speed** (and **Wind scale**), **Warm side**, **Warm**, **Cold** (and
+**Lapse**, **Block height**), **Moisture**, **Inland** (and
+**Orographic**), **Peaks**, **Beach** (and **Wiggle**), and one **Seed**
+for the temperature's and humidity's patches and the biomes' borders. The
+rest keep the nodes' defaults: open it (double-click, or Tab) to see the
+four nodes, and **Edit a copy** to change any of them, add Water or Heat,
+or rewire it. Plug its Temperature, Humidity, Biome and Trees into a
+**Forest** (Trees into its Density) and into the Map Output: the example
+`climate-forest` does Height → Climate → Forest. In MassifScript it is
+`Climate(height, direction: 10, warm: 27)`.
+
+### Forest
+
+The **Forest** node (Massif 1.5) stands trees over the terrain, and Apply
+grows them as blocks.
+
+- **Where.** Candidate trunks lie one in each square of Spacing ÷ √2
+  blocks, at a place and a rank of their own drawn from the seed; taken
+  in the order of their ranks, each is kept where no trunk kept stands
+  within **Spacing** (Poisson disks, Matérn's third process). The layout
+  depends on the seed and the terrain's size only. Each trunk is then
+  kept where a draw falls under the **Density** there and **Exclude** is
+  under a half, on ground over the sea level and not under **Water**, no
+  steeper than **Max slope** (over two blocks each way), between
+  **Lowest** and **Highest**. A mask of 0.5 keeps half the trunks: the
+  forest's density follows the mask, and since the masks are read only
+  where the trunks stand, the same trees grow whether the viewer makes
+  the terrain at 256 samples or Apply at 4,096.
+- **Which.** Up to four species, each one of the map's species of trees
+  (see the guide's *Species of trees*: the generator's `oak`, `spruce`…,
+  the tree pack's `tall_spruces`, `big_oaks`…, or the map's own made in
+  Grow trees), picked from a list or written by id in MassifScript
+  (`species.1: "spruce"`), with its **Size** (times the species' height;
+  the tree pack's trees keep theirs), share the
+  trunks by their **Share** among those whose ranges hold there: from
+  **Coldest** to **Warmest** (°C, from the Temperature input), from
+  **Driest** to **Wettest** (the Humidity input), and in its **Biomes**
+  (names such as `forest, birch_forest`, from the Biome input). The
+  ranges are blurred by a few degrees so that woods mingle where they
+  meet. Each tree's size varies by up to **Size variation**, and it is
+  turned at random.
+- **Ground.** **Grows on** says what ground trees stand on: **Only
+  these blocks** (the default of a new Forest) or **Any ground**. The
+  blocks are listed in **Soil blocks** by their ids, `podzol` for the
+  game's, `conquest:forest_floor` for a mod's (in MassifScript
+  `soil: "#soil, sand"`), `#soil` standing for every soil: grass blocks
+  (snowy too), dirt, coarse and rooted dirt, podzol, mycelium, moss,
+  mud, and the mods' grounds by their names. **Never on**
+  (`soil_exclude`) lists blocks no tree stands on whatever Grows on
+  says. **Soil around** (`soil_around`, 0.5 at first) is how much of
+  the ground around a trunk must be blocks it grows on, within **Soil
+  radius** (`soil_radius`, 0: as far as the tree's crown reaches): a
+  lone patch of dirt in the rock grows no tree, the edge of a meadow
+  against a cliff grows few. Apply reads the block at the top of the
+  ground as it writes it (the terrains, the palette's blocks of a
+  SatMap), under each trunk and around it; the viewer shows the trees
+  that the map's ground as it is lets stand (as applied, after an
+  Apply). Forests of graphs saved before (format version 4 and older)
+  grow on any ground, as they did.
+- **Outputs.** **Trees** are the trunks (points: the species' name as
+  their kind, their size as their scale, their turn, and the
+  temperature and humidity where they stand); **Coverage** is 1
+  under their crowns, for a ground cover or an understory.
+- **Apply.** Connected to the Map Output's **Forest**, the trees are
+  grown as their species says: **Variants** trees of each species
+  (8 to 16; a few sizes spread over the variation, three shapes each),
+  kept as the map's objects in an object layer of the species' own,
+  "Forest · Oak", made again at each Apply. Each trunk takes the variant
+  nearest its size, turned a quarter turn and mirrored as its point
+  says. The map keeps only where each tree stands; the map, the 3D view
+  and the export stand them on the ground as it is, never in water nor
+  past the top of the world. A re-Apply replaces the trees the graph
+  stood (over a graph area, those inside it). Everything is
+  deterministic: the same graph exports byte for byte the same.
+- **Floor.** Apply also lays the forest's floor around the trunks it
+  stood: up to three plants, **Plant 1** to **3** (Tall grass, Ferns and Flowers at
+  first; any of Populate's ground covers or plant presets, picked from a
+  list), as ground covers of those names, and bushes, as the tree pack's
+  Bushes sub-canopy layer. Each trunk reaches as far as its crown and a
+  few blocks more; where two trees' reaches meet the floor is full, under
+  a lone tree it is a ring. **Plants** is how much of a dense wood's floor
+  grows plants, **Bushes** how many bushes stand under them (0 for none
+  of either). The plants grow in patches a few blocks wide, each patch
+  one plant, picked by its **Amount** and by how near the humidity where
+  the trees stand comes to its **Humidity** (ferns where it is wet,
+  flowers where it is dry); a wetter climate grows a fuller floor, a
+  frozen one little. Nothing grows in water, under the sea level or on
+  ground steeper than Max slope. A re-Apply takes off the floor's plants
+  and bushes over the part written and lays them again; the same forest
+  over the same ground lays the same floor.
+
+The example `m5-forest` feeds the Forest from `m5-climate`'s Biomes:
+oaks, spruces and birches by the climate.
+
 ### Large maps: erosion by regions
 
 A simulation runs once over the whole terrain at the simulation
@@ -346,15 +588,35 @@ blocks the valleys narrower than 8 blocks were not there. Erosion
 (version 3), Micro erosion and Rock slide now refine their result where
 the map is made finer than that (Apply, a close view): window by window
 of 2048 samples with 128 more all around, each starting from the whole
-run's result there, Erosion cutting on the finer levels only, Micro
-erosion and Rock slide running on the window's own relief. Neighbouring
+run's result there, Erosion cutting on the finer levels only where they are
+no finer than its Erosion scale (a river is never cut narrower than its
+smallest valleys: finer, it would be a groove of one block running straight
+down the slope), Micro
+erosion and Rock slide running on the window's own relief. No node refines over
+simulations run at a block a sample or finer: a block is the finest a
+map is made at, and a view finer than that (8K of a 4096-block terrain)
+takes the whole run's result enlarged smoothly, where refining made every
+simulation of a chain again window by window (Caldera at 8K: 375 s, now
+39 s). A node whose
+refinement would change nothing makes no window either: Erosion 4 where the whole
+run is already as fine as its Erosion scale, Micro erosion 3 and Rock
+slide 3 where it is already 2 blocks a sample or finer (they work no finer
+than that); the finer tiles take the whole run's result, enlarged
+smoothly. Neighbouring
 windows overlap and are blended over 128 samples, so no seam shows; a
 chain of these nodes passes each window on before blending, so it costs
 one window per node. On an M4 a window of 2048² blocks takes about 0.8 s
 of Erosion, 3.4 s of Micro erosion and 1.8 s of Rock slide (35 s for a
 square of 2048 blocks straddling four windows of an 8192 map simulated at
-1024, with all three). The other simulations (Glaciers, Glacial valleys,
-rivers) keep the whole run's result, smoothly enlarged.
+1024, with all three). Thermal erosion refines too: each window starts
+from the whole run's result and slides again at its own spacing for a few
+passes (at most 8: the whole run slid the large slopes, and more passes at a
+block smear a long smooth slope into streaks), so the window's own detail
+comes to the Talus angle (about 1 s a window of 2304²; an
+8192 map of a range and Thermal erosion applies in 19 s). Rivers and Lakes
+refine their water to the finer ground. The other simulations (Glaciers,
+Glacial valleys, Wind, Particle and Stream erosion before version 3) keep
+the whole run's result, smoothly enlarged.
 
 ### Bake
 
@@ -440,6 +702,31 @@ Height, Water, Albedo, Biome, Temperature and Humidity:
   window by window (minutes rather than seconds).
 
 All but the last make a map of 2048 blocks in a few seconds.
+
+### Node versions and updating
+
+When a node is made better in a way that changes what it makes (Erosion 4's
+sharper ridges, SatMap 3's blocks by the ground's shape), it gets a new
+version, and nodes added from then on take it. A graph opened (a map's, an
+area's) has its nodes brought up to their latest versions, those inside its
+composites too, and a Workshop composite added takes them as well: their
+settings and inputs are kept, those the new version no longer has dropped,
+and the new settings take their defaults. A composite Massif ships keeps
+its footprint, and so does a node: a setting left at its default that the
+new version gives another default, though it means the same, keeps the old
+one (an Alpine Range 4 updated stays 900 blocks wide, not 5's 2,600; a
+Mountain 1 keeps its foot of 1,500 blocks, and Peaks 1 its one summit), a
+setting the new version offers of what the old one fixed starts at the old
+value (an Eroded Massif 2 updated keeps its size of 1,800), and a node whose new
+version no longer has a setting it sets or an input it is given (renamed,
+or gone) keeps its version, which still works. The canvas then says how many
+nodes were updated, as the relief (and the blocks, and the export) may
+differ. A copy of a Workshop composite follows its package the same way:
+when the package brings a new version of it (Caldera 1.1.0's Size, where 1
+spans the terrain), the graph's copy becomes that version, its settings
+kept, and is counted with the nodes. **Undo** there puts back the versions the nodes had and keeps them
+whenever the graph is opened again; **Update to the latest version**, in a
+node's menu (right click), still updates one of them.
 
 ### Graphs of earlier versions
 
@@ -553,8 +840,9 @@ A composite is a node that holds a graph of its own, with inputs, outputs
 and settings it exposes. Massif ships **Alpine Range** (a chain along a drawn crest, its rivers
 cutting valleys up every flank, snow above a line), **Eroded Massif** (a
 worn massif of crests, troughs, gullies, scree and rivers), **Canyon Lands** (a
-plateau cut by its rivers into stepped canyons), **Cave System** and
-**Village Generator**; any nodes can be made into one of the world's own.
+plateau cut by its rivers into stepped canyons), **Cave System**,
+**Village Generator** and **Climate** (wind, temperature, humidity and
+biomes from a relief); any nodes can be made into one of the world's own.
 
 - **Make a composite**: select nodes and press **⌘G** (or the composite
   button). They go inside a new composite, one node of it in their place;
@@ -635,6 +923,22 @@ put between them (points into a mask: **Points to mask**). Right-click (or Alt-c
 wire to cut it; double-click it to add a reroute point, which drags, and
 which a right-click removes.
 
+Outputs and inputs of the same name mean the same thing on every node, so
+that they connect by name:
+
+| Name | What it says, from 0 to 1 | Made by |
+|---|---|---|
+| **Flow** | where water runs, 1 in the largest rivers | Erosion, Micro erosion, Particle erosion, Flow |
+| **Wear** | where the ground was worn away, the most where it lost the most | Erosion, Micro erosion, Rock slide, Glacial valleys, Glaciers, Sediment, Wind |
+| **Deposition** | where what was worn away came to rest (fans, valley floors, debris, moraines) | Erosion, Micro erosion, Particle erosion, Glaciers, Sediment |
+| **Scree** | where loose rock lies at the foot of faces | Rock slide, Thermal erosion |
+| **Rock** | bare rock faces | Rock slide, SatMap |
+| **Load** | how much sediment the water still carries at the end | Erosion, Sediment |
+
+SatMap, the Map Output and the composites take them under the same names.
+Thermal erosion's Scree was called Talus before 1.5.2, and graphs naming
+`talus` still read it (they are written back with `scree`).
+
 ## The Map Output
 
 A graph ends in one **Map Output**, as a Blender material ends in its
@@ -655,7 +959,11 @@ says so at the top of the canvas, with a button that adds one, its Height
 fed by the rightmost node making heights; Apply says so too.
 
 - **Ground**: Height, Water.
-- **Surface**: Albedo (the ground's colour), Terrain, Biome.
+- **Surface**: Albedo (the ground's colour), Terrain, Biome. Terrain left
+  empty takes the Terrain of the node feeding Albedo (a SatMap's: its
+  palette's blocks, zone by zone; a Custom one's, by default the block
+  nearest to each zone's colour), else the blocks nearest to Albedo's
+  colours.
 - **Climate**: Temperature, Humidity. **Life**: Vegetation. **Underground**:
   Caves.
 - **Rock over the void**: the top and underside of layers of rock over the
@@ -705,8 +1013,17 @@ its settings back to its default (**Reset to defaults**, one step to undo;
 its wires stay), duplicate it and remove it.
 
 With no node selected, the panel shows the whole graph's settings: the
-terrain's size, its seed, the sea level and the resolution simulations run
+terrain's size, its seed, its **Sea** and the resolution simulations run
 at in the previews.
+
+**Sea** says whether the graph has a sea: water up to its **Sea level**
+wherever the ground lies lower. A new graph has none: Apply lays no water
+but what the Map Output's **Water** carries (rivers, lakes), takes away the
+map's old sea where it lays its ground, and the viewer and the nodes'
+thumbnails draw none; the graph's nodes see no ground under a sea (trees
+grow down to the lowest ground, erosion runs to the bottom). Turn it on for
+an ocean, an island or a coast. Graphs saved before the setting keep their
+sea, so that they apply as they did.
 
 ![Node Properties of a Mountain range node, its Height driven by a mask wired into its diamond socket](images/generator-node-settings.png)
 
@@ -716,8 +1033,9 @@ The viewer shows the node viewed, or the active Map Output, lit as a
 render: a sun from the north-west, soft shadows, light from the sky in
 the hollows. **2D** shows it from above; **3D** from a camera turning
 around it. **Clay** shows the shape alone, in neutral grey, as Gaea does;
-**Colours** shows the ground's colours (the Albedo reaching it, or tints
-by height when there is none). In 3D, **Sides** walls the relief down
+**Colours** shows the ground's colours, the Albedo reaching it: with
+none wired, the clay too, as Apply then lays no blocks of its own and the
+map keeps its terrains and biomes. In 3D, **Sides** walls the relief down
 to its base, as a block; released, the surface shows alone, as a sheet.
 These choices of how to look (2D or 3D, Clay, Sides, the relief, the
 mask, contours, the background, the resolution, the sun, the clouds, the
@@ -768,20 +1086,47 @@ another side stops it too.
   optional, to show a relief plainly), the 3D view's **Background** (plain **Dark**, as in Gaea, by default, or the
   **Sky**), the **Resolution** (Auto: as many samples as the picture
   needs, at most 1024 a side; or 1K, 2K, 4K or 8K, the last two heavy in
-  memory and slow, as the options say; or 16K and 32K). A terrain is made
-  at a sample a block at most, so its **Terrain size** (the graph's
-  setting, in Node Properties with no node selected) is also its
-  resolution: the samples the viewer makes and those of the height maps
-  saved (16-bit PNG, OpenEXR) for Blender and other tools. A level finer
-  than the terrain says what it makes instead, as **8K asked · 2K made**
-  over a terrain of 2,048 blocks, and a click on that line raises the
-  Terrain size to match (mountains keep their size in blocks, so the
-  terrain grows around them). A graph covers the whole map unless its Terrain
-  size says otherwise: an example opened over a map takes the map's
-  size, and a graph whose Terrain size is smaller than the map (Apply
-  would write only a square in its middle) says so on the viewer, where
-  **Fit to the map** makes it as large as the map in a click. To place a
-  graph in a part of the map, give it a graph area. A level whose
+  memory and slow, as the options say; or 16K and 32K). The resolution is
+  the terrain's own, apart from its **Terrain size** (the graph's setting,
+  in Node Properties with no node selected; see below): 16K over a terrain
+  of 1,024 blocks is 16,384 samples a side, 16 a block, in the viewer and
+  in the height maps saved (16-bit PNG, OpenEXR) for Blender and other
+  tools; 1K, 2K and 4K over the default 4,096 blocks are 1,024, 2,048 and
+  4,096 samples exactly. Mountains, noise and erosion keep their size in
+  the terrain's blocks, so a finer resolution is the same terrain with more
+  detail. The resolution reads what was asked; it reads **32K → 16K** only
+  when less is made, past 32 samples a block or when this computer's memory
+  cannot give it for this graph, and its tooltip says why. **The terrain
+  is the graph's, not the map's.** Its **Terrain size** is its own scale,
+  4,096 blocks unless set (a power of two, from 512), what every length in
+  the graph is measured against; the map never changes it. In Node
+  Properties, on the node's picture and in the viewer's legend, the
+  graph's lengths and heights read in its own unit, never blocks: **the
+  terrain is 10 wide, and a height of 1 is a tenth of its side**, the same
+  unit on every axis (a terrain is a cube of 10 a side). Dunes 0.34 apart
+  stand 0.34 apart on any map, a Mountain 6.4 wide covers 64 % of the
+  terrain, and points placed on it read from 0 to 10 across. True ratios
+  stay ratios: a Volcano or Caldera of Size 1 spans the whole terrain. **Apply** stretches the terrain over the map:
+  the same graph over a map of 2,048, 6,400 or 12,000 blocks gives the
+  same relief, a volcano spanning the same share of each, with more or less
+  detail a block (a terrain of 4,096 blocks over a map of 6,400 is
+  stretched ×1.56, made at a sample about every block). The Map Output's
+  **Heights** say where its heights stand in the world: **Keep
+  proportions** (a new graph's) shrinks them about the world's sea level as
+  much as the terrain when the map is smaller, so that its slopes stay as
+  steep and what stood over the sea still does (a quarter as high over the
+  sea on a map of 1,024 blocks for a terrain of 4,096), and never
+  stretches them taller on a larger map; **World range** lays the terrain's height
+  range from **Ground from Y** to **Ground to Y** whatever the map's size.
+  Graphs made before 1.5.2 keep World range from 0 to 320, a unit a block,
+  and apply as they did. The world's things stay in blocks: the sea level,
+  the Map Output's range, volumes, caves, forests and villages. The map's **Apply** menu (the arrow
+  beside it) says how much, and its **Terrain** row lays it **At its
+  scale** instead: a block of the terrain a block of the map, its square
+  around the map's middle. Forests keep their spacing and villages their
+  size in the map's blocks either way. To place a graph in a part of the
+  map, give it a graph area: the terrain is stretched over the area the
+  same way. A level whose
   memory is more than this computer can give (three quarters of its
   memory) is greyed out, and a map that kept one is made at the finest
   level that fits. The memory grows with the samples and with the
@@ -801,7 +1146,7 @@ another side stops it too.
   8K, refined**. Settings ▸ Experimental ▸ Larger terrain graphs lets the
   terrain be up to 131,072 blocks a side rather than 32,768, for Apply,
   which makes it window by window at a sample a block; the viewer stays
-  at 32K at most. How a terrain gets a resolution finer than a sample a block is in
+  at 32K at most. How a terrain is made finer than a sample a block is in
   [terrain-resolution.md](terrain-resolution.md).
 - Whether the nodes' thumbnails are in clay or in colours is the graph's
   setting **Node thumbnails**, in Node Properties with no node selected.

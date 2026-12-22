@@ -37,7 +37,9 @@ fetch() {
     exit 1
   fi
   case $file in
-    *.zip) (cd "$work" && unzip -q "$file") ;;
+    # GitHub's Windows runners dropped unzip: fall back on Python's zipfile.
+    *.zip) if command -v unzip >/dev/null; then (cd "$work" && unzip -q "$file"); else
+             py=$(command -v python3 || command -v python); "$py" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$work/$file" "$work"; fi ;;
     *) tar -C "$work" -xzf "$work/$file" ;;
   esac
   echo "$work/oidn-${VERSION}.${kind%.tar.gz}" | sed 's/\.zip$//'

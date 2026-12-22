@@ -119,7 +119,7 @@ fn the_filter_is_named() {
     let h = |x: i32| doc.dimension().ground().view(massif_core::TilePos::containing(x, 300)).unwrap().top.get(local_index(x, 300));
     let mut hs: Vec<f32> = (100..300).map(h).collect();
     hs.sort_by(f32::total_cmp);
-    tools.filter.below = Some(hs[hs.len() / 2] as i32);
+    tools.filter.below = Some(hs[hs.len() / 2] as i32 as f32);
     let said = stroke(&mut doc, &tools, (100.0, 300.0), (300.0, 300.0)).expect("said");
     assert!(said.contains("filter"), "{said}");
 }

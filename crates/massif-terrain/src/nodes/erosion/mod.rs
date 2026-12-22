@@ -21,17 +21,83 @@ use crate::registry::{Family, Kernel, NodeSpec, ParamSpec, PortKind, PortSpec, S
 use rayon::prelude::*;
 
 /// The node types of this family, in the library's order.
-pub static NODES: &[&NodeSpec] = &[&STREAM_3, &STREAM_2, &MICRO_2, &MICRO, &ROCKSLIDE_2, &ROCKSLIDE, &VALLEYS_2, &VALLEYS, &STREAM, &PARTICLE, &THERMAL, &DEPOSIT, &GLACIER, &WIND, &FLOW, &RIVERS, &LAKES, &SEA];
+pub static NODES: &[&NodeSpec] = &[&STREAM_6, &STREAM_5, &STREAM_4, &STREAM_3, &STREAM_2, &MICRO_3, &MICRO_2, &MICRO, &ROCKSLIDE_3, &ROCKSLIDE_2, &ROCKSLIDE, &VALLEYS_2, &VALLEYS, &STREAM, &PARTICLE, &THERMAL, &DEPOSIT, &GLACIER, &WIND, &FLOW, &RIVERS, &LAKES, &SEA];
 
 /// The masks every erosion node gives beside its height, named as the Map
 /// Output's inputs are.
 const FLOW_OUT: PortSpec = PortSpec::new("flow", "Flow", PortKind::Mask, "Where water runs: 1 in the largest rivers, fading up the smallest rills.");
 const WEAR_OUT: PortSpec = PortSpec::new("wear", "Wear", PortKind::Mask, "Where the water wore the ground away, the most where it cut the most: river beds, gullies.");
 const DEPOSITION_OUT: PortSpec = PortSpec::new("deposition", "Deposition", PortKind::Mask, "Where what was worn away came to rest: fans, valley floors, deltas.");
-const SEDIMENT_OUT: PortSpec = PortSpec::new("sediment", "Sediment", PortKind::Mask, "How much sediment the water carries at the end: muddy rivers, gravel beds.");
+const SEDIMENT_OUT: PortSpec = PortSpec::new("sediment", "Load", PortKind::Mask, "How much sediment the water still carries at the end (not where it settled: that is Deposition): muddy rivers, gravel beds.");
 
 const HARDNESS_IN: PortSpec = PortSpec::new("hardness", "Hardness", PortKind::Mask, "Rock that resists: 1 wears twenty times slower than 0.").or("soft rock everywhere");
 const RAIN_IN: PortSpec = PortSpec::new("rainfall", "Rainfall", PortKind::Mask, "How much rain falls where: a rainfall map, a rain shadow.").or("the same rain everywhere");
+
+/// Version 6: plateaus keep their flat tops and are cut back at their rims:
+/// water on flat ground gathers into rills, as on real ground, and Cap
+/// rock hardens flat ground standing over the land around, so that
+/// Duration cuts gullies and spurs into the walls of mesas, buttes and
+/// tablelands where version 5 wore them down whole, as hills.
+pub static STREAM_6: NodeSpec = NodeSpec {
+    version: 6,
+    params: &[
+        ParamSpec::float("duration", "Duration", Unit::Ratio, 3.0, 0.0, 20.0, "How long the land has eroded: longer, valleys cut deeper and reaching further up into the land.").soft(0.0, 8.0),
+        ParamSpec::float("downcutting", "Downcutting", Unit::Ratio, 0.35, 0.0, 1.0, "How much the large rivers cut down rather than the slopes wear back: high, deep narrow valleys and sharp ridges; low, broad valleys and rounded hills."),
+        ParamSpec::float("scale", "Erosion scale", Unit::Blocks, 32.0, 4.0, 4096.0, "How wide the smallest valleys and rivers are: under it the ground only creeps and slides. Wider also works coarser, and quicker.").soft(4.0, 512.0),
+        ParamSpec::float("removal", "Sediment removal", Unit::Ratio, 0.9, 0.0, 1.0, "How much of what the rivers cut leaves the terrain: 0 fills the valley floors and spreads fans; 1 carries it all out."),
+        ParamSpec::float("softness", "Rock softness", Unit::Ratio, 0.75, 0.0, 1.0, "How easily the rock gives to the water and creeps."),
+        ParamSpec::float("caprock", "Cap rock", Unit::Ratio, 0.5, 0.0, 1.0, "How hard flat ground standing over the land around it is: the tops of mesas, buttes and plateaus stay flat while their rims are cut back into gullies and spurs. 0: as soft as the rest."),
+        ParamSpec::float("base", "Base level", Unit::Blocks, -64.0, -64.0, 512.0, "The height under which the water has left: nothing is cut below it (the sea, when higher)."),
+        ParamSpec::float("talus", "Talus angle", Unit::Degrees, 35.0, 10.0, 80.0, "The steepest the slopes stand: lower, wider valleys and rounder ridges.").section(Section::Detail),
+        ParamSpec::int("steps", "Steps", 24, 4, 400, "Steps at each level of the simulation: more, a finer result, slower.").section(Section::Advanced),
+        ParamSpec::seed(),
+    ],
+    kernel: Kernel::Global { cpu: hydraulic::erosion6_cpu, gpu: None, carry: &[Some(0), None, None, None, None] },
+    ..STREAM_5
+};
+
+/// Version 5: Duration shows plainly over its range, as the Alpine Range's
+/// Erosion does: by default softer rock, the sediment carried out, wider
+/// smallest valleys, a gentler talus and less downcutting.
+pub static STREAM_5: NodeSpec = NodeSpec {
+    version: 5,
+    params: &[
+        ParamSpec::float("duration", "Duration", Unit::Ratio, 3.0, 0.0, 20.0, "How long the land has eroded: longer, valleys cut deeper and reaching further up into the land.").soft(0.0, 8.0),
+        ParamSpec::float("downcutting", "Downcutting", Unit::Ratio, 0.35, 0.0, 1.0, "How much the large rivers cut down rather than the slopes wear back: high, deep narrow valleys and sharp ridges; low, broad valleys and rounded hills."),
+        ParamSpec::float("scale", "Erosion scale", Unit::Blocks, 32.0, 4.0, 4096.0, "How wide the smallest valleys and rivers are: under it the ground only creeps and slides. Wider also works coarser, and quicker.").soft(4.0, 512.0),
+        ParamSpec::float("removal", "Sediment removal", Unit::Ratio, 0.9, 0.0, 1.0, "How much of what the rivers cut leaves the terrain: 0 fills the valley floors and spreads fans; 1 carries it all out."),
+        ParamSpec::float("softness", "Rock softness", Unit::Ratio, 0.75, 0.0, 1.0, "How easily the rock gives to the water and creeps."),
+        ParamSpec::float("base", "Base level", Unit::Blocks, -64.0, -64.0, 512.0, "The height under which the water has left: nothing is cut below it (the sea, when higher)."),
+        ParamSpec::float("talus", "Talus angle", Unit::Degrees, 35.0, 10.0, 80.0, "The steepest the slopes stand: lower, wider valleys and rounder ridges.").section(Section::Detail),
+        ParamSpec::int("steps", "Steps", 24, 4, 400, "Steps at each level of the simulation: more, a finer result, slower.").section(Section::Advanced),
+        ParamSpec::seed(),
+    ],
+    ..STREAM_4
+};
+
+/// Version 4: ridges and summits stay sharp (creep rounds only what is well
+/// under the erosion scale), the settings by default cut valleys up every
+/// slope, and nothing the finest levels enlarge stands as a needle.
+pub static STREAM_4: NodeSpec = NodeSpec {
+    version: 4,
+    params: &[
+        ParamSpec::float("duration", "Duration", Unit::Ratio, 3.0, 0.0, 20.0, "How long the land has eroded: longer, valleys cut deeper and reaching further up into the land.").soft(0.0, 8.0),
+        ParamSpec::float("downcutting", "Downcutting", Unit::Ratio, 0.6, 0.0, 1.0, "How much the large rivers cut down rather than the slopes wear back: high, deep narrow valleys and sharp ridges; low, broad valleys and rounded hills."),
+        ParamSpec::float("scale", "Erosion scale", Unit::Blocks, 16.0, 4.0, 4096.0, "How wide the smallest valleys and rivers are: under it the ground only creeps and slides. Wider also works coarser, and quicker.").soft(4.0, 512.0),
+        ParamSpec::float("removal", "Sediment removal", Unit::Ratio, 0.2, 0.0, 1.0, "How much of what the rivers cut leaves the terrain: 0 fills the valley floors and spreads fans; 1 carries it all out."),
+        ParamSpec::float("softness", "Rock softness", Unit::Ratio, 0.5, 0.0, 1.0, "How easily the rock gives to the water and creeps."),
+        ParamSpec::float("base", "Base level", Unit::Blocks, -64.0, -64.0, 512.0, "The height under which the water has left: nothing is cut below it (the sea, when higher)."),
+        ParamSpec::float("talus", "Talus angle", Unit::Degrees, 42.0, 10.0, 80.0, "The steepest the slopes stand: lower, wider valleys and rounder ridges.").section(Section::Detail),
+        ParamSpec::int("steps", "Steps", 24, 4, 400, "Steps at each level of the simulation: more, a finer result, slower.").section(Section::Advanced),
+        ParamSpec::seed(),
+    ],
+    kernel: Kernel::Global { cpu: hydraulic::erosion4_cpu, gpu: None, carry: &[Some(0), None, None, None, None] },
+    refine: Some(hydraulic::erosion4_refine),
+    // Its refinement gives the whole result back as it is where the whole
+    // run is already as fine as the smallest valleys (see `run_levels`).
+    refines: Some(|p, spacing| spacing > p.f("scale").max(1.0) as f64),
+    ..STREAM_3
+};
 
 pub static STREAM_3: NodeSpec = NodeSpec {
     id: "erosion.stream",
@@ -84,6 +150,17 @@ pub static STREAM_2: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
+/// Version 3 works at 2 blocks a sample or more (see [`fine::FINEST`]), so
+/// that a view or a map finer than that has the gullies a coarser one has
+/// rather than needles, and takes its noise by the place on the terrain.
+pub static MICRO_3: NodeSpec = NodeSpec {
+    version: 3,
+    kernel: Kernel::Global { cpu: fine::micro3_cpu, gpu: None, carry: &[Some(0), None, None, None] },
+    refine: Some(fine::micro3_refine),
+    refines: Some(fine::refines3),
+    ..MICRO
+};
+
 pub static MICRO_2: NodeSpec = NodeSpec { version: 2, ..MICRO };
 
 pub static MICRO: NodeSpec = NodeSpec {
@@ -94,7 +171,7 @@ pub static MICRO: NodeSpec = NodeSpec {
     help: "Gives an eroded relief its fine texture: on every slope the rain gathers into rills a few blocks apart that run straight down, join and cut gullies, while what they wear away settles where the slope eases. It leaves the large valleys as they are, so use it after Erosion (or on any relief already shaped). Scale is how far apart the gullies are; Strength how deep they cut; Debris how much of what they cut stays at the slopes' feet rather than going down the rivers. Hardness keeps some rock smooth; Mask says where it acts.",
     keywords: &["micro", "rills", "gullies", "fine erosion", "detail", "texture", "runnels", "debris", "erosion"],
     inputs: &[PortSpec::new("height", "Height", PortKind::Height, "The relief to texture, already eroded."), HARDNESS_IN, PortSpec::new("mask", "Mask", PortKind::Mask, "Where the gullies are cut: 0 nowhere.").or("everywhere")],
-    outputs: &[height_out("The relief with its gullies."), FLOW_OUT, PortSpec::new("wear", "Gullies", PortKind::Mask, "Where the rills and gullies cut, the most in the deepest."), PortSpec::new("deposition", "Debris", PortKind::Mask, "Where what they cut came to rest: the feet of slopes, hollows.")],
+    outputs: &[height_out("The relief with its gullies."), FLOW_OUT, PortSpec::new("wear", "Wear", PortKind::Mask, "Where the rills and gullies cut, the most in the deepest."), PortSpec::new("deposition", "Deposition", PortKind::Mask, "Where what they cut came to rest: debris at the feet of slopes, in hollows.")],
     params: &[
         ParamSpec::float("strength", "Strength", Unit::Ratio, 1.0, 0.0, 10.0, "How deep the gullies cut.").soft(0.0, 3.0),
         ParamSpec::float("scale", "Scale", Unit::Blocks, 16.0, 2.0, 256.0, "How far apart the gullies run, and how wide the smallest is: under twice the simulation's sample it is that.").soft(4.0, 64.0),
@@ -108,6 +185,15 @@ pub static MICRO: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
+/// Version 3 works at 2 blocks a sample or more, as Micro erosion 3.
+pub static ROCKSLIDE_3: NodeSpec = NodeSpec {
+    version: 3,
+    kernel: Kernel::Global { cpu: fine::rockslide3_cpu, gpu: None, carry: &[Some(0), None, None, None] },
+    refine: Some(fine::rockslide3_refine),
+    refines: Some(fine::refines3),
+    ..ROCKSLIDE
+};
+
 pub static ROCKSLIDE_2: NodeSpec = NodeSpec { version: 2, ..ROCKSLIDE };
 
 pub static ROCKSLIDE: NodeSpec = NodeSpec {
@@ -118,7 +204,7 @@ pub static ROCKSLIDE: NodeSpec = NodeSpec {
     help: "What frost and gravity do to mountains: slopes steeper than Cliff angle are bare rock that sheds, more down the hollows of the faces (chutes) than off their ribs. The rock falls while the ground is steeper than the talus angle, then gathers at the faces' feet into aprons and cones standing at that angle, burying the foot of the cliffs. Amount is how much rock the faces shed, in blocks of retreat; Reach how far the scree may spread. Use it after Erosion and Micro erosion; colour the Scree and Rock masks as gravel and stone.",
     keywords: &["rockslide", "rock slide", "talus", "scree", "debris", "cone", "apron", "cliff", "rockfall", "avalanche"],
     inputs: &[PortSpec::new("height", "Height", PortKind::Height, "The relief whose faces shed."), PortSpec::new("hardness", "Hardness", PortKind::Mask, "Rock that holds: 1 sheds nothing.").or("the same rock everywhere")],
-    outputs: &[height_out("The relief, its faces worn back over their scree."), PortSpec::new("scree", "Scree", PortKind::Mask, "Where the scree lies, by how deep (a half at a block and a half)."), PortSpec::new("rock", "Rock", PortKind::Mask, "The bare faces steeper than Cliff angle."), PortSpec::new("wear", "Chutes", PortKind::Mask, "Where the faces shed the most rock.")],
+    outputs: &[height_out("The relief, its faces worn back over their scree."), PortSpec::new("scree", "Scree", PortKind::Mask, "Where the scree lies, by how deep (a half at a block and a half)."), PortSpec::new("rock", "Rock", PortKind::Mask, "The bare faces steeper than Cliff angle."), PortSpec::new("wear", "Wear", PortKind::Mask, "Where the faces shed the most rock: their chutes.")],
     params: &[
         ParamSpec::float("amount", "Amount", Unit::Blocks, 6.0, 0.0, 200.0, "How much rock the steepest faces shed, in blocks they wear back.").soft(0.0, 32.0),
         ParamSpec::float("angle", "Cliff angle", Unit::Degrees, 40.0, 15.0, 85.0, "Slopes steeper than this are bare rock that sheds."),
@@ -141,7 +227,7 @@ pub static VALLEYS: NodeSpec = NodeSpec {
     help: "Turns the V-shaped valleys rivers cut into the troughs glaciers leave, at once rather than by simulating the ice (Glaciers does that, slowly): every valley draining at least Smallest glacier is lowered Depth blocks for the largest, less for the smaller, and widened to a U around its axis, Width blocks across for the largest. Where troughs meet the lowest wins, so spurs between them are cut off, side valleys hang over the main one and floors run even, through hollows and below the sea as fjords. Snow line keeps the ice to the high valleys; Snow, if wired, says where ice gathers. Use it after Erosion, before Micro erosion and Rock slide.",
     keywords: &["glacial", "glacier", "U-valley", "trough", "fjord", "hanging valley", "truncated spur", "ice age", "alps"],
     inputs: &[PortSpec::new("height", "Height", PortKind::Height, "The relief whose valleys the ice scours, already eroded by rivers."), PortSpec::new("snow", "Snow", PortKind::Mask, "Where snow gathers into ice: valleys drain more ice from more of it.").or("the same snow everywhere")],
-    outputs: &[height_out("The relief, its valleys scoured into troughs."), PortSpec::new("ice", "Troughs", PortKind::Mask, "Where the ice scoured, the most on the troughs' floors."), WEAR_OUT],
+    outputs: &[height_out("The relief, its valleys scoured into troughs."), PortSpec::new("ice", "Troughs", PortKind::Mask, "Where the ice scoured, the most on the troughs' floors (not the ice itself: a Glaciers node's Ice)."), WEAR_OUT],
     params: &[
         ParamSpec::float("depth", "Depth", Unit::Blocks, 40.0, 0.0, 1000.0, "How deep the largest trough is scoured below the river's bed; smaller ones less, left hanging.").soft(0.0, 160.0),
         ParamSpec::float("width", "Width", Unit::Blocks, 160.0, 8.0, 8192.0, "How wide the largest trough's floor is; smaller ones narrower.").soft(16.0, 1000.0),
@@ -202,7 +288,7 @@ pub static DEPOSIT: NodeSpec = NodeSpec {
     help: "Lays down what the mountains shed, without cutting anything: the steep slopes of Source give Amount blocks of material over the run, the water carries it down its ways and drops it where they flatten, spreading alluvial fans at the mouths of valleys, flat floors in the valleys and basins, and deltas where rivers meet the sea. Use it after Stream erosion, or on any range, to soften its feet into the plains.",
     keywords: &["sediment", "alluvial fan", "deposition", "valley fill", "delta", "basin", "bajada"],
     inputs: &[PortSpec::new("height", "Height", PortKind::Height, "The relief that sheds and gathers."), PortSpec::new("source", "Source", PortKind::Mask, "Where loose material comes from (still only from its steep slopes).").or("every steep slope")],
-    outputs: &[height_out("The relief with its sediment laid down."), DEPOSITION_OUT, PortSpec::new("wear", "Source", PortKind::Mask, "Where the material came from."), SEDIMENT_OUT],
+    outputs: &[height_out("The relief with its sediment laid down."), DEPOSITION_OUT, PortSpec::new("wear", "Wear", PortKind::Mask, "Where the material came from."), SEDIMENT_OUT],
     params: &[
         ParamSpec::float("amount", "Amount", Unit::Blocks, 6.0, 0.0, 200.0, "Blocks of material the steepest slopes shed over the run.").soft(0.0, 40.0),
         ParamSpec::float("deposition", "Deposition", Unit::Ratio, 0.7, 0.0, 1.0, "How readily the water drops what it carries: higher, shorter and steeper fans; lower, material carried far down the valleys and into the sea."),
@@ -222,7 +308,7 @@ pub static GLACIER: NodeSpec = NodeSpec {
     help: "Snow above the equilibrium line (ELA) turns to ice, which flows downhill and melts below the line. Where it slides it wears its bed: V-shaped river valleys become broad U-shaped troughs, their heads armchair cirques, side valleys left hanging, and valleys the ice carried below the sea become fjords. Moraines are laid along its edges and where it ends. Lower the line or raise Accumulation for larger glaciers; Strength is how deep they cut.",
     keywords: &["glacier", "ice", "U-valley", "cirque", "fjord", "moraine", "ice age", "glacial"],
     inputs: &[PortSpec::new("height", "Height", PortKind::Height, "The relief the ice covers."), PortSpec::new("snow", "Snow", PortKind::Mask, "Where snow falls (a snow or rainfall map): 0 no ice grows.").or("the same snow everywhere")],
-    outputs: &[height_out("The relief scoured by the ice, its moraines laid."), PortSpec::new("ice", "Ice", PortKind::Mask, "Where the ice lies at the end, by how thick (1 for 30 blocks and more)."), WEAR_OUT, PortSpec::new("deposition", "Moraines", PortKind::Mask, "Where the ice laid its moraines, along its edges and where it ends.")],
+    outputs: &[height_out("The relief scoured by the ice, its moraines laid."), PortSpec::new("ice", "Ice", PortKind::Mask, "Where the ice lies at the end, by how thick (1 for 30 blocks and more)."), WEAR_OUT, PortSpec::new("deposition", "Deposition", PortKind::Mask, "Where the ice laid its moraines, along its edges and where it ends.")],
     params: &[
         ParamSpec::float("ela", "Snow line", Unit::Blocks, 170.0, -64.0, 320.0, "The equilibrium line: above it snow gathers into ice, below it the ice melts.").soft(60.0, 300.0),
         ParamSpec::float("accumulation", "Accumulation", Unit::Ratio, 1.0, 0.0, 10.0, "How fast ice gathers above the line, and melts below: higher, thicker glaciers reaching further down.").soft(0.0, 4.0),
@@ -303,10 +389,10 @@ pub static THERMAL: NodeSpec = NodeSpec {
     label: "Thermal erosion",
     family: Family::Simulate,
     summary: "Loose rock slides down slopes steeper than its angle of repose, and gathers at their feet as scree.",
-    help: "Wears cliffs back and fills the feet of slopes with talus, the way frost and gravity do: what is steeper than Talus angle sheds material to the lower neighbours until it is stable. More iterations go further towards that angle; Strength is how much moves at each; Hardness keeps cliffs of hard rock standing while soft beds crumble. The Talus output is where material came to rest: scree, gravel, rubble.",
+    help: "Wears cliffs back and fills the feet of slopes with talus, the way frost and gravity do: what is steeper than Talus angle sheds material to the lower neighbours until it is stable. More iterations go further towards that angle; Strength is how much moves at each; Hardness keeps cliffs of hard rock standing while soft beds crumble. The Scree output is where material came to rest: scree, gravel, rubble.",
     keywords: &["talus", "scree", "weathering", "slope", "repose"],
     inputs: &[PortSpec::new("height", "Height", PortKind::Height, "The relief to wear."), PortSpec::new("hardness", "Hardness", PortKind::Mask, "Rock that holds: 1 never crumbles, 0 crumbles as Strength says.").or("the same rock everywhere")],
-    outputs: &[height_out("The relief worn."), PortSpec::new("talus", "Talus", PortKind::Mask, "Where material came to rest, by how much (1 for 2 blocks and more).")],
+    outputs: &[height_out("The relief worn."), PortSpec::new("scree", "Scree", PortKind::Mask, "Where loose rock came to rest, by how much (1 for 2 blocks and more).")],
     params: &[
         ParamSpec::float("angle", "Talus angle", Unit::Degrees, 35.0, 5.0, 80.0, "The steepest slope loose material holds on."),
         ParamSpec::int("iterations", "Iterations", 50, 1, 1000, "How many times material slides: more, closer to the talus angle."),
@@ -318,6 +404,8 @@ pub static THERMAL: NodeSpec = NodeSpec {
         ParamSpec::seed(),
     ],
     kernel: Kernel::Global { cpu: thermal_cpu, gpu: Some(thermal_gpu), carry: &[Some(0), None] },
+    renamed: &[("talus", "scree")],
+    refine: Some(thermal_refine),
     ..NodeSpec::BASE
 };
 
@@ -430,24 +518,46 @@ pub(super) fn thermal_pass(h: &[f32], next: &mut [f32], shed: &mut [f32], total:
 
 fn thermal_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
     let src = inputs[0].expect("thermal erosion has its input");
-    let n = src.rect.w as usize;
     debug_assert_eq!(src.rect.w, src.rect.h);
+    thermal_run(ctx, src.data.clone(), &src.data, src.rect.w as usize, inputs.get(1).copied().flatten().map(|g| g.plane(0)), ctx.params.int("iterations") as usize, cancel)
+}
+
+/// Thermal erosion over a window finer than the simulations': the whole
+/// run's result brought to the window (the window's own input, its fine
+/// detail kept, plus the whole run's change) slides again at the window's
+/// spacing, so that slopes come to the talus angle sample by sample at
+/// this level rather than at the simulations' coarser one.
+fn thermal_refine(ctx: &Ctx, inputs: &[Option<&Grid>], coarse: &[Grid], _: i8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    let src = inputs[0].expect("thermal erosion has its input");
+    // A few passes: the whole run has slid the large slopes already, the
+    // window's own detail needs only a few samples' sliding. All of them
+    // smear a smooth slope steeper than the talus into streaks down the
+    // grid's eight ways.
+    let passes = (ctx.params.int("iterations") as usize).min(REFINE_PASSES);
+    thermal_run(ctx, coarse[0].data.clone(), &src.data, ctx.rect.w as usize, inputs.get(1).copied().flatten().map(|g| g.plane(0)), passes, cancel)
+}
+
+/// The most thermal passes a refinement window runs.
+const REFINE_PASSES: usize = 8;
+
+/// The thermal passes from `h` over an `n` × `n` grid, then the talus as
+/// what came to rest over `src`, the relief given to the node.
+fn thermal_run(ctx: &Ctx, mut h: Vec<f32>, src: &[f32], n: usize, hard: Option<&[f32]>, passes: usize, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
     let spacing = ctx.spacing() as f32;
     let slope = ctx.params.f("angle").to_radians().tan();
     let drop = [slope * spacing, slope * spacing * std::f32::consts::SQRT_2];
     let strength = ctx.params.f("strength");
-    let mut h = src.data.clone();
     let mut next = vec![0.0; n * n];
     let (mut shed, mut total) = (vec![0.0; n * n], vec![0.0; n * n]);
     let strata = Strata::of(ctx);
-    for _ in 0..ctx.params.int("iterations") {
+    for _ in 0..passes {
         if cancel() {
             return None;
         }
-        thermal_pass(&h, &mut next, &mut shed, &mut total, n, drop, strength, inputs.get(1).copied().flatten().map(|g| g.plane(0)), &strata);
+        thermal_pass(&h, &mut next, &mut shed, &mut total, n, drop, strength, hard, &strata);
         std::mem::swap(&mut h, &mut next);
     }
-    let talus: Vec<f32> = h.par_iter().zip(&src.data).map(|(a, b)| ((a - b) / 2.0).clamp(0.0, 1.0)).collect();
+    let talus: Vec<f32> = h.par_iter().zip(src).map(|(a, b)| ((a - b) / 2.0).clamp(0.0, 1.0)).collect();
     Some(vec![h, talus])
 }
 

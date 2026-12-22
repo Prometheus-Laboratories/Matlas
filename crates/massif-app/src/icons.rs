@@ -114,6 +114,9 @@ fn art(tool: Tool) -> Art {
         Tool::Structure => Art::Glyph(Icon::Castle),
         Tool::Building => Art::Glyph(Icon::SquareMousePointer),
         Tool::Village => Art::Glyph(Icon::House),
+        Tool::VillagePlan => Art::Glyph(Icon::Castle),
+        Tool::BuildingPlace => Art::Glyph(Icon::House),
+        Tool::Selection => Art::Glyph(Icon::MousePointer2),
         Tool::Water => Art::Paths(WATER),
         Tool::EraseSlab => Art::Glyph(Icon::Eraser),
         Tool::Build => Art::Glyph(Icon::Pickaxe),
@@ -444,7 +447,7 @@ mod tests {
     use super::*;
 
     /// Every tool, in the order of the Tools panel.
-    pub(super) const ALL: [Tool; 42] = [
+    pub(super) const ALL: [Tool; 45] = [
         Tool::Raise,
         Tool::Smooth,
         Tool::Flatten,
@@ -487,6 +490,9 @@ mod tests {
         Tool::TravelRange,
         Tool::Spawn,
         Tool::Pan,
+        Tool::VillagePlan,
+        Tool::BuildingPlace,
+        Tool::Selection,
     ];
 
     #[test]

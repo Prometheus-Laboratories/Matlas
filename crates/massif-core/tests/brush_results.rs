@@ -107,18 +107,18 @@ fn brushes_write_what_they_wrote() {
 
     // The filters, alone and together, sharp and faded.
     let filters = [
-        Filter { above: Some(72), ..Default::default() },
-        Filter { above: Some(60), below: Some(90), fade: true, ..Default::default() },
-        Filter { above: Some(65), below: Some(85), beyond: true, ..Default::default() },
+        Filter { above: Some(72.0), ..Default::default() },
+        Filter { above: Some(60.0), below: Some(90.0), fade: true, ..Default::default() },
+        Filter { above: Some(65.0), below: Some(85.0), beyond: true, ..Default::default() },
         // Terrain 2 under water: both, as WorldPainter's Only on (none here).
         Filter { only_on: Some(vec![Match::Terrain(2), Match::Water]), ..Default::default() },
         Filter { except_on: Some(vec![Match::Biome(5), Match::Terrain(3)]), ..Default::default() },
         Filter { slope_above: true, slope: 25.0, ..Default::default() },
-        Filter { slope_below: true, slope: 12.0, above: Some(64), ..Default::default() },
+        Filter { slope_below: true, slope: 12.0, above: Some(64.0), ..Default::default() },
         Filter { facing_on: true, facing: 135.0, facing_spread: 50.0, ..Default::default() },
         Filter { facing_on: true, facing: 300.0, facing_spread: 20.0, slope_above: true, slope: 10.0, ..Default::default() },
         Filter { hollows: true, depth: 1.5, radius: 12, ..Default::default() },
-        Filter { bumps: true, depth: 1.0, radius: 40, below: Some(95), fade: true, ..Default::default() },
+        Filter { bumps: true, depth: 1.0, radius: 40, below: Some(95.0), fade: true, ..Default::default() },
     ];
     for (k, f) in filters.into_iter().enumerate() {
         let brush = filtered(110.0, f);

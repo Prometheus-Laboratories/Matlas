@@ -3,12 +3,78 @@
 //! (see `massif_core::streams`).
 
 use egui::{Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
+use massif_core::TilePos;
 use massif_core::streams::StreamDef;
+use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
 
 use crate::doc::Document;
 use crate::panels::hint;
 use crate::theme::{self, Icon, Palette};
 use crate::tools::ToolState;
+
+/// The tiles of the map open where a stream is painted, so that the views
+/// make the streams only on the tiles near them (finding them means reading
+/// each tile): for its generation and dimension.
+type Painted = (u64, usize, Arc<HashSet<TilePos>>);
+static PAINTED: RwLock<Option<Painted>> = RwLock::new(None);
+
+/// Keep the tiles where a stream is painted up to date: all of them read
+/// for a map opened (when it has streams), then those changed.
+pub fn track(doc: &Document, dirty: &[TilePos]) {
+    let key = (doc.generation, doc.dim);
+    let ground = doc.dimension().ground();
+    let live = massif_core::streams::live(&doc.world.registry.streams);
+    // A new map is read on rayon's threads with no lock held: views reading
+    // `PAINTED` from those threads (`excerpt`) would wait on the write lock
+    // while it waits on them.
+    let known = PAINTED.read().ok().is_some_and(|p| p.as_ref().is_some_and(|(g, d, _)| (*g, *d) == key));
+    if !known {
+        use rayon::prelude::*;
+        let set: HashSet<TilePos> = if live {
+            let positions: Vec<TilePos> = ground.positions().collect();
+            positions.into_par_iter().filter(|&p| ground.view(p).is_some_and(|t| massif_core::streams::painted(&t))).collect()
+        } else {
+            HashSet::new()
+        };
+        if let Ok(mut painted) = PAINTED.write() {
+            *painted = Some((key.0, key.1, Arc::new(set)));
+        }
+        return;
+    }
+    let Ok(mut painted) = PAINTED.write() else { return };
+    match painted.as_mut() {
+        Some((g, d, set)) if (*g, *d) == key => {
+            if dirty.is_empty() || (!live && set.is_empty()) {
+                return;
+            }
+            let set = Arc::make_mut(set);
+            for &pos in dirty {
+                if ground.view(pos).is_some_and(|t| massif_core::streams::painted(&t)) {
+                    set.insert(pos);
+                } else {
+                    set.remove(&pos);
+                }
+            }
+        }
+        // Another map took its place meanwhile: the next frame reads it.
+        _ => {}
+    }
+}
+
+/// [`massif_core::streams::baked_excerpt`] for a view: the tiles around
+/// `pos` with their streams made, if one is painted near enough.
+pub fn excerpt(dim: &massif_core::world::Dimension, pos: TilePos, defs: &[StreamDef]) -> Option<massif_core::world::Dimension> {
+    if !massif_core::streams::live(defs) {
+        return None;
+    }
+    let near = PAINTED.read().ok().and_then(|p| p.as_ref().map(|p| p.2.clone()));
+    // Not tracked (an offscreen render): every tile around read.
+    if near.is_some_and(|set| !(-1..=1).any(|dz| (-1..=1).any(|dx| set.contains(&pos.offset(dx, dz))))) {
+        return None;
+    }
+    massif_core::streams::baked_excerpt(dim, pos, defs)
+}
 
 /// The streams' list, by palette, a button for a new one, and the settings
 /// of the one picked.
@@ -34,7 +100,7 @@ pub fn stream_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document) {
             tools.stream = streams.len() as u16;
         }
         let alive = doc.world.registry.streams.iter().filter(|s| !s.removed).count();
-        if alive > 1 && crate::widgets::button(ui, theme::with_icon(Icon::Trash2, tr!("Delete"))).on_hover_text(tr!("The stream's profile goes; where it was painted, the land stays as it is now")).clicked() {
+        if alive > 1 && crate::widgets::button(ui, theme::with_icon(Icon::Trash2, tr!("Delete"))).on_hover_text(tr!("The stream's profile goes, and what it made with it: where it was painted, the land is exported as it is")).clicked() {
             if let Some(def) = doc.world.registry.streams.get_mut(tools.stream.wrapping_sub(1) as usize) {
                 def.removed = true;
             }
@@ -48,10 +114,38 @@ pub fn stream_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document) {
             *slot = def;
         }
     }
-    hint(ui, tr!("Paint where the stream flows. Its bed is cut into the land and its water stands under its banks; the right button rubs it out and gives the land back. A change of profile shows where it is painted next."));
+    hint(ui, tr!("Paint where the stream flows: a layer, like WorldPainter's. The map's land is left as it is; its bed, its water and its banks are made when the world is exported, and the views show them. The right button rubs it out, and nothing of it is left."));
     if doc.world.registry.streams != before {
         doc.mark_changed();
+        redraw_painted(ui, doc);
     }
+}
+
+/// Have the views draw again the tiles where a stream is painted and those
+/// beside them, its profile changed. The tiles painted are found once for
+/// each revision of the map (a slider dragged changes the profile every
+/// frame).
+fn redraw_painted(ui: &Ui, doc: &mut Document) {
+    let id = egui::Id::unique("stream tiles");
+    let key = (doc.revision, doc.generation, doc.dim);
+    type Cached = ((u64, u64, usize), Arc<Vec<TilePos>>);
+    let cached: Option<Cached> = ui.data(|d| d.get_temp(id));
+    let tiles = match cached {
+        Some((k, tiles)) if k == key => tiles,
+        _ => {
+            let ground = doc.dimension().ground();
+            let mut near = std::collections::BTreeSet::new();
+            for pos in ground.positions() {
+                if ground.view(pos).is_some_and(|t| massif_core::streams::painted(&t)) {
+                    near.extend((-1..=1).flat_map(|dz| (-1..=1).map(move |dx| pos.offset(dx, dz))));
+                }
+            }
+            let tiles = Arc::new(near.into_iter().collect::<Vec<_>>());
+            ui.data_mut(|d| d.insert_temp(id, (key, tiles.clone())));
+            tiles
+        }
+    };
+    doc.dimension_mut().ground_mut().mark_dirty(tiles.iter().copied());
 }
 
 /// The streams, each palette under its title, the one picked marked.
@@ -134,6 +228,7 @@ fn editor(ui: &mut Ui, def: &mut StreamDef, doc: &Document) {
         });
     });
     ui.add_space(4.0);
+    section(ui, tr!("Bed"));
     crate::widgets::well(ui, |ui| {
         crate::widgets::row(ui, tr!("Cut"), |ui| {
             ui.add(crate::widgets::Field::new(&mut def.cut, 0.0..=4.0).suffix(tr!(" blocks")).max_decimals(3)).on_hover_text(tr!("How far its bed lies under the land a block in from its banks; twice as far two blocks in, and so on"));
@@ -141,7 +236,7 @@ fn editor(ui: &mut Ui, def: &mut StreamDef, doc: &Document) {
         crate::widgets::row(ui, tr!("Max depth"), |ui| {
             ui.add(crate::widgets::Field::new(&mut def.max_depth, 0.0..=16.0).suffix(tr!(" blocks")).max_decimals(3)).on_hover_text(tr!("The deepest its bed goes: a wide stream reaches it in its middle, a narrow one stays shallower"));
         });
-        crate::widgets::row(ui, tr!("Streambed"), |ui| {
+        crate::widgets::row(ui, tr!("Terrain"), |ui| {
             let shown = def.bed.map_or_else(|| tr!("As painted").to_owned(), |t| reg.terrain(massif_core::TerrainId(t)).name.clone());
             crate::widgets::combo("stream bed").selected_text(shown).width((ui.available_width() - 90.0).max(80.0)).truncate().height(320.0).show_ui(ui, |ui| {
                 if ui.selectable_label(def.bed.is_none(), tr!("As painted")).clicked() {
@@ -156,42 +251,52 @@ fn editor(ui: &mut Ui, def: &mut StreamDef, doc: &Document) {
         });
     });
     ui.add_space(4.0);
+    section(ui, tr!("Non-full blocks"));
     crate::widgets::well(ui, |ui| {
-        crate::widgets::row(ui, tr!("Streambed"), |ui| {
-            crate::widgets::checkbox(ui, &mut def.bed_partial, tr!("Non-full blocks")).on_hover_text(tr!("Layers for the mods that have them, slabs and stairs of the game's blocks, waterlogged under the water"));
+        crate::widgets::row(ui, tr!("On the streambed"), |ui| {
+            crate::widgets::switch(ui, &mut def.bed_partial).on_hover_text(tr!("Layers for the mods that have them, else slabs and stairs, waterlogged under the water"));
         });
-        crate::widgets::row(ui, tr!("Banks"), |ui| {
-            crate::widgets::checkbox(ui, &mut def.bank_partial, tr!("Non-full blocks"));
+        crate::widgets::row(ui, tr!("On the banks"), |ui| {
+            crate::widgets::switch(ui, &mut def.bank_partial).on_hover_text(tr!("Layers, slabs or stairs where a bank is a block deep or more, so that no side of a full block shows"));
         });
         if def.bank_partial {
-            crate::widgets::row(ui, tr!("Width"), |ui| {
+            crate::widgets::row(ui, tr!("Bank width"), |ui| {
                 ui.add(crate::widgets::Field::new(&mut def.bank_width, 1..=8).suffix(tr!(" blocks"))).on_hover_text(tr!("How far from the water the banks are smoothed"));
             });
         }
     });
     ui.add_space(4.0);
+    section(ui, tr!("Water"));
     crate::widgets::well(ui, |ui| {
         crate::widgets::row(ui, tr!("Smooth water"), |ui| {
-            if crate::widgets::switch(ui, &mut def.smooth_water).changed() && !def.smooth_water {
+            if crate::widgets::switch(ui, &mut def.smooth_water).on_hover_text(tr!("Its height to an eighth of a block, written by an extension for a mod such as Water Levels")).changed() && !def.smooth_water {
                 def.water_drop = def.water_drop.round();
             }
         });
-        crate::widgets::row(ui, tr!("Water"), |ui| {
+        crate::widgets::row(ui, tr!("Height"), |ui| {
             let mut height = -def.water_drop;
             let field = crate::widgets::Field::new(&mut height, -8.0..=0.0).suffix(tr!(" blocks")).max_decimals(if def.smooth_water { 3 } else { 0 });
-            if ui.add(field).on_hover_text(tr!("Where its water stands under its lowest bank: 0 at the bank's height")).changed() {
+            if ui.add(field).on_hover_text(tr!("0: at the height of its lowest bank; lower for a stream run dry")).changed() {
                 let step = if def.smooth_water { 8.0 } else { 1.0 };
                 def.water_drop = ((-height).max(0.0) * step).round() / step;
             }
         });
     });
-    if def.smooth_water {
-        let pal = Palette::of(ui);
-        ui.label(RichText::new(tr!("Smooth water keeps the water's height to an eighth of a block, for a mod that makes water of part of a block (exported by its extension); the game's water stays in whole blocks under it.")).size(11.5).color(pal.weak));
-        if def.drowns_partial_beds() {
-            ui.label(RichText::new(tr!("⚠ Where the water is a block deep or less, its partial water takes the place of the streambed's non-full blocks.")).size(11.5).color(pal.danger));
-        }
+    let pal = Palette::of(ui);
+    if def.drowns_partial_beds() && !water_levels() {
+        ui.label(RichText::new(tr!("⚠ Smooth water without the Water Levels extension: where the water is a block deep or less, it takes the place of the streambed's non-full blocks.")).size(11.5).color(pal.danger));
     }
+}
+
+/// A section's title over its well.
+fn section(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title.to_uppercase()).size(10.5).strong().color(Palette::of(ui).weak));
+}
+
+/// Whether the Water Levels extension is installed and runs on export: its
+/// water of part of a block fills the streambed's non-full blocks.
+fn water_levels() -> bool {
+    crate::workshop::extensions().iter().any(|x| x.export_hooks && x.name.to_lowercase().contains("water levels"))
 }
 
 #[cfg(test)]
@@ -208,11 +313,19 @@ mod tests {
         blocks: BlockLibrary,
     }
 
-    /// Height, water and terrain of the ground at `(x, z)`.
+    /// Height, water and terrain of the ground at `(x, z)`, as the export
+    /// makes them (the streams made on a copy).
     fn at(doc: &Document, x: i32, z: i32) -> (f32, i16, u16) {
-        let t = doc.dimension().ground().view(massif_core::TilePos::containing(x, z)).unwrap();
+        let mut dim = doc.dimension().clone();
+        massif_core::streams::bake(&mut dim, &doc.world.registry.streams);
+        let t = dim.ground().view(massif_core::TilePos::containing(x, z)).unwrap();
         let i = local_index(x, z);
         (t.top.get(i), t.fluid.get(i), t.terrain.get(i))
+    }
+
+    /// The map's own height at `(x, z)`.
+    fn land(doc: &Document, x: i32, z: i32) -> f32 {
+        doc.dimension().ground().view(massif_core::TilePos::containing(x, z)).unwrap().top.get(local_index(x, z))
     }
 
     fn flat_doc() -> Document {
@@ -254,8 +367,9 @@ mod tests {
             let _ = crate::tools::end_stroke(doc, stroke);
         };
         stroke(&mut doc, &tools, false);
+        assert_eq!(land(&doc, 0, 0), 70.0, "the map's land left as it is");
         let (top, fluid, _) = at(&doc, 0, 0);
-        assert!(top <= 68.0, "cut into the land: {top}");
+        assert!(top <= 68.0, "cut into the land on export: {top}");
         assert_eq!(fluid, 70, "its water at the land's height");
         assert_eq!(at(&doc, 0, 12), before, "the land beyond it as it was");
         stroke(&mut doc, &tools, true);
@@ -297,6 +411,7 @@ mod tests {
         draw(&mut doc, &mut tools);
         let gravel = doc.world.registry.terrain_by_name("Gravel").unwrap().0;
         assert_eq!(at(&doc, 0, 0), (70.0, massif_core::NO_FLUID, gravel), "a terrain painted, the land not dug");
+        assert_eq!(land(&doc, 0, 0), 70.0);
     }
 
     /// The Streams settings, dark and light, at 1× and 2× (MASSIF_SNAPSHOT_DIR).

@@ -101,11 +101,17 @@ pub fn decompile(graph: &Graph, title: Option<&str>) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "project {} {{", string(title.unwrap_or("Terrain")));
     let _ = writeln!(out, "    seed = {};", graph.terrain.seed);
-    if let Some(s) = graph.terrain.size {
-        let _ = writeln!(out, "    size = {s};");
+    if graph.terrain.size != crate::model::Terrain::DEFAULT_SIZE {
+        let _ = writeln!(out, "    size = {};", graph.terrain.size);
+    }
+    if graph.terrain.at_scale {
+        let _ = writeln!(out, "    at_scale = true;");
     }
     if let Some(s) = graph.terrain.sea_level {
         let _ = writeln!(out, "    sea_level = {};", number(s as f64));
+    }
+    if !graph.terrain.sea {
+        let _ = writeln!(out, "    sea = false;");
     }
     let mine: BTreeSet<String> = graph.components.keys().filter_map(|k| k.strip_prefix("project:")).map(str::to_owned).collect();
     // Components, those used inside others first.

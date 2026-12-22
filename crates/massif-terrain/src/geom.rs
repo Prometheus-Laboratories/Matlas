@@ -253,6 +253,87 @@ impl Curve {
         Some(Near { dist: best, along: along / wsum, side: if cross >= 0.0 { 1.0 } else { -1.0 }, dir: [dir[0] / l, dir[1] / l], values })
     }
 
+    /// What [`Self::nearest_smooth`] gives a sample from a segment farther
+    /// than this many `sigma` past the nearest is under a ten-millionth of
+    /// it: candidates for it reach that much farther.
+    pub const SMOOTH_REACH: f64 = 6.0;
+
+    /// As [`Self::nearest_soft`], with everything it gives smooth everywhere,
+    /// slope included, the distance too. The true distance creases where two
+    /// stretches of the line are as near, inside each bend, and what is
+    /// shaped from it draws the crease as an arc. This one is read from how
+    /// much of the line lies near, `exp(-r² / 2 sigma²)` summed along it, so
+    /// it is the true distance by a straight line and rounds the creases off
+    /// over about `sigma² / d`; it never falls under about `round` (0.6 of it
+    /// on the line), so that it is smooth on the line too. What it gives
+    /// along the line is that sum's mean. Give it the segments within [`Self::SMOOTH_REACH`] `sigma` of
+    /// the nearest.
+    pub fn nearest_smooth(&self, segments: &[Segment], x: f64, z: f64, reach: f64, sigma: f64, round: f64) -> Option<Near> {
+        let sigma = sigma.max(1e-3);
+        let s2 = 2.0 * sigma * sigma;
+        let root = sigma * std::f64::consts::SQRT_2;
+        let best2 = segments
+            .iter()
+            .map(|sg| {
+                let (dx, dz) = (sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
+                let l2 = dx * dx + dz * dz;
+                let t = if l2 > 0.0 { (((x - sg.a[0]) * dx + (z - sg.a[1]) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let (ex, ez) = (x - sg.a[0] - dx * t, z - sg.a[1] - dz * t);
+                ex * ex + ez * ez
+            })
+            .fold(f64::MAX, f64::min);
+        if best2 > reach * reach {
+            return None;
+        }
+        let cut = Self::SMOOTH_REACH * Self::SMOOTH_REACH * sigma * sigma;
+        // Sums of the weight along each segment, its first moment, and what
+        // is read from it, all relative to the nearest point's weight.
+        let (mut mass, mut along, mut dir, mut cross) = (0.0, 0.0, [0.0, 0.0], 0.0);
+        let mut values = vec![0.0; self.vals[0].len()];
+        for sg in segments {
+            let k = sg.k;
+            let (a, b) = (self.pts[k], self.pts[k + 1]);
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let l = dx.hypot(dz).max(1e-9);
+            let (ux, uz) = (dx / l, dz / l);
+            let (px, pz) = (x - a[0], z - a[1]);
+            // The foot on the segment's line, and the distance to that line.
+            let t0 = px * ux + pz * uz;
+            let perp = ux * pz - uz * px;
+            let tc = t0.clamp(0.0, l);
+            let (ex, ez) = (px - ux * tc, pz - uz * tc);
+            if ex * ex + ez * ez - best2 > cut {
+                continue;
+            }
+            // ∫ exp(-((t - t0)² + perp²) / 2σ²) dt over 0..l, over σ√(2π).
+            let (lo, hi) = (-t0 / root, (l - t0) / root);
+            let share = (best2 - perp * perp) / s2;
+            let m0 = 0.5 * (erfc(lo) - erfc(hi)) * share.min(700.0).exp();
+            // ∫ t · … dt, over σ√(2π): t0 m0 plus the ends' Gaussians.
+            let g = |t: f64| ((best2 - perp * perp - (t - t0) * (t - t0)) / s2).min(700.0).exp();
+            let m1 = t0 * m0 + sigma * (g(0.0) - g(l)) / (2.0 * std::f64::consts::PI).sqrt();
+            mass += m0;
+            let span = self.s[k + 1] - self.s[k];
+            along += self.s[k] * m0 + span / l * m1;
+            dir[0] += m0 * ux;
+            dir[1] += m0 * uz;
+            cross += m0 * perp;
+            for (v, (u, n)) in values.iter_mut().zip(self.vals[k].iter().zip(&self.vals[k + 1])) {
+                *v += u * m0 + (n - u) / l * m1;
+            }
+        }
+        let mass = mass.max(1e-300);
+        // dist² = best² − s2·ln(mass), smooth everywhere, below `round²`
+        // eased to nothing rather than falling under it: inside a bend, where
+        // more of the line lies near, it would go below nothing.
+        let y = best2 - s2 * mass.ln();
+        let y0 = round * round;
+        let dist = if y >= y0 { y.sqrt() } else { (y0 * ((y / y0 - 1.0).max(-700.0)).exp()).sqrt() };
+        let l = dir[0].hypot(dir[1]).max(1e-9);
+        values.iter_mut().for_each(|v| *v /= mass);
+        Some(Near { dist, along: along / mass, side: if cross >= 0.0 { 1.0 } else { -1.0 }, dir: [dir[0] / l, dir[1] / l], values })
+    }
+
     /// Whether `(x, z)` lies inside the closed line (by winding).
     pub fn inside(&self, x: f64, z: f64) -> bool {
         let mut winding = 0i32;
@@ -269,6 +350,15 @@ impl Curve {
         }
         winding != 0
     }
+}
+
+/// The complementary error function, to a relative 1.2·10⁻⁷ (Numerical
+/// Recipes' Chebyshev fit), smooth through 0.
+fn erfc(x: f64) -> f64 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.5 * z);
+    let r = t * (-z * z - 1.265_512_23 + t * (1.000_023_68 + t * (0.374_091_96 + t * (0.096_784_18 + t * (-0.186_288_06 + t * (0.278_868_07 + t * (-1.135_203_98 + t * (1.488_515_87 + t * (-0.822_152_23 + t * 0.170_872_77))))))))).exp();
+    if x >= 0.0 { r } else { 2.0 - r }
 }
 
 #[cfg(test)]
@@ -303,3 +393,4 @@ mod tests {
         assert!(!c.inside(5.0, 50.0) && !c.inside(95.0, 95.0));
     }
 }
+

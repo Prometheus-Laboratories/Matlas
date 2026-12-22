@@ -160,7 +160,10 @@ impl MapBuilder {
                                                     cache.insert(here, list.clone());
                                                     list
                                                 });
-                                                objects.extend(list.iter().filter(|p| area.x0 <= p.x && p.x < area.x1 && area.z0 <= p.z && p.z < area.z1).copied());
+                                                // An object layer hidden in the Layers panel stands nowhere in the
+                                                // scene, as on the map and in the 3D view (the export lays it).
+                                                let shown = |p: &&Placement| !world.registry.object_layer(p.layer).is_some_and(|l| l.hidden);
+                                                objects.extend(list.iter().filter(|p| area.x0 <= p.x && p.x < area.x1 && area.z0 <= p.z && p.z < area.z1).filter(shown).copied());
                                             }
                                         }
                                         objects.sort_unstable_by_key(|p| (p.layer, p.x, p.z));
@@ -183,6 +186,7 @@ impl MapBuilder {
                                             }
                                         }
                                     }
+                                    patch.spread_models(&materials);
                                     Some(Built { tile: pos, chunks: patch.build(&materials.classes(), &materials.lights()) })
                                 },
                             )

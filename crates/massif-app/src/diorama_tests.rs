@@ -263,7 +263,8 @@ fn the_diorama_shows_the_graph_applied_whole() {
     let (lo, hi) = h.state().doc.dimension().bounds().unwrap();
     let side = ((hi.x - lo.x + 1).max(hi.z - lo.z + 1) * massif_core::TILE_SIZE) as u32;
     let mut bigger = graph.clone();
-    bigger.terrain.size = Some(side * 2);
+    bigger.terrain.size = side * 2;
+    bigger.terrain.at_scale = true;
     let engine = Arc::new(massif_terrain::engine::Engine::new(Default::default()));
     let env: Arc<dyn massif_terrain::kernel::Env> = Arc::new(massif_terrain::world::MapEnv::new(&h.state().doc.world, 0, 1, "."));
     let mut a = crate::terrain::apply::Applying::start(engine, &bigger, &mut h.state_mut().doc, env, 2, false, None).unwrap();
@@ -372,7 +373,8 @@ fn both_dioramas_follow_apply_from_the_panel() {
     let (lo, hi) = h.state().doc.dimension().bounds().unwrap();
     let side = ((hi.x - lo.x + 1).max(hi.z - lo.z + 1) * massif_core::TILE_SIZE) as u32;
     let mut bigger = graph.clone();
-    bigger.terrain.size = Some(side * 2);
+    bigger.terrain.size = side * 2;
+    bigger.terrain.at_scale = true;
     for (k, g) in [graph, bigger].into_iter().enumerate() {
         {
             let mut p = crate::terrain::TerrainPanel::with_graph(Arc::new(massif_terrain::engine::Engine::new(Default::default())), g);

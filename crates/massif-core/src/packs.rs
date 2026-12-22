@@ -22,6 +22,8 @@ pub struct PlantPreset {
     /// Least and most blocks high (cane, bamboo).
     pub height: [u8; 2],
     pub underwater: bool,
+    /// Floats on the water (lily pads).
+    pub on_water: bool,
     pub soil_only: bool,
     /// Frost: the water where it is painted turns to ice.
     pub frost: bool,
@@ -39,6 +41,7 @@ const fn plants(name: &'static str, about: &'static str, family: &'static str, c
         density,
         height: [1, 1],
         underwater: false,
+        on_water: false,
         soil_only: true,
         frost: false,
         lava: false,
@@ -73,6 +76,7 @@ pub const PLANT_PRESETS: &[PlantPreset] = &[
     plants("Pumpkins and melons", "Pumpkin and melon patches among grass", PLANTS, 0xe08a2a, &[("minecraft:pumpkin", 6), ("minecraft:melon", 6), ("minecraft:short_grass", 20)], 0.3),
     PlantPreset { underwater: true, soil_only: false, ..plants("Seagrass and kelp", "Seagrass meadows and kelp under water", WATER, 0x2f7f5f, &[("minecraft:seagrass", 20), ("minecraft:tall_seagrass", 10), ("minecraft:kelp", 8)], 0.5) },
     PlantPreset { underwater: true, soil_only: false, ..plants("Coral garden", "Coral, coral fans and sea pickles in warm shallow water", WATER, 0xe07a8f, &[("minecraft:tube_coral", 6), ("minecraft:brain_coral", 6), ("minecraft:bubble_coral", 6), ("minecraft:fire_coral", 6), ("minecraft:horn_coral", 6), ("minecraft:tube_coral_fan", 4), ("minecraft:brain_coral_fan", 4), ("minecraft:bubble_coral_fan", 4), ("minecraft:fire_coral_fan", 4), ("minecraft:horn_coral_fan", 4), ("minecraft:sea_pickle", 3)], 0.4) },
+    PlantPreset { on_water: true, soil_only: false, ..plants("Lily pads", "Lily pads floating on still ponds and lakes", WATER, 0x208030, &[("minecraft:lily_pad", 1)], 0.15) },
     PlantPreset { soil_only: false, lava: true, ..plants("Lava", "The water where it is painted is lava, as WorldPainter's Lava layer", WATER, 0xe26018, &[], 1.0) },
     PlantPreset { height: [1, 3], soil_only: false, ..plants("Sugar cane", "Sugar cane for river and lake shores", WATER, 0x8ac86a, &[("minecraft:sugar_cane", 15)], 0.25) },
 ];
@@ -91,6 +95,7 @@ impl PlantPreset {
         let mut def = CoverDef::new(self.name, self.color(), self.plants, self.density);
         def.height = self.height;
         def.underwater = self.underwater;
+        def.on_water = self.on_water;
         def.soil_only = self.soil_only;
         def.frost = self.frost;
         def.lava = self.lava;

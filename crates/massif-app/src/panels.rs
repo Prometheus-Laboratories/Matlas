@@ -220,7 +220,7 @@ pub fn sculpt_toolbar(ui: &mut Ui, tools: &mut ToolState, library: &mut BrushLib
         // the map, said in a word; a click shows the Brushes panel.
         let b = tools.brush_3d();
         let most = massif_core::voxel::MAX_SCULPT_RADIUS;
-        let capped = matches!(use3d, Use3d::Sculpt | Use3d::Smooth | Use3d::Paint) && tools.brush.radius > most;
+        let capped = matches!(use3d, Use3d::Sculpt | Use3d::Smooth) && tools.brush.radius > most;
         let texture = library.thumbnail(ui.ctx(), &tools.brush_source, ui.visuals().dark_mode);
         let brush_name = library.name(&tools.brush_source);
         let tag = brush_tag(ui, texture, &brush_name, &format!("{:.0}", b.radius), capped, &format!("{:.0}%", b.strength * 100.0));
@@ -538,15 +538,19 @@ pub fn tool_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document, blo
         Tool::Combined => combined_settings(ui, tools, doc),
         Tool::Structure => crate::structure_tool::settings(ui, tools, doc, blocks.catalogue.clone()),
         Tool::Building => crate::building_tool::settings(ui, tools, doc),
+        Tool::VillagePlan | Tool::BuildingPlace | Tool::Selection => {
+            if let Some(note) = crate::settlements_ui::settings(ui, tools, doc) {
+                tools.structure.rt.say(note);
+            }
+        }
         Tool::Village => crate::structure_tool::settings(ui, tools, doc, blocks.catalogue.clone()),
         Tool::PaintBiome => {
-            let reg = &doc.world.registry;
-            let def = reg.biome(BiomeId(tools.biome));
-            ui.horizontal(|ui| {
-                swatch(ui, theme::rgb(def.color));
-                ui.label(RichText::new(&def.name).bold());
-            });
-            hint(ui, tr!("Pick it in Biomes."));
+            // The biome painted, picked here from the list the Biomes panel
+            // shows (its own search).
+            let id = ui.make_persistent_id("tool biome search");
+            let mut search: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+            biome_panel(ui, tools, &mut doc.world.registry, blocks.catalogue.as_deref(), &mut search);
+            ui.data_mut(|d| d.insert_temp(id, search));
         }
         Tool::AutoBiome | Tool::AutoPaint => {
             let biomes = tool == Tool::AutoBiome;
@@ -725,7 +729,7 @@ pub fn tool_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document, blo
     }
 
     // Which level the tool edits.
-    if !matches!(tool, Tool::Pan | Tool::Measure | Tool::TravelRange | Tool::Spawn | Tool::Flood | Tool::Eyedropper | Tool::Structure | Tool::Building | Tool::Village) && !tool.is_sculpt() && !tool.is_select() {
+    if !matches!(tool, Tool::Pan | Tool::Measure | Tool::TravelRange | Tool::Spawn | Tool::Flood | Tool::Eyedropper | Tool::Structure | Tool::Building | Tool::Village | Tool::VillagePlan | Tool::BuildingPlace | Tool::Selection) && !tool.is_sculpt() && !tool.is_select() {
         section(ui, Icon::Layers, tr!("Level"));
         let levels: Vec<(String, LevelKind)> = doc.dimension().levels.iter().map(|l| (crate::i18n::tr_name(&l.name).to_owned(), l.kind)).collect();
         let pick = |ui: &mut Ui, doc: &mut Document| {
@@ -1138,10 +1142,11 @@ pub fn brush_settings(ui: &mut Ui, tools: &mut ToolState, library: &mut BrushLib
     slider_row(ui, tr!("Size"), |ui| {
         ui.add(crate::widgets::Field::new(&mut b.radius, 1.0..=crate::tools::max_radius(ui.ctx())).logarithmic(true).suffix(tr!(" radius")).max_decimals(0))
     });
-    // In 3D Sculpt, the tools that shape and paint matter take no more than
-    // their reach: said by the size, in the accent when it is passed.
+    // In 3D Sculpt, the tools that shape matter take no more than their
+    // reach: said by the size, in the accent when it is passed. Paint takes
+    // whole columns, as on the map, at any size.
     let most = massif_core::voxel::MAX_SCULPT_RADIUS;
-    if sculpt_3d && matches!(tools.tool.in_3d(), crate::tools::Use3d::Sculpt | crate::tools::Use3d::Smooth | crate::tools::Use3d::Paint) {
+    if sculpt_3d && matches!(tools.tool.in_3d(), crate::tools::Use3d::Sculpt | crate::tools::Use3d::Smooth) {
         let over = tools.brush.radius > most;
         ui.horizontal(|ui| {
             ui.add_space(label_width(ui) + ui.spacing().item_spacing.x);
@@ -1268,8 +1273,9 @@ pub fn brush_settings(ui: &mut Ui, tools: &mut ToolState, library: &mut BrushLib
         ui.label(tr!("blocks around"));
     });
 
-    section(ui, Icon::Ruler, tr!("Keep away"));
+    section(ui, Icon::Ruler, tr!("Distance"));
     crate::keep_away_ui::keep_away_editor(ui, &mut f.keep_away, reg, &|| crate::keep_away_ui::structure_blocks(structures), "brush keep away", true);
+    crate::keep_away_ui::only_near_editor(ui, &mut f.only_near, reg, &|| crate::keep_away_ui::structure_blocks(structures), "brush only near");
 }
 
 /// The pattern of the Paint tool: its shape, its terrains and their
@@ -1383,6 +1389,79 @@ pub fn object_picture(def: &massif_core::objects::ObjectDef) -> egui::ColorImage
         }
     }
     egui::ColorImage::new([iw, ih], pixels)
+}
+
+/// The picture of an object with its blocks' textures, as the inventory
+/// shows a block: each block a cube of its top and side textures, `s`
+/// pixels wide (a thin one, a fence, a wall, a mod's branch, half as wide),
+/// laid from the back to the front. A block the catalogue does not know is
+/// a cube of the object's colour for it.
+pub fn object_picture_textured(def: &massif_core::objects::ObjectDef, cat: &massif_assets::Catalogue, s: usize) -> egui::ColorImage {
+    let [w, h, l] = def.size.map(|s| s as usize);
+    let s = s.max(4) & !3;
+    // The cube of each block of the palette, and where in a cell it goes.
+    let sprites: Vec<(Vec<u8>, usize, usize)> = (0..def.palette.len())
+        .map(|k| {
+            let state = &def.palette[k];
+            let id = state.split('[').next().unwrap_or(state);
+            let leafy = id.ends_with("leaves") || id.ends_with("needles") || id.contains("leaf");
+            match cat.block(id) {
+                Some(b) => {
+                    let size = if b.full_cube || leafy { s } else { s / 2 };
+                    (massif_assets::cube_icon(cat, b, size), size, (s - size) / 2)
+                }
+                None => {
+                    let c = def.color(k as u16);
+                    let size = if leafy || id.ends_with("_log") || id.ends_with("_wood") { s } else { s / 2 };
+                    (massif_assets::cube_of(None, None, [c, c], size), size, (s - size) / 2)
+                }
+            }
+        })
+        .collect();
+    // What lies under the foot is in the ground: only the top of its
+    // highest layer shows.
+    let foot = (def.anchor[1] as usize).min(h);
+    let base = foot.saturating_sub(1);
+    let (iw, ih) = ((w + l) * s / 2 + s / 2, (w + l) * s / 4 + (h - base) * s / 2 + s / 2);
+    let mut rgba = vec![0u8; iw * ih * 4];
+    for d in 0..w + l {
+        for y in base..h {
+            for x in d.saturating_sub(l - 1)..=d.min(w - 1) {
+                let z = d - x;
+                let k = def.at(x, y, z) as usize;
+                if k == 0 {
+                    continue;
+                }
+                // Hidden on its three sides seen.
+                let solid = |x: usize, y: usize, z: usize| x < w && y < h && z < l && def.at(x, y, z) != 0;
+                if solid(x + 1, y, z) && solid(x, y + 1, z) && solid(x, y, z + 1) {
+                    continue;
+                }
+                let Some((sprite, size, at)) = sprites.get(k) else { continue };
+                let under = y < foot;
+                let (ox, oy) = ((x + l - 1 - z) * s / 2 + at, (x + z) * s / 4 + (h - 1 - y) * s / 2 + at);
+                for sy in 0..*size {
+                    for sx in 0..*size {
+                        let i = (sy * size + sx) * 4;
+                        if sprite[i + 3] < 128 {
+                            continue;
+                        }
+                        // (Its top face only: above the sides' upper edges.)
+                        if under && 4 * sy >= *size + 2 * sx.min(*size - sx) {
+                            continue;
+                        }
+                        let (px, py) = (ox + sx, oy + sy);
+                        if px < iw && py < ih {
+                            let o = (py * iw + px) * 4;
+                            rgba[o..o + 3].copy_from_slice(&sprite[i..i + 3]);
+                            rgba[o + 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    egui::ColorImage::from_rgba_unmultiplied([iw, ih], &rgba)
 }
 
 /// The picture of object `k`, made once.
@@ -1883,6 +1962,8 @@ pub fn describe_cover(def: &massif_core::registry::CoverDef) -> String {
     let total: u32 = def.plants.iter().map(|p| p.1 as u32).sum::<u32>().max(1);
     let plants: Vec<String> = def.plants.iter().map(|(b, w)| format!("{} {:.0}%", plant_name(b), *w as f32 * 100.0 / total as f32)).collect();
     let where_ = match (def.underwater, def.soil_only) {
+        _ if def.on_water => tr!(" · on the water"),
+        (true, _) if def.on_land => tr!(" · on land and in shallow water"),
         (true, _) => tr!(" · under water"),
         (false, true) => tr!(" · on soil"),
         _ => "",
@@ -1906,7 +1987,12 @@ pub fn block_cover(reg: &mut Registry, block: &massif_assets::Block) -> u16 {
     let mut def = massif_core::registry::CoverDef::new(&block.name, color, &[(&state, 1)], if plant { 0.35 } else { 1.0 });
     def.soil_only = plant;
     def.underwater = ["seagrass", "kelp", "coral", "sea_pickle"].iter().any(|w| block.id.contains(w));
-    if def.underwater {
+    def.on_water = ["lily_pad", "duckweed"].iter().any(|w| block.id.contains(w));
+    // Reeds and cattails grow by the water and in its shallows.
+    if !def.underwater && ["reed", "cattail"].iter().any(|w| block.id.contains(w)) && !block.id.starts_with("minecraft:") {
+        (def.underwater, def.on_land) = (true, true);
+    }
+    if def.underwater || def.on_water {
         def.soil_only = false;
     }
     reg.add_cover(def)
@@ -2492,7 +2578,31 @@ pub fn cover_editor(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document, bloc
         def.height = [lo as u8, hi.max(lo) as u8];
     });
     crate::widgets::checkbox(ui, &mut def.soil_only, tr!("Only on soil")).on_hover_text(tr!("Grass, dirt, podzol, moss, mud… as plants need in the game"));
-    crate::widgets::checkbox(ui, &mut def.underwater, tr!("Under water")).on_hover_text(tr!("Grows in the water (seagrass, coral) rather than in the air"));
+    // Where it grows: on the ground, on the ground and in shallow water,
+    // under water, or floating on it.
+    let place = |ui: &mut Ui, def: &mut massif_core::registry::CoverDef| {
+        let both = def.underwater && def.on_land && !def.on_water;
+        let chosen = [!def.underwater && !def.on_water, both, def.underwater && !both && !def.on_water, def.on_water];
+        if let Some(k) = crate::widgets::button_group(ui, "cover place", &[tr!("Ground"), tr!("Ground & water"), tr!("Under water"), tr!("On water")], &chosen) {
+            (def.underwater, def.on_land, def.on_water) = (k == 1 || k == 2, k == 1, k == 3);
+            if k > 1 {
+                def.soil_only = false;
+            }
+        }
+    };
+    if ui.available_width() < 72.0 + 330.0 {
+        ui.vertical(|ui| {
+            ui.label(tr!("Where"));
+            place(ui, def);
+        })
+    } else {
+        ui.horizontal(|ui| {
+            crate::widgets::name_label(ui, tr!("Where"), vec2(72.0, 18.0));
+            place(ui, def);
+        })
+    }
+    .response
+    .on_hover_text(tr!("On the ground in the air; on the ground and in shallow water, rising out of it (reeds); in the water (seagrass, coral); or floating on still water (lily pads, duckweed)"));
     // In a narrow panel, the choices under their label.
     let water = |ui: &mut Ui, def: &mut massif_core::registry::CoverDef| {
         let chosen = [!def.frost && !def.lava, def.frost, def.lava];
@@ -3375,6 +3485,39 @@ enum Limit {
     Below,
 }
 
+/// A height limit as written: a whole number as one, with its fraction
+/// (19.375) otherwise, to the eighth of a block of layers and slabs.
+fn limit_text(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".to_owned() } else { s.to_owned() }
+}
+
+/// The field of a height limit: whole blocks, as filters always had, slid
+/// or typed; a height typed with its fraction (19.375, the top of layered
+/// ground) kept as typed. With Settings ▸ Appearance ▸ Heights with
+/// decimals, slid in eighths of a block. Whether it changed.
+fn limit_field(ui: &mut Ui, on: bool, v: &mut f32, range: std::ops::RangeInclusive<f32>) -> bool {
+    let eighths = crate::inspect::decimals(ui.ctx());
+    let typed = std::cell::Cell::new(false);
+    let changed = ui
+        .add_enabled(
+            on,
+            crate::widgets::Field::new(v, range)
+                .width(64.0)
+                .custom_formatter(|x, _| limit_text(x))
+                .custom_parser(|s| {
+                    typed.set(true);
+                    s.trim().replace(',', ".").parse::<f64>().ok().filter(|x| x.is_finite())
+                }),
+        )
+        .changed();
+    if changed && !typed.get() {
+        *v = if eighths { (*v * 8.0).round() / 8.0 } else { v.round() };
+    }
+    changed
+}
+
 /// The brush's height limits, in one well: the land of the map seen from the
 /// side with the limits across it, then the limits turned on and set.
 fn height_limits(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Option<&crate::doc::Heights>, min_y: i32, max_y: i32, sea: i32) {
@@ -3384,7 +3527,8 @@ fn height_limits(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Opti
         // The heights typed last, kept while a limit is off so that turning it
         // on again brings them back.
         let kept = egui::Id::unique("height limits kept");
-        let (mut last_above, mut last_below): (Option<i32>, Option<i32>) = ui.ctx().data_mut(|d| d.get_persisted(kept)).unwrap_or_default();
+        let (mut last_above, mut last_below): (Option<f32>, Option<f32>) = ui.ctx().data_mut(|d| d.get_persisted(kept)).unwrap_or_default();
+        let (lowest, top, sea) = (min_y as f32, top as f32, sea as f32);
         if f.above.is_some() {
             last_above = f.above;
         }
@@ -3395,11 +3539,11 @@ fn height_limits(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Opti
             let mut on = f.above.is_some();
             if crate::widgets::switch(ui, &mut on).changed() {
                 // The height typed last, else from the sea up, or under the other limit.
-                f.above = on.then(|| last_above.unwrap_or_else(|| f.below.map_or(sea, |b| b.min(sea))).clamp(min_y, top));
+                f.above = on.then(|| last_above.unwrap_or_else(|| f.below.map_or(sea, |b| b.min(sea))).clamp(lowest, top));
             }
             ui.add_space(6.0);
             let mut v = f.above.or(last_above).unwrap_or(sea);
-            if ui.add_enabled(on, crate::widgets::Field::new(&mut v, min_y..=top).width(64.0)).changed() {
+            if limit_field(ui, on, &mut v, lowest..=top) {
                 f.above = Some(f.below.map_or(v, |b| v.min(b)));
             }
         });
@@ -3407,11 +3551,11 @@ fn height_limits(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Opti
             let mut on = f.below.is_some();
             if crate::widgets::switch(ui, &mut on).changed() {
                 // The height typed last, else a little over the sea, or over the other limit.
-                f.below = on.then(|| last_below.unwrap_or_else(|| f.above.map_or(sea + 24, |a| a.max(sea + 24))).clamp(min_y, top));
+                f.below = on.then(|| last_below.unwrap_or_else(|| f.above.map_or(sea + 24.0, |a| a.max(sea + 24.0))).clamp(lowest, top));
             }
             ui.add_space(6.0);
-            let mut v = f.below.or(last_below).unwrap_or(sea + 24);
-            if ui.add_enabled(on, crate::widgets::Field::new(&mut v, min_y..=top).width(64.0)).changed() {
+            let mut v = f.below.or(last_below).unwrap_or(sea + 24.0);
+            if limit_field(ui, on, &mut v, lowest..=top) {
                 f.below = Some(f.above.map_or(v, |a| v.max(a)));
             }
         });
@@ -3538,7 +3682,7 @@ fn land_profile(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Optio
     let v1 = ((hi + pad).min(max_y) as f32).max(v0 + 16.0);
     // The scale on the right: as wide as its longest label.
     let sea_label = tr!("sea {sea}", sea);
-    let widest = [sea_label.clone(), (v0 as i32).to_string(), (v1 as i32).to_string(), f.above.unwrap_or(0).to_string(), f.below.unwrap_or(0).to_string()]
+    let widest = [sea_label.clone(), (v0 as i32).to_string(), (v1 as i32).to_string(), limit_text(f.above.unwrap_or(0.0) as f64), limit_text(f.below.unwrap_or(0.0) as f64)]
         .into_iter()
         .map(|s| painter.layout_no_wrap(s, small.clone(), pal.text).size().x)
         .fold(0.0f32, f32::max);
@@ -3546,12 +3690,15 @@ fn land_profile(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Optio
     let label_x = plot.right() + 9.0;
     let y_of = |e: f32| plot.bottom() - (e - v0) / (v1 - v0) * plot.height();
     let e_at = |y: f32| v0 + (plot.bottom() - y) / plot.height() * (v1 - v0);
-    // A limit's line: under the blocks at `above`, over those at `below`.
-    let level = |l: Limit, v: i32| match l {
-        Limit::Above => v as f32 - 0.5,
-        Limit::Below => v as f32 + 0.5,
+    // A limit's line: under the blocks at `above`, over those at `below`;
+    // at a limit with a fraction itself (the filter compares the precise
+    // height there).
+    let level = |l: Limit, v: f32| match l {
+        _ if v.fract() != 0.0 => v,
+        Limit::Above => v - 0.5,
+        Limit::Below => v + 0.5,
     };
-    let line_y = |l: Limit, v: i32| y_of(level(l, v).clamp(v0, v1));
+    let line_y = |l: Limit, v: f32| y_of(level(l, v).clamp(v0, v1));
     // Where the heights are, for the tests.
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("height profile"), (plot, v0, v1)));
     // The share of the map at or above each height, from the lowest.
@@ -3595,8 +3742,8 @@ fn land_profile(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Optio
         let fine = ui.input(|i| i.modifiers.shift) && !response.clicked();
         let e = if fine { e - response.drag_delta().y / plot.height() * (v1 - v0) * 0.1 } else { e_at(p.y) }.clamp(v0, v1);
         match l {
-            Limit::Above => f.above = Some(f.below.map_or((e + 0.5).round() as i32, |b| ((e + 0.5).round() as i32).min(b)).clamp(min_y, top)),
-            Limit::Below => f.below = Some(f.above.map_or((e - 0.5).round() as i32, |a| ((e - 0.5).round() as i32).max(a)).clamp(min_y, top)),
+            Limit::Above => f.above = Some(f.below.map_or((e + 0.5).round(), |b| (e + 0.5).round().min(b)).clamp(min_y as f32, top as f32)),
+            Limit::Below => f.below = Some(f.above.map_or((e - 0.5).round(), |a| (e - 0.5).round().max(a)).clamp(min_y as f32, top as f32)),
         }
         held = Some((l, e));
     }
@@ -3726,7 +3873,7 @@ fn land_profile(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Optio
     // ---- the limits ---------------------------------------------------------
     // Their lines across, their heights in pills on the scale, kept apart.
     let tag_h = 16.0;
-    let mut tags: Vec<(Limit, i32, f32)> = [(Limit::Below, f.below), (Limit::Above, f.above)].into_iter().filter_map(|(l, v)| v.map(|v| (l, v, line_y(l, v)))).collect();
+    let mut tags: Vec<(Limit, f32, f32)> = [(Limit::Below, f.below), (Limit::Above, f.above)].into_iter().filter_map(|(l, v)| v.map(|v| (l, v, line_y(l, v)))).collect();
     for t in &mut tags {
         t.2 = t.2.clamp(rect.top() + tag_h / 2.0, rect.bottom() - tag_h / 2.0);
     }
@@ -3742,7 +3889,7 @@ fn land_profile(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Optio
         let y = line_y(l, v);
         let lit = hot == Some(l);
         painter.hline(plot.left()..=plot.right() + 4.0, y, Stroke::new(if lit { 2.0 } else { 1.5 }, pal.accent));
-        let galley = painter.layout_no_wrap(v.to_string(), small.clone(), pal.on_accent());
+        let galley = painter.layout_no_wrap(limit_text(v as f64), small.clone(), pal.on_accent());
         let tag = Rect::from_min_size(pos2(plot.right() + 4.0, tag_y - tag_h / 2.0), vec2(galley.size().x + 10.0, tag_h));
         if lit {
             painter.rect_filled(tag.expand(2.5), theme::PILL, pal.accent.gamma_multiply(0.25));
@@ -3780,7 +3927,8 @@ fn land_profile(ui: &mut Ui, f: &mut massif_core::filter::Filter, heights: Optio
 /// What a filter's test is on, by name.
 pub fn match_name(m: &massif_core::filter::Match, reg: &Registry) -> String {
     use massif_core::filter::{Match, Painted};
-    match *m {
+    match m.clone() {
+        Match::Palette(p) => p.name,
         Match::Terrain(t) => reg.terrain(TerrainId(t)).name.clone(),
         Match::Biome(b) => reg.biome(BiomeId(b)).name.clone(),
         Match::Water => tr!("Water").to_owned(),
@@ -3837,6 +3985,29 @@ pub fn filter_items(reg: &Registry, used: Option<&HashSet<massif_core::filter::M
     for (i, p) in reg.pockets.iter().enumerate().filter(|(_, p)| !p.removed) {
         out.push(FilterItem { what: Match::Layer(Painted::Pockets, i as u16 + 1), kind: tr!("Pockets"), name: p.name.clone(), color: p.color });
     }
+    // The palettes of the Layers panel: one item for every layer in it,
+    // whatever it holds when the brush paints. Those named by a layer only
+    // come after the others, as in the panel.
+    let mut palettes = reg.palettes.clone();
+    let named = reg.covers.iter().filter(|c| !c.removed).map(|c| &c.palette)
+        .chain(reg.object_layers.iter().filter(|l| !l.removed).map(|l| &l.palette))
+        .chain(reg.pockets.iter().filter(|p| !p.removed).map(|p| &p.palette))
+        .chain(reg.annotations.custom.iter().filter(|a| !a.removed).map(|a| &a.palette));
+    for name in named {
+        if !name.is_empty() && !palettes.contains(name) {
+            palettes.push(name.clone());
+        }
+    }
+    for name in &palettes {
+        let p = massif_core::filter::PaletteMatch { name: name.clone(), members: massif_core::filter::PaletteMatch::members_in(name, reg) };
+        let color = p.members.first().and_then(|&(plane, n)| match plane {
+            Painted::Cover => reg.cover(n).map(|c| c.color),
+            Painted::Objects | Painted::Understory => reg.object_layer(n).map(|l| l.color),
+            Painted::Pockets => reg.pocket(n).map(|p| p.color),
+            Painted::Annotation => reg.annotations.color(n),
+        });
+        out.push(FilterItem { what: Match::Palette(p), kind: tr!("Palette"), name: name.clone(), color: color.unwrap_or([150, 150, 150]) });
+    }
     // The annotations' colours the map has: the fifteen presets and its
     // own.
     for n in 1..=massif_core::annotations::MAX {
@@ -3866,7 +4037,12 @@ pub fn filter_rows(items: &[FilterItem], query: &str, sort: crate::tools::Filter
     let q = query.trim().to_lowercase();
     let mut found: Vec<usize> = (0..items.len()).filter(|&i| q.is_empty() || items[i].name.to_lowercase().contains(&q) || items[i].kind.to_lowercase().contains(&q) || crate::i18n::tr_name(&items[i].name).to_lowercase().contains(&q)).collect();
     found.sort_by_cached_key(|&i| crate::i18n::tr_name(&items[i].name).to_lowercase());
-    let on_map = |m: &Match| matches!(m, Match::Water | Match::Land) || used.is_some_and(|u| u.contains(m));
+    let on_map = |m: &Match| match m {
+        Match::Water | Match::Land => true,
+        // A palette is on the map where one of its layers is.
+        Match::Palette(p) => used.is_some_and(|u| p.members.iter().any(|&(plane, n)| u.contains(&Match::Layer(plane, n)))),
+        _ => used.is_some_and(|u| u.contains(m)),
+    };
     let mut rows = Vec::new();
     match sort {
         FilterSort::Name => rows.extend(found.into_iter().map(FilterRow::Item)),
@@ -3915,7 +4091,11 @@ fn match_list(ui: &mut Ui, label: &str, list: &mut Option<Vec<massif_core::filte
         ui.add_space(20.0);
         let mut remove = None;
         for (i, m) in items.iter().enumerate() {
-            let text = format!("{}  {}", match_name(m, reg), theme::glyph(Icon::X));
+            // A palette's chip says it is one: every layer in it.
+            let text = match m {
+                massif_core::filter::Match::Palette(_) => format!("{} {}  {}", theme::glyph(Icon::Layers), match_name(m, reg), theme::glyph(Icon::X)),
+                _ => format!("{}  {}", match_name(m, reg), theme::glyph(Icon::X)),
+            };
             if ui.add(egui::Button::new(RichText::new(text).size(11.5)).corner_radius(theme::PILL)).on_hover_text(tr!("Remove")).clicked() {
                 remove = Some(i);
             }
@@ -3961,9 +4141,9 @@ fn match_list(ui: &mut Ui, label: &str, list: &mut Option<Vec<massif_core::filte
                                 })
                                 .inner;
                             if clicked {
-                                items.push(item.what);
+                                items.push(item.what.clone());
                                 lists.recent.retain(|r| *r != item.what);
-                                lists.recent.insert(0, item.what);
+                                lists.recent.insert(0, item.what.clone());
                                 lists.recent.truncate(24);
                                 ui.close();
                             }
@@ -5227,7 +5407,7 @@ pub fn terrain_combo(ui: &mut Ui, id: &str, reg: &Registry, terrain: &mut u16) -
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         swatch(ui, theme::rgb(reg.terrain(TerrainId(*terrain)).color));
-        crate::widgets::combo(id).selected_text(reg.terrain(TerrainId(*terrain)).name.clone()).width(width - 20.0).height(360.0).truncate().show_ui(ui, |ui| {
+        crate::widgets::combo(id).selected_text(reg.terrain(TerrainId(*terrain)).name.clone()).width(width - 20.0).height(360.0).truncate().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
             let mut needle: String = ui.ctx().data(|d| d.get_temp(search_id)).unwrap_or_default();
             crate::widgets::search(ui, &mut needle, tr!("Search terrain"), f32::INFINITY);
             let lower = needle.to_lowercase();
@@ -5660,6 +5840,17 @@ pub fn world_info(ui: &mut Ui, doc: &mut Document, cache: (usize, usize, usize),
         } else {
             crate::widgets::row(ui, tr!("Spawn"), &mut spawn);
         }
+        // WorldPainter's Cover steep terrain: the terrain painted down the
+        // sides of cliffs rather than the rock under its top layers.
+        crate::widgets::row(ui, tr!("Cover steep terrain"), |ui| {
+            if crate::widgets::switch(ui, &mut meta.cover_steep)
+                .on_hover_text(tr!("Cliffs and steep slopes show the terrain painted on them, down to the lowest column around, rather than the stone under its top layers (WorldPainter's option of the same name)."))
+                .changed()
+            {
+                changed = true;
+                affects_map = true;
+            }
+        });
         // What the built-in terrains are made of: changed, they are made
         // again of the other blocks, all over the map at once.
         crate::widgets::row(ui, tr!("Blocks"), |ui| {

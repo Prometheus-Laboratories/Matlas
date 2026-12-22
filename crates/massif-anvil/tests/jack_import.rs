@@ -298,10 +298,13 @@ fn streams_stay_under_their_banks(world: &mut massif_core::world::World) {
         let brush = massif_core::Brush { radius: 3.0, ..Default::default() };
         for k in 0..128 {
             let (x, z) = (ox as f32 + k as f32, oz as f32 + 64.0 + 20.0 * (k as f32 / 20.0).sin());
-            massif_core::streams::paint(&mut edit, &brush, x, z, 1, 0, &defs);
+            massif_core::streams::paint(&mut edit, &brush, x, z, 1, 0);
         }
     }
-    let after = count(world);
+    // Made as the export makes them.
+    let mut baked = world.clone();
+    massif_core::streams::bake(&mut baked.dims[0], &defs);
+    let after = count(&baked);
     eprintln!("a brook across tile {pos:?}: water columns, over a dry bank, of the brook, of the brook over a dry bank: before {before:?}, after {after:?}");
 }
 

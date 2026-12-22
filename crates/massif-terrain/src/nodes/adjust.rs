@@ -129,15 +129,15 @@ fn sigma(p: &Params) -> f64 {
 
 /// The level the blur works at: the finest with the deviation over 4
 /// samples, or the one asked for.
-fn blur_lod(p: &Params, lod: u8) -> u8 {
+fn blur_lod(p: &Params, lod: i8) -> i8 {
     let s = sigma(p);
     if s <= 8.0 {
         return lod;
     }
-    lod.max(((s / 4.0).log2().floor() as u8).min(crate::space::MAX_LOD))
+    lod.max(((s / 4.0).log2().floor() as i8).min(crate::space::MAX_LOD))
 }
 
-fn blur_footprint(p: &Params, lod: u8, _: usize) -> Footprint {
+fn blur_footprint(p: &Params, lod: i8, _: usize) -> Footprint {
     let work = blur_lod(p, lod);
     let s = sigma(p) / Space::spacing(work);
     // The kernel's reach, and two samples for the cubic going back.
@@ -390,7 +390,7 @@ pub static SHARPEN: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
-fn sharpen_footprint(p: &Params, lod: u8, _: usize) -> Footprint {
+fn sharpen_footprint(p: &Params, lod: i8, _: usize) -> Footprint {
     let s = sigma(p) / Space::spacing(lod);
     Footprint { lod, halo: (3.0 * s).ceil() as u32 + 1, map: None }
 }
@@ -427,7 +427,7 @@ pub static WARP: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
-fn warp_footprint(p: &Params, lod: u8, _: usize) -> Footprint {
+fn warp_footprint(p: &Params, lod: i8, _: usize) -> Footprint {
     Footprint { lod, halo: (p.num("amount") / Space::spacing(lod)).ceil() as u32 + 2, map: None }
 }
 
@@ -542,11 +542,11 @@ fn transform2_reach(p: &Params) -> f64 {
     st.max(1.0 / st) / p.num("scale").max(0.01)
 }
 
-fn transform2_footprint(p: &Params, lod: u8, _: usize) -> Footprint {
+fn transform2_footprint(p: &Params, lod: i8, _: usize) -> Footprint {
     // Read as coarse as the samples made show it: a relief drawn small is
     // not read at a detail it cannot show.
     let reach = transform2_reach(p);
-    let work = (lod + if reach > 1.0 { reach.log2().floor() as u8 } else { 0 }).min(MAX_LOD);
+    let work = (lod + if reach > 1.0 { reach.log2().floor() as i8 } else { 0 }).min(MAX_LOD);
     let halo = (p.num("deform") * reach / Space::spacing(work)).ceil() as u32 + 2;
     Footprint { lod: work, halo, map: Some(transform2_map(p)) }
 }

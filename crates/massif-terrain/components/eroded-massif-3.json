@@ -1,0 +1,63 @@
+{
+  "label": "Eroded Massif",
+  "category": "Shapes",
+  "summary": "A mountain massif worn the way a terrain tool's erosion wears it: a main summit on its ridge rising over lower mountains, large valleys with flat floors where rivers run, spurs, glacial troughs, dense gullies and scree.",
+  "outputs": [
+    { "name": "height", "label": "Height", "from": "rivers.height" },
+    { "name": "water", "label": "Water", "from": "rivers.water" },
+    { "name": "rivers", "label": "Rivers", "from": "rivers.rivers" },
+    { "name": "flow", "label": "Flow", "from": "erode.flow" },
+    { "name": "gullies", "label": "Wear", "from": "micro.wear" },
+    { "name": "deposition", "label": "Deposition", "from": "erode.deposition" },
+    { "name": "troughs", "label": "Troughs", "from": "glacial.ice" },
+    { "name": "scree", "label": "Scree", "from": "slide.scree" },
+    { "name": "rock", "label": "Rock", "from": "slide.rock" }
+  ],
+  "exposed": [
+    { "name": "seed", "label": "Seed", "help": "Another seed gives another massif of the same kind.", "targets": ["main.seed", "roughness.seed", "carve.seed", "erode.seed", "glacial.seed", "micro.seed", "slide.seed", "spine.seed", "rivers.seed"] },
+    { "name": "base", "label": "Foot", "help": "The height of the ground at the massif's foot, in blocks.", "targets": ["levels.out_low"], "default": 40, "min": -64, "max": 320, "unit": "blocks", "category": "Shape" },
+    { "name": "height", "label": "Summit", "help": "The height of the highest summits, in blocks.", "targets": ["levels.out_high"], "default": 300, "min": -64, "max": 2000, "soft": [80, 320], "unit": "blocks", "category": "Shape" },
+    { "name": "size", "label": "Size", "help": "How wide the main mountain is at its foot, in blocks.", "targets": ["main.scale"], "default": 2600, "min": 256, "max": 16000, "soft": [600, 6000], "unit": "blocks", "category": "Shape" },
+    { "name": "erosion", "label": "Erosion", "help": "How long the large rivers have cut the main valleys: longer, deeper valleys between sharper main ridges.", "targets": ["carve.duration"], "default": 2.5, "min": 0, "max": 20, "soft": [0, 6], "category": "Erosion" },
+    { "name": "glaciers", "label": "Glaciers", "help": "How deep the ice scoured the largest valleys into troughs, in blocks: 0, none.", "targets": ["glacial.depth"], "default": 40, "min": 0, "max": 400, "soft": [0, 80], "unit": "blocks", "category": "Erosion" },
+    { "name": "gullies", "label": "Gullies", "help": "How deep the fine gullies cut every slope.", "targets": ["micro.strength"], "default": 1, "min": 0, "max": 10, "soft": [0, 3], "category": "Erosion" },
+    { "name": "scree", "label": "Scree", "help": "How much rock the steep faces shed into scree at their feet, in blocks of retreat.", "targets": ["slide.amount"], "default": 6, "min": 0, "max": 200, "soft": [0, 32], "unit": "blocks", "category": "Erosion" },
+    { "name": "rivers", "label": "Rivers", "help": "How much land must drain to a valley for a river to run in it: lower, more rivers.", "targets": ["rivers.threshold"], "default": 0.62, "min": 0, "max": 1, "category": "Erosion" }
+  ],
+  "nodes": {
+    "main": { "type": "mountain.single", "params": { "scale": 2600, "height": 260, "style": "alpine", "bulk": "high" } },
+    "second": { "type": "mountain.single", "params": { "scale": 1500, "height": 143, "style": "eroded", "seed": 2 } },
+    "third": { "type": "mountain.single", "params": { "scale": 1300, "height": 132, "style": "alpine", "seed": 3 } },
+    "spine": { "type": "mountain.range", "params": { "spine": [{ "x": 0.1, "z": 0.75, "height": 0.45 }, { "x": 0.35, "z": 0.55, "height": 0.8 }, { "x": 0.5, "z": 0.5, "height": 1 }, { "x": 0.68, "z": 0.42, "height": 0.75 }, { "x": 0.92, "z": 0.2, "height": 0.4 }], "height": 220, "base": 0, "width": 1400, "peak_spacing": 380, "saddles": 0.4, "spurs": 0.8, "spur_spacing": 300, "seed": 4 } },
+    "place2": { "type": "adjust.transform@2", "params": { "offset_x": 0.3, "offset_z": 0.25, "rotate": 40 }, "inputs": { "in": "second.height" } },
+    "place3": { "type": "adjust.transform@2", "params": { "offset_x": -0.28, "offset_z": -0.22, "rotate": -30 }, "inputs": { "in": "third.height" } },
+    "massif": { "type": "combine.layers", "inputs": { "in.1": "main.height", "in.2": "place2", "in.3": "place3", "in.4": "spine.height" } },
+    "roughness": { "type": "noise.fbm", "params": { "style": "ridged", "scale": 700, "height": 45 } },
+    "rough": { "type": "combine.blend", "inputs": { "a": "massif", "b": "roughness" }, "params": { "mode": "add" } },
+    "levels": { "type": "adjust.levels", "inputs": { "in": "rough" }, "params": { "in_low": 0, "in_high": 345, "out_low": 40, "out_high": 300 } },
+    "carve": { "type": "erosion.stream@3", "inputs": { "height": "levels" }, "params": { "duration": 3, "scale": 64, "downcutting": 0.9, "removal": 0.1 } },
+    "erode": { "type": "erosion.stream@3", "inputs": { "height": "carve.height" }, "params": { "duration": 2, "scale": 12, "downcutting": 0.5, "removal": 0.3 } },
+    "glacial": { "type": "ice.valleys", "inputs": { "height": "erode.height" }, "params": { "depth": 40, "width": 100, "smallest": 220, "ela": 170 } },
+    "micro": { "type": "erosion.micro@2", "inputs": { "height": "glacial.height" } },
+    "slide": { "type": "erosion.rockslide@2", "inputs": { "height": "micro.height" } },
+    "rivers": { "type": "water.rivers", "inputs": { "height": "slide.height" }, "params": { "threshold": 0.62, "width": 16, "depth": 3, "banks": 1.5, "sea": 40 } }
+  },
+  "ui": {
+    "main": { "pos": [0, 0] },
+    "second": { "pos": [0, 160] },
+    "third": { "pos": [0, 320] },
+    "place2": { "pos": [240, 160] },
+    "place3": { "pos": [240, 320] },
+    "massif": { "pos": [480, 80] },
+    "roughness": { "pos": [480, 300] },
+    "rough": { "pos": [720, 120] },
+    "levels": { "pos": [960, 120] },
+    "erode": { "pos": [1440, 120] },
+    "glacial": { "pos": [1680, 120] },
+    "micro": { "pos": [1920, 120] },
+    "slide": { "pos": [2160, 120] },
+    "carve": { "pos": [1200, 120] },
+    "spine": { "pos": [0, 480] },
+    "rivers": { "pos": [2400, 120] }
+  }
+}

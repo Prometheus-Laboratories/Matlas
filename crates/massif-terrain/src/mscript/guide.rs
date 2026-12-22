@@ -78,6 +78,7 @@ fn unit(u: Unit) -> &'static str {
         Unit::Count => "",
         Unit::Celsius => " °C",
         Unit::Percent => " %",
+        Unit::Speed => " km/h",
     }
 }
 
@@ -157,7 +158,7 @@ const LANGUAGE: &str = r##"MassifScript is the text form of Massif's terrain nod
 
 ## Grammar
 
-- A script is `project "Name" { … }` holding statements. `seed = 4268;` sets the terrain's seed; `size = 8192;` its side in blocks (the map's when left out); `sea_level = 62;`.
+- A script is `project "Name" { … }` holding statements. `seed = 4268;` sets the terrain's seed; `size = 8192;` its side in blocks (the map's when left out); `sea_level = 62;`; `sea = false;` for no sea (no water but the Map Output's Water).
 - Comments: `// to the end of the line` and `/* between */`.
 - A node: `name = NodeType(input, other_input, setting: value, …);`. Inputs come first, in the order the catalogue gives, or named (`mask: m`). Settings are always named. `name` becomes the node's id: other nodes use it as an input (`eroded`, or `eroded.flow` for its output `flow`). Settings left out take their defaults.
 - Nodes can be written inside an argument: `forest = Blend(a, b, mask: InvertMask(slope));`.

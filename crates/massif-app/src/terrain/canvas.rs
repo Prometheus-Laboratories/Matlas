@@ -57,7 +57,7 @@ pub fn output_group(name: &str) -> &'static str {
         "temperature" | "humidity" => "climate",
         "vegetation" => "life",
         "caves" | "pockets" => "underground",
-        "cover" | "objects" | "understory" | "annotations" | "structures" | "roads" => "life",
+        "cover" | "objects" | "understory" | "annotations" | "structures" | "forest" | "roads" => "life",
         n if n.starts_with("level.") || n.starts_with("layer.") => "rock",
         n if n.starts_with("mask.") => "masks",
         _ => "other",
@@ -554,6 +554,7 @@ enum Act {
     Group,
     Ungroup(String),
     EditCopy(String),
+    Update(String),
     Duplicate,
     Remove,
     RemoveReconnecting,
@@ -945,7 +946,8 @@ pub fn ui(p: &mut TerrainPanel, ui: &mut Ui) {
     p.tab_key = false;
 
     apply(p, ui, acts, origin, now);
-    no_output_ui(p, ui, canvas, &pal);
+    let below = no_output_ui(p, ui, canvas, &pal);
+    updated_ui(p, ui, canvas, below, &pal);
     rename_mask_ui(p, ui, origin);
     rename_frame_ui(p, ui, origin);
     minimap(p, ui, canvas, &pal);
@@ -1223,9 +1225,9 @@ struct Keys {
 
 /// A graph with no Map Output writes nothing into the map: said at the
 /// canvas's top, with a button that adds one, wired to the last height made.
-fn no_output_ui(p: &mut TerrainPanel, ui: &mut Ui, canvas: Rect, pal: &Palette) {
+fn no_output_ui(p: &mut TerrainPanel, ui: &mut Ui, canvas: Rect, pal: &Palette) -> bool {
     if !p.outer.is_empty() || p.graph.nodes.is_empty() || p.graph.nodes.values().any(|n| n.kind.starts_with("output.map")) {
-        return;
+        return false;
     }
     let text = t!("This graph has no Map Output: Apply has nothing to write into the map.");
     let g = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal.text);
@@ -1237,6 +1239,31 @@ fn no_output_ui(p: &mut TerrainPanel, ui: &mut Ui, canvas: Rect, pal: &Palette) 
     let b = Rect::from_min_size(pos2(r.right() - button_w - 6.0, r.top() + 5.0), vec2(button_w, 22.0));
     if ui.put(b, egui::Button::new(egui::RichText::new(t!("Add a Map Output")).size(12.0)).wrap_mode(egui::TextWrapMode::Extend).corner_radius(theme::PILL)).clicked() {
         add_map_output(p);
+    }
+    true
+}
+
+/// Nodes brought up to their latest version when the graph was opened:
+/// said at the canvas's top (under the Map Output's banner), with Undo to
+/// keep the versions they had, and OK.
+fn updated_ui(p: &mut TerrainPanel, ui: &mut Ui, canvas: Rect, below: bool, pal: &Palette) {
+    let Some((n, _)) = &p.updated else { return };
+    let text = if *n == 1 { t!("1 node updated to its latest version: the relief may differ.").to_owned() } else { t!("{n} nodes updated to their latest version: the relief may differ.", n = n) };
+    let font = FontId::proportional(12.0);
+    let g = ui.painter().layout_no_wrap(text, font.clone(), pal.text);
+    let width = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), pal.text).size().x + 28.0;
+    let (undo_w, ok_w) = (width(t!("Undo")), width(t!("OK")));
+    let w = (g.size().x + undo_w + ok_w + 46.0).min(canvas.width() - 20.0);
+    let r = Rect::from_center_size(pos2(canvas.center().x, canvas.top() + if below { 66.0 } else { 26.0 }), vec2(w, 32.0));
+    ui.painter().rect(r, theme::PILL, theme::mix(pal.panel, pal.accent, 0.12), Stroke::new(1.0, pal.accent.gamma_multiply(0.6)), StrokeKind::Inside);
+    ui.painter().with_clip_rect(r).galley(pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0), g, pal.text);
+    let ok = Rect::from_min_size(pos2(r.right() - ok_w - 6.0, r.top() + 5.0), vec2(ok_w, 22.0));
+    let undo = Rect::from_min_size(pos2(ok.left() - undo_w - 6.0, r.top() + 5.0), vec2(undo_w, 22.0));
+    if ui.put(undo, egui::Button::new(egui::RichText::new(t!("Undo")).size(12.0)).wrap_mode(egui::TextWrapMode::Extend).corner_radius(theme::PILL)).on_hover_text(t!("Puts back the versions the nodes had, and keeps them whenever this graph is opened.")).clicked() {
+        p.keep_versions();
+    }
+    if ui.put(ok, egui::Button::new(egui::RichText::new(t!("OK")).size(12.0)).wrap_mode(egui::TextWrapMode::Extend).corner_radius(theme::PILL)).clicked() {
+        p.updated = None;
     }
 }
 
@@ -1741,7 +1768,7 @@ fn draw_node(p: &TerrainPanel, ui: &mut Ui, painter: &Painter, n: &Placed, pal: 
                         && let Some(kind) = pic.kind
                     {
                         let range = match kind {
-                            PortKind::Height => format!("{:.0}–{:.0} b", pic.range.0, pic.range.1),
+                            PortKind::Height => super::props::height_range(pic.range, p.space.size),
                             PortKind::Mask => format!("{:.2}–{:.2}", pic.range.0, pic.range.1),
                             _ => String::new(),
                         };
@@ -1939,6 +1966,12 @@ fn node_menu(p: &TerrainPanel, handle: &egui::Response, n: &Placed, is_output: b
         }
         if is_output && !is_active && ui.button(t!("Make active")).clicked() {
             acts.push(Act::SetActive(n.id.clone()));
+            ui.close();
+        }
+        if p.graph.nodes.get(&n.id).is_some_and(|node| massif_terrain::update::update_of(node).is_some())
+            && ui.button(t!("Update to the latest version")).on_hover_text(t!("Its settings are kept and the new ones take their defaults; the relief and the blocks it makes will change. Undo puts it back.")).clicked()
+        {
+            acts.push(Act::Update(n.id.clone()));
             ui.close();
         }
         ui.separator();
@@ -2182,7 +2215,10 @@ pub fn node_title(p: &TerrainPanel, id: &str, shape: &NodeShape) -> String {
     }
     let mut title = shape.label.clone();
     if let Some(spec) = shape.spec() {
-        let choice = spec.params.iter().find(|q| matches!(q.kind, ParamKind::Choice { .. }) && q.section == registry::Section::Main);
+        // The Map Output's blocks for its colours, said only with colours
+        // wired.
+        let unused = |q: &registry::ParamSpec| q.name == "albedo_palette" && !node.inputs.contains_key("albedo");
+        let choice = spec.params.iter().find(|q| matches!(q.kind, ParamKind::Choice { .. }) && q.section == registry::Section::Main && !unused(q));
         if let Some(q) = choice
             && let ParamKind::Choice { options, default } = q.kind
         {
@@ -2357,6 +2393,10 @@ fn apply(p: &mut TerrainPanel, ui: &Ui, acts: Vec<Act>, origin: Pos2, now: f64) 
                     p.say(e, now);
                 }
             }
+            Act::Update(id) => match p.op(massif_terrain::format::Op::Update { node: Some(id) }) {
+                Ok(_) => p.say(t!("Updated to the latest version: the relief and the blocks change. Undo puts it back."), now),
+                Err(e) => p.say(e, now),
+            },
             Act::EditCopy(id) => match p.edit_copy(&id) {
                 Ok(_) => p.say(t!("A copy of the composite is the document's own now."), now),
                 Err(e) => p.say(e, now),
@@ -2803,7 +2843,17 @@ fn search_ui(p: &mut TerrainPanel, ui: &mut Ui, pal: &Palette) {
                         ui.painter().circle_filled(rect.left_center() + vec2(10.0, 0.0), 4.0, sockets::family(e.family));
                     }
                     ui.painter().text(rect.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, &e.label, FontId::proportional(12.5), pal.text);
-                    let tag = if e.is_composite() { t!("Composite").to_owned() } else { super::text::name(e.family.label()).to_owned() };
+                    // Where a composite comes from, so that a Workshop's and
+                    // the graph's own of the same name tell apart.
+                    let tag = if e.id.starts_with("workshop:") {
+                        t!("Workshop").to_owned()
+                    } else if e.custom && !e.id.starts_with(crate::workshop::PALETTE_ENTRY) {
+                        t!("This graph").to_owned()
+                    } else if e.is_composite() {
+                        t!("Composite").to_owned()
+                    } else {
+                        super::text::name(e.family.label()).to_owned()
+                    };
                     ui.painter().with_clip_rect(rect).text(rect.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, tag, FontId::proportional(10.5), pal.weak);
                     if hot && down | up {
                         r.scroll_to_me(Some(egui::Align::Center));

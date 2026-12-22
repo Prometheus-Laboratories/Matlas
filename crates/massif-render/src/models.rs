@@ -9,6 +9,12 @@
 //! [`Quad`] in the block's space (0 to 1), with its texture, its corner of
 //! that texture, and whether the biome tints it.
 //!
+//! A mod's model may instead be a Wavefront OBJ file (Conquest Reforged's
+//! leaves, needles and branches, through `porting_lib:obj` or Forge's
+//! loader): its faces, triangles or four-sided, in the block's units, with
+//! their texture by the material of its MTL file, a variable of the model.
+//! Such a model often reaches past its block.
+//!
 //! The files are read as the game reads them: from its jar, then the mods'
 //! and the resource packs' (a later archive's replace an earlier one's),
 //! when a state first needs them (the catalogue keeps only the textures of
@@ -21,19 +27,30 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// A face of a model: the point at its texture's (u0, v0) corner and the
-/// edges toward u1 and v1, in the block's space.
+/// A face of a model: a parallelogram (or a triangle) from a corner along
+/// two edges, in the block's space.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Quad {
     pub origin: [f32; 3],
     pub u: [f32; 3],
     pub v: [f32; 3],
-    /// The texture's key, and the part of it the face shows (pixels of 16).
+    /// The texture's key.
     pub texture: Arc<str>,
-    pub uv: [f32; 4],
-    /// The texture turned by 90° steps on the face.
-    pub rotation: u8,
+    /// Where the face is on its texture (0 to 1 across it) at the corner,
+    /// at the end of `u` and at the end of `v`.
+    pub st: [[f32; 2]; 3],
+    /// Only the half of the parallelogram on the corner's side of its
+    /// diagonal: a triangle.
+    pub triangle: bool,
     pub tinted: bool,
+}
+
+impl Quad {
+    /// The corners of its face.
+    pub fn corners(&self) -> Vec<[f32; 3]> {
+        let at = |a: f32, b: f32| [0, 1, 2].map(|k| self.origin[k] + self.u[k] * a + self.v[k] * b);
+        if self.triangle { vec![at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0)] } else { vec![at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0)] }
+    }
 }
 
 /// The models of a game and its mods, read when needed.
@@ -43,7 +60,11 @@ pub struct Library {
     states: HashMap<String, (usize, String)>,
     models: HashMap<String, (usize, String)>,
     textures: HashMap<String, (usize, String)>,
+    /// The OBJ models and their MTL files, by their whole path
+    /// (`conquest:models/block/obj/….obj`).
+    meshes: HashMap<String, (usize, String)>,
     parsed: Mutex<HashMap<String, Option<Arc<Value>>>>,
+    obj_faces: Mutex<HashMap<String, Option<Arc<Vec<ObjFace>>>>>,
 }
 
 impl std::fmt::Debug for Library {
@@ -57,6 +78,19 @@ impl std::fmt::Debug for Library {
 fn key(path: &str) -> String {
     let path = path.trim();
     path.strip_prefix("minecraft:").or_else(|| path.strip_prefix(':')).unwrap_or(path).to_owned()
+}
+
+/// The key of a jar's mesh file, `assets/<namespace>/models/….obj` (or
+/// `.mtl`): `<namespace>:models/….obj`, the game's without its namespace.
+fn mesh_key(name: &str) -> Option<String> {
+    if !(name.ends_with(".obj") || name.ends_with(".mtl")) {
+        return None;
+    }
+    let (ns, path) = name.strip_prefix("assets/")?.split_once('/')?;
+    if ns.is_empty() || !path.starts_with("models/") {
+        return None;
+    }
+    Some(if ns == "minecraft" { path.to_owned() } else { format!("{ns}:{path}") })
 }
 
 /// The key of a jar's file under `assets/<namespace>/<kind>/`.
@@ -83,7 +117,7 @@ impl Library {
 
     /// Archives already open, a later one's files replacing an earlier's.
     pub fn of_archives(archives: Vec<Archive>) -> Self {
-        let mut lib = Library { archives: Vec::new(), states: HashMap::new(), models: HashMap::new(), textures: HashMap::new(), parsed: Mutex::new(HashMap::new()) };
+        let mut lib = Library { archives: Vec::new(), states: HashMap::new(), models: HashMap::new(), textures: HashMap::new(), meshes: HashMap::new(), parsed: Mutex::new(HashMap::new()), obj_faces: Mutex::new(HashMap::new()) };
         for archive in archives {
             let k = lib.archives.len();
             for n in archive.names() {
@@ -94,6 +128,8 @@ impl Library {
                     lib.states.insert(id, (k, n.to_owned()));
                 } else if let Some(key) = asset_key(n, "textures", ".png") {
                     lib.textures.insert(key, (k, n.to_owned()));
+                } else if let Some(key) = mesh_key(n) {
+                    lib.meshes.insert(key, (k, n.to_owned()));
                 }
             }
             lib.archives.push(archive);
@@ -108,6 +144,11 @@ impl Library {
         let v = file.and_then(|(k, n)| self.archives[*k].read(n)?.ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(Arc::new);
         self.parsed.lock().unwrap().insert(cache.to_owned(), v.clone());
         v
+    }
+
+    /// Whether the archives hold the texture `key`.
+    pub fn has_texture(&self, key: &str) -> bool {
+        self.textures.contains_key(key)
     }
 
     /// A texture the catalogue does not hold: its first frame.
@@ -167,6 +208,34 @@ impl Library {
             }
             None
         };
+        // A model from an OBJ file, unless a child gives elements of its own.
+        let obj = chain.iter().position(|m| m.get("loader").and_then(Value::as_str).is_some_and(|l| l.ends_with(":obj")));
+        let with_elements = chain.iter().position(|m| m.get("elements").is_some());
+        if let Some(k) = obj
+            && with_elements.is_none_or(|e| e > k)
+        {
+            let m = &chain[k];
+            let flip = ["flip_v", "flip-v"].iter().any(|f| m.get(*f).and_then(Value::as_bool).unwrap_or(false));
+            let Some(faces) = m.get("model").and_then(Value::as_str).and_then(|p| self.obj(&key(p))) else { return };
+            for f in faces.iter() {
+                // Its material's texture: a variable of the model, or a path.
+                let texture = match f.texture.strip_prefix('#') {
+                    Some(_) => resolve(&f.texture),
+                    None => Some(key(f.texture.strip_prefix("textures/").unwrap_or(&f.texture).trim_end_matches(".png"))),
+                };
+                let Some(texture) = texture.or_else(|| resolve("#particle")) else { continue };
+                let st = f.st.map(|[s, t]| [s, if flip { 1.0 - t } else { t }]);
+                // The block's units to pixels, as the elements'.
+                let px = |p: [f32; 3]| p.map(|c| c * 16.0);
+                let mut q = Quad { origin: px(f.p[0]), u: px(sub(f.p[1], f.p[0])), v: px(sub(f.p[2], f.p[0])), texture: Arc::from(texture), st, triangle: f.triangle, tinted: f.tinted };
+                turn_state(&mut q, x, y);
+                q.origin = q.origin.map(|c| c / 16.0);
+                q.u = q.u.map(|c| c / 16.0);
+                q.v = q.v.map(|c| c / 16.0);
+                out.push(q);
+            }
+            return;
+        }
         let Some(elements) = chain.iter().find_map(|m| m.get("elements").and_then(Value::as_array).cloned()) else { return };
         for el in &elements {
             let corner = |k: &str| -> Option<[f32; 3]> {
@@ -181,7 +250,7 @@ impl Library {
                 let Some((origin, u, v, default_uv)) = face_frame(dir, from, to) else { continue };
                 let uv = face.get("uv").and_then(Value::as_array).and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32, a.get(3)?.as_f64()? as f32])).unwrap_or(default_uv);
                 let turn = (face.get("rotation").and_then(Value::as_i64).unwrap_or(0).rem_euclid(360) / 90) as u8;
-                let mut q = Quad { origin, u, v, texture: Arc::from(texture), uv, rotation: turn, tinted: face.get("tintindex").is_some() };
+                let mut q = Quad { origin, u, v, texture: Arc::from(texture), st: face_st(uv, turn), triangle: false, tinted: face.get("tintindex").is_some() };
                 if let Some(r) = &rotation {
                     r.apply(&mut q);
                 }
@@ -194,6 +263,143 @@ impl Library {
             }
         }
     }
+}
+
+impl Library {
+    /// The faces of an OBJ model, read once.
+    fn obj(&self, path: &str) -> Option<Arc<Vec<ObjFace>>> {
+        if let Some(v) = self.obj_faces.lock().unwrap().get(path) {
+            return v.clone();
+        }
+        let read = |key: &str| -> Option<String> {
+            let (k, n) = self.meshes.get(key)?;
+            String::from_utf8(self.archives[*k].read(n)?.ok()?).ok()
+        };
+        let faces = read(path).map(|text| {
+            // Its MTL files, beside it.
+            let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+            let mut textures = HashMap::new();
+            for lib in text.lines().filter_map(|l| l.trim().strip_prefix("mtllib ")) {
+                if let Some(mtl) = read(&format!("{dir}/{}", lib.trim())) {
+                    textures.extend(mtl_textures(&mtl));
+                }
+            }
+            Arc::new(obj_faces(&text, &textures))
+        });
+        self.obj_faces.lock().unwrap().insert(path.to_owned(), faces.clone());
+        faces
+    }
+}
+
+/// A face of an OBJ model: three corners (the fourth of a parallelogram
+/// is p1 + p2 − p0), in the block's units, and the texture's coordinates
+/// there (OBJ's, from the bottom up).
+#[derive(Debug, Clone, PartialEq)]
+struct ObjFace {
+    p: [[f32; 3]; 3],
+    st: [[f32; 2]; 3],
+    triangle: bool,
+    texture: String,
+    tinted: bool,
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// The texture of each material of an MTL file: `map_Kd`, a model's
+/// variable (`#name`) or a texture's path; and whether Forge tints it.
+fn mtl_textures(text: &str) -> HashMap<String, (String, bool)> {
+    let mut out = HashMap::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("newmtl") => current = words.next().map(str::to_owned),
+            Some("map_Kd") => {
+                if let (Some(name), Some(tex)) = (&current, words.next()) {
+                    out.entry(name.clone()).or_insert((String::new(), false)).0 = tex.to_owned();
+                }
+            }
+            Some("forge_TintIndex") => {
+                if let Some(name) = &current {
+                    out.entry(name.clone()).or_insert((String::new(), false)).1 = words.next().and_then(|w| w.parse::<i32>().ok()).is_some_and(|t| t >= 0);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The faces of an OBJ file: a four-sided one that is a flat
+/// parallelogram, its texture laid evenly, stays whole; any other is cut
+/// into triangles from its first corner.
+fn obj_faces(text: &str, textures: &HashMap<String, (String, bool)>) -> Vec<ObjFace> {
+    let (mut ps, mut ts): (Vec<[f32; 3]>, Vec<[f32; 2]>) = (Vec::new(), Vec::new());
+    let mut out = Vec::new();
+    let mut material = ("#texture".to_owned(), false);
+    let num = |w: Option<&str>| w.and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("v") => ps.push([num(words.next()), num(words.next()), num(words.next())]),
+            Some("vt") => ts.push([num(words.next()), num(words.next())]),
+            Some("usemtl") => material = words.next().and_then(|m| textures.get(m)).cloned().unwrap_or(("#texture".to_owned(), false)),
+            Some("f") => {
+                // `v`, `v/vt`, `v//vn` or `v/vt/vn`; negative from the end.
+                let at = |i: &str, len: usize| -> Option<usize> {
+                    let n: i64 = i.parse().ok()?;
+                    let k = if n < 0 { len as i64 + n } else { n - 1 };
+                    (0..len as i64).contains(&k).then_some(k as usize)
+                };
+                let corners: Vec<([f32; 3], [f32; 2])> = words
+                    .filter_map(|w| {
+                        let mut parts = w.split('/');
+                        let p = ps[at(parts.next()?, ps.len())?];
+                        let t = parts.next().and_then(|t| at(t, ts.len())).map_or([0.0; 2], |k| ts[k]);
+                        Some((p, t))
+                    })
+                    .collect();
+                if corners.len() < 3 {
+                    continue;
+                }
+                let face = |a: usize, b: usize, c: usize, triangle: bool| ObjFace { p: [corners[a].0, corners[b].0, corners[c].0], st: [corners[a].1, corners[b].1, corners[c].1], triangle, texture: material.0.clone(), tinted: material.1 };
+                if corners.len() == 4 {
+                    // Corners 0, 1, 2, 3 around: from 1 along to 0 and 2.
+                    let (p, t) = (|k: usize| corners[k].0, |k: usize| corners[k].1);
+                    let far = [0, 1, 2].map(|k| p(0)[k] + p(2)[k] - p(1)[k]);
+                    let far_t = [0, 1].map(|k| t(0)[k] + t(2)[k] - t(1)[k]);
+                    let flat = (0..3).all(|k| (far[k] - p(3)[k]).abs() < 1e-4) && (0..2).all(|k| (far_t[k] - t(3)[k]).abs() < 1e-5);
+                    if flat {
+                        out.push(face(1, 0, 2, false));
+                        continue;
+                    }
+                }
+                for k in 1..corners.len() - 1 {
+                    out.push(face(0, k, k + 1, true));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where a face's corner and the ends of its edges are on its texture (0
+/// to 1), from the part `uv` it shows (pixels of 16) turned by `turn` 90°
+/// steps.
+fn face_st(uv: [f32; 4], turn: u8) -> [[f32; 2]; 3] {
+    let at = |a: f32, b: f32| {
+        let (s, t) = match turn {
+            1 => (b, 1.0 - a),
+            2 => (1.0 - a, 1.0 - b),
+            3 => (1.0 - b, a),
+            _ => (a, b),
+        };
+        [(uv[0] + (uv[2] - uv[0]) * s) / 16.0, (uv[1] + (uv[3] - uv[1]) * t) / 16.0]
+    };
+    [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0)]
 }
 
 /// The models a state's file picks for `properties`: the first variant
@@ -366,7 +572,7 @@ mod tests {
     fn faces_turn_with_the_state() {
         // The north face of a slab, turned 90° about y: the east face.
         let (origin, u, v, _) = face_frame("north", [0.0, 0.0, 0.0], [16.0, 8.0, 16.0]).unwrap();
-        let mut q = Quad { origin, u, v, texture: Arc::from("x"), uv: [0.0; 4], rotation: 0, tinted: false };
+        let mut q = Quad { origin, u, v, texture: Arc::from("x"), st: [[0.0; 2]; 3], triangle: false, tinted: false };
         turn_state(&mut q, 0, 90);
         let n = [q.u[1] * q.v[2] - q.u[2] * q.v[1], q.u[2] * q.v[0] - q.u[0] * q.v[2], q.u[0] * q.v[1] - q.u[1] * q.v[0]];
         // (Faces are seen from both sides: their normal's sign does not matter.)
@@ -374,16 +580,60 @@ mod tests {
         assert!((q.origin[0] - 16.0).abs() < 1e-4, "on the east side: {:?}", q.origin);
         // Upside down (x 180): the top face at the bottom.
         let (origin, u, v, _) = face_frame("up", [0.0, 0.0, 0.0], [16.0, 8.0, 16.0]).unwrap();
-        let mut q = Quad { origin, u, v, texture: Arc::from("x"), uv: [0.0; 4], rotation: 0, tinted: false };
+        let mut q = Quad { origin, u, v, texture: Arc::from("x"), st: [[0.0; 2]; 3], triangle: false, tinted: false };
         turn_state(&mut q, 180, 0);
         assert!((q.origin[1] - 8.0).abs() < 1e-4, "{:?}", q.origin);
+    }
+
+    /// An OBJ model as Conquest Reforged's: its MTL beside it, a material
+    /// naming a variable of the model, OBJ's texture flipped; a flat
+    /// rectangle stays one face, a bent one becomes two triangles, and the
+    /// state turns them.
+    #[test]
+    fn obj_models_are_read_with_their_materials() {
+        let obj = "mtllib plate.mtl\nv 0 0.5 0\nv 1.5 0.5 0\nv 1.5 0.5 1\nv 0 0.5 1\nv 0 0 0\nv 1 0 0\nv 1 1 1\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl m\nf 1/1 2/2 3/3 4/4\nf 5/1/1 6/2/1 7/3/1 8/4/1\n";
+        let mtl = "newmtl m\nKd 1 1 1\nmap_Kd #needles\n";
+        let model = r##"{"loader":"porting_lib:obj","model":"mod:models/block/obj/plate.obj","flip_v":true,"textures":{"needles":"mod:block/needles"}}"##;
+        let state = r##"{"variants":{"facing=east":{"model":"mod:block/plate"},"facing=south":{"model":"mod:block/plate","y":90}}}"##;
+        let zip = crate::tests::stored_zip(&[
+            ("assets/mod/models/block/obj/plate.obj", obj.as_bytes().to_vec()),
+            ("assets/mod/models/block/obj/plate.mtl", mtl.as_bytes().to_vec()),
+            ("assets/mod/models/block/plate.json", model.as_bytes().to_vec()),
+            ("assets/mod/blockstates/plate.json", state.as_bytes().to_vec()),
+        ]);
+        let lib = Library::of_archives(vec![massif_assets::zip::Archive::from_bytes(zip).unwrap()]);
+        let east = lib.quads("mod:plate", &[("facing", "east")]);
+        assert_eq!(east.len(), 3, "{east:?}");
+        assert!(east.iter().all(|q| &*q.texture == "mod:block/needles"));
+        let flat = &east[0];
+        assert!(!flat.triangle);
+        // Half a block past the east side, at mid height.
+        let xs: Vec<f32> = flat.corners().iter().map(|c| c[0]).collect();
+        assert!(xs.iter().any(|&x| (x - 1.5).abs() < 1e-5) && flat.corners().iter().all(|c| (c[1] - 0.5).abs() < 1e-5), "{:?}", flat.corners());
+        // The corner at OBJ's (1, 0) texture: (1, 1) once flipped.
+        let at = |q: &Quad, p: [f32; 3]| -> [f32; 2] {
+            let k = q.corners().iter().position(|c| (0..3).all(|i| (c[i] - p[i]).abs() < 1e-5)).unwrap();
+            match k {
+                0 => q.st[0],
+                1 => q.st[1],
+                2 => q.st[2],
+                _ => [q.st[1][0] + q.st[2][0] - q.st[0][0], q.st[1][1] + q.st[2][1] - q.st[0][1]],
+            }
+        };
+        assert_eq!(at(flat, [1.5, 0.5, 0.0]), [1.0, 1.0]);
+        assert_eq!(at(flat, [0.0, 0.5, 1.0]), [0.0, 0.0]);
+        assert!(east[1].triangle && east[2].triangle);
+        // Turned to the south: past the south side instead.
+        let south = lib.quads("mod:plate", &[("facing", "south")]);
+        let zs: Vec<f32> = south[0].corners().iter().map(|c| c[2]).collect();
+        assert!(zs.iter().any(|&z| (z - 1.5).abs() < 1e-5), "{zs:?}");
     }
 
     #[test]
     fn a_cross_is_two_planes_across_the_block() {
         let r = ElementRotation { origin: [8.0, 8.0, 8.0], axis: 1, angle: 45f32.to_radians(), rescale: true };
         let (origin, u, v, _) = face_frame("north", [0.8, 0.0, 8.0], [15.2, 16.0, 8.0]).unwrap();
-        let mut q = Quad { origin, u, v, texture: Arc::from("x"), uv: [0.0; 4], rotation: 0, tinted: true };
+        let mut q = Quad { origin, u, v, texture: Arc::from("x"), st: [[0.0; 2]; 3], triangle: false, tinted: true };
         r.apply(&mut q);
         let end = [q.origin[0] + q.u[0], q.origin[2] + q.u[2]];
         // From corner to corner of the block, diagonally (0.8 to 15.2, as

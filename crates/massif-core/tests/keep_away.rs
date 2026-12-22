@@ -50,6 +50,7 @@ fn structure(blocks: &[(i32, i32, i32, &str)]) -> Structure {
         source: Default::default(),
         recipe: None,
         ground: Vec::new(),
+        owner: None,
     }
 }
 

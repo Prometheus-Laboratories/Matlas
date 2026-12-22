@@ -5,7 +5,7 @@
 use crate::camera::{Camera, Light};
 use crate::sky::{Sky, SkyState};
 use crate::map_source::Extent;
-use crate::materials::{LAYER_BYTES, Layer, Materials, SIDE};
+use crate::materials::{FINE, LAYER_BYTES, Layer, Materials, SIDE};
 use crate::scene::GpuChunk;
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -17,6 +17,8 @@ use std::num::NonZeroU64;
 pub const IMAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Levels of detail of a texture layer: 16, 8, 4, 2 and 1 pixels across.
 pub(crate) const MIPS: u32 = 5;
+/// The levels of a fine layer, 64 pixels down to 1.
+const FINE_MIPS: u32 = 7;
 /// The frame's parameters and the tone mapping, shared by the shaders.
 const PARAMS: &str = concat!(include_str!("params.wgsl"), "\n", include_str!("tone.wgsl"));
 /// Levels the pyramid of heights may have (16: 2^15 chunks across).
@@ -279,6 +281,10 @@ pub struct Renderer {
     atlas: wgpu::Texture,
     atlas_view: wgpu::TextureView,
     atlas_layers: u32,
+    /// The fine layers of the models' larger textures (see
+    /// [`crate::materials::FINE`]).
+    fine: (wgpu::Texture, wgpu::TextureView),
+    fine_layers: u32,
     /// A pack's LabPBR maps, layer for layer with the atlas (one empty layer
     /// without a pack).
     normals: (wgpu::Texture, wgpu::TextureView),
@@ -393,6 +399,12 @@ impl Renderer {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 18,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("massif render"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
@@ -446,6 +458,8 @@ impl Renderer {
             atlas,
             atlas_view,
             atlas_layers: 1,
+            fine: Self::make_fine(device, 1),
+            fine_layers: 0,
             normals: Self::make_array(device, 1, wgpu::TextureFormat::Rgba8Unorm),
             speculars: Self::make_array(device, 1, wgpu::TextureFormat::Rgba8Unorm),
             pbr_layers: 0,
@@ -532,10 +546,18 @@ impl Renderer {
     }
 
     pub(crate) fn make_array(device: &wgpu::Device, layers: u32, format: wgpu::TextureFormat) -> (wgpu::Texture, wgpu::TextureView) {
+        Self::make_array_of(device, SIDE as u32, MIPS, layers, format)
+    }
+
+    fn make_fine(device: &wgpu::Device, layers: u32) -> (wgpu::Texture, wgpu::TextureView) {
+        Self::make_array_of(device, FINE as u32, FINE_MIPS, layers, wgpu::TextureFormat::Rgba8UnormSrgb)
+    }
+
+    fn make_array_of(device: &wgpu::Device, side: u32, mips: u32, layers: u32, format: wgpu::TextureFormat) -> (wgpu::Texture, wgpu::TextureView) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("massif render atlas"),
-            size: wgpu::Extent3d { width: SIDE as u32, height: SIDE as u32, depth_or_array_layers: layers.max(1) },
-            mip_level_count: MIPS,
+            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: layers.max(1) },
+            mip_level_count: mips,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
@@ -555,9 +577,13 @@ impl Renderer {
     /// One layer of an array and its smaller levels; `holes`: averaged by
     /// alpha (colours), else plainly (a pack's maps).
     pub(crate) fn write_into(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, rgba: &Layer, holes: bool) {
+        Self::write_levels(queue, texture, layer, rgba, SIDE, MIPS, holes);
+    }
+
+    fn write_levels(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, rgba: &[u8], side: usize, mips: u32, holes: bool) {
         let mut level = rgba.to_vec();
-        let mut side = SIDE;
-        for mip in 0..MIPS {
+        let mut side = side;
+        for mip in 0..mips {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture, mip_level: mip, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
                 &level,
@@ -645,6 +671,24 @@ impl Renderer {
             }
             self.pbr_layers = normals.len().min(room) as u32;
         }
+        // The models' larger textures.
+        let (all, _) = materials.fine_layers(usize::MAX);
+        if all as u32 > self.fine.0.size().depth_or_array_layers {
+            let most = self.device.limits().max_texture_array_layers;
+            let room = (all as u32).next_power_of_two().clamp(8, most.max(1));
+            self.fine = Self::make_fine(&self.device, room);
+            self.fine_layers = 0;
+            self.bind_group = None;
+        }
+        let (count, fine) = materials.fine_layers(self.fine_layers as usize);
+        let room = self.fine.0.size().depth_or_array_layers as usize;
+        for (k, layer) in fine.iter().enumerate() {
+            let at = self.fine_layers as usize + k;
+            if at < room {
+                Self::write_levels(&self.queue, &self.fine.0, at as u32, layer, FINE, FINE_MIPS, true);
+            }
+        }
+        self.fine_layers = count.min(room) as u32;
         self.materials_revision = revision;
         self.start_over();
     }
@@ -981,6 +1025,7 @@ impl Renderer {
                     wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::Sampler(self.sky.sampler()) },
                     wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(&self.normals.1) },
                     wgpu::BindGroupEntry { binding: 17, resource: wgpu::BindingResource::TextureView(&self.speculars.1) },
+                    wgpu::BindGroupEntry { binding: 18, resource: wgpu::BindingResource::TextureView(&self.fine.1) },
                 ],
             }));
         }

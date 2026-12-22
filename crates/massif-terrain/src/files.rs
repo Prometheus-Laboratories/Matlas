@@ -125,8 +125,8 @@ fn read_bake(path: &Path) -> std::io::Result<Image> {
 
 /// The level a baked image was made at (see [`read_bake`]), and its
 /// samples a side.
-pub fn baked_level(img: &Image) -> (u8, u32) {
-    ((img.height - img.width) as u8, img.width)
+pub fn baked_level(img: &Image) -> (i8, u32) {
+    ((img.height - img.width) as i8, img.width)
 }
 
 impl Env for DiskEnv {

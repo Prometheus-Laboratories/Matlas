@@ -49,12 +49,28 @@ const BLOCK_WORDS: [&str; 6] = ["fence", "wall", "path", "door", "bed", "torch"]
 /// back. `blocks` are those the map's structures set (see
 /// [`structure_blocks`]).
 pub fn keep_away_editor(ui: &mut Ui, keep: &mut Option<massif_core::keep_away::KeepAway>, reg: &Registry, blocks: &dyn Fn() -> Vec<String>, id: &str, toggle: bool) {
+    editor(ui, keep, reg, blocks, id, toggle, false);
+}
+
+/// The "Only nearby" settings, the inverse of "Keep away from…": the brush
+/// acts only within the distance of what is chosen, fading out over the
+/// soft edge beyond.
+pub fn only_near_editor(ui: &mut Ui, near: &mut Option<massif_core::keep_away::KeepAway>, reg: &Registry, blocks: &dyn Fn() -> Vec<String>, id: &str) {
+    editor(ui, near, reg, blocks, id, true, true);
+}
+
+fn editor(ui: &mut Ui, keep: &mut Option<massif_core::keep_away::KeepAway>, reg: &Registry, blocks: &dyn Fn() -> Vec<String>, id: &str, toggle: bool, nearby: bool) {
     use massif_core::keep_away::{KeepAway, Near};
     let pal = Palette::of(ui);
     if toggle {
         let mut on = keep.is_some();
-        if crate::widgets::checkbox(ui, &mut on, tr!("keep away from"))
-            .on_hover_text(tr!("Do nothing near these: a structure's fences or paths, water, a terrain or a layer."))
+        let (label, help) = if nearby {
+            (tr!("only nearby"), tr!("Act only near these: water, a terrain, a layer or a structure's blocks."))
+        } else {
+            (tr!("keep away from"), tr!("Do nothing near these: a structure's fences or paths, water, a terrain or a layer."))
+        };
+        if crate::widgets::checkbox(ui, &mut on, label)
+            .on_hover_text(help)
             .changed()
         {
             *keep = on.then(KeepAway::default);
@@ -155,19 +171,19 @@ pub fn keep_away_editor(ui: &mut Ui, keep: &mut Option<massif_core::keep_away::K
         if toggle {
             ui.add_space(20.0);
         }
-        crate::widgets::drag(ui, egui::DragValue::new(&mut k.distance).range(0.0..=most).speed(0.2).max_decimals(1).suffix(tr!(" blocks")))
-            .on_hover_text(tr!("Nothing within this distance: next to a fence is 1 block from it."));
-        ui.label(tr!("away"));
+        let help = if nearby { tr!("In full within this distance: next to the water is 1 block from it.") } else { tr!("Nothing within this distance: next to a fence is 1 block from it.") };
+        crate::widgets::drag(ui, egui::DragValue::new(&mut k.distance).range(0.0..=most).speed(0.2).max_decimals(1).suffix(tr!(" blocks"))).on_hover_text(help);
+        ui.label(if nearby { tr!("around") } else { tr!("away") });
     });
     ui.horizontal_wrapped(|ui| {
         if toggle {
             ui.add_space(20.0);
         }
         crate::widgets::drag(ui, egui::DragValue::new(&mut k.soft).range(0.0..=most).speed(0.2).max_decimals(1).suffix(tr!(" blocks")))
-            .on_hover_text(tr!("Beyond the distance, the brush comes back in full over this many blocks (0: at once)."));
+            .on_hover_text(if nearby { tr!("Beyond the distance, the brush fades out over this many blocks (0: at once).") } else { tr!("Beyond the distance, the brush comes back in full over this many blocks (0: at once).") });
         ui.label(tr!("soft edge"));
     });
     if k.near.is_empty() {
-        ui.add(egui::Label::new(RichText::new(tr!("Add what to keep away from")).size(11.5).color(pal.weak)).wrap());
+        ui.add(egui::Label::new(RichText::new(if nearby { tr!("Add what to stay near") } else { tr!("Add what to keep away from") }).size(11.5).color(pal.weak)).wrap());
     }
 }

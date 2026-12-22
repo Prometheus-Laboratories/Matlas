@@ -23,7 +23,7 @@
 //! in a hollow. Everything is in sequence or in deterministic parallel
 //! passes: the same input gives the same output, on any machine.
 
-use super::common::{DIST, NONE, coarser, down_avg, rand01, up_add, wnoise};
+use super::common::{DIST, NONE, coarser, down_avg, down_max, rand01, up_add, wnoise};
 use super::flow::{self, receivers};
 use super::stream::{refs, sediment_of, soft_mask};
 use super::{Strata, thermal_pass};
@@ -67,6 +67,18 @@ pub(super) struct P {
     /// Whether what settles under the base level stops at it (version 3):
     /// without, a river's whole load could pile on one sample of the sea.
     pub cap: bool,
+    /// Whether the levels finer than the simulated ones are let slide to
+    /// the talus angle once enlarged (version 4): the coarse change brought
+    /// there can leave a needle standing in a valley cut deep beside it.
+    pub settle_fine: bool,
+    /// Whether a coarse level takes the hardness of the hardest of the fine
+    /// samples it covers (version 6): a mesa whose cap is hard is hard
+    /// whole where it is a sample or two, rather than worn down as a hill.
+    pub hard_max: bool,
+    /// The finest level simulated is as fine as the smallest valleys'
+    /// width times this: 1 before version 6, a quarter in it, so that
+    /// gullies are cut into walls a few samples wide.
+    pub fineness: f32,
 }
 
 impl P {
@@ -89,7 +101,28 @@ impl P {
             base: ctx.params.f("base").max(ctx.space.sea_level),
             warp: 0.0,
             cap: false,
+            settle_fine: false,
+            hard_max: false,
+            fineness: 1.0,
         }
+    }
+
+    /// Version 6: version 4's, its coarse levels as hard as their hardest
+    /// sample and its finest simulated level four times finer.
+    pub fn of6(ctx: &Ctx) -> Self {
+        Self { hard_max: true, fineness: 0.25, ..Self::of4(ctx) }
+    }
+
+    /// Version 4: creep rounds only what is well under the erosion scale,
+    /// so ridges and summits stay sharp where version 3 wore them into
+    /// domes; the rivers cut, carry and lay as in version 3, its levels
+    /// warped, nothing laid above the base level, and the finest levels
+    /// let slide to the talus angle.
+    pub fn of4(ctx: &Ctx) -> Self {
+        let p = Self::of(ctx);
+        let down = ctx.params.f("downcutting").clamp(0.0, 1.0);
+        let soft = ctx.params.f("softness").clamp(0.0, 1.0);
+        Self { creep: (0.15 * p.width * (1.0 - down) * (0.5 + soft)).powi(2), warp: WARP, cap: true, settle_fine: true, ..p }
     }
 }
 
@@ -353,7 +386,7 @@ fn run_levels(p: &P, h0: &[f32], n: usize, sp0: f32, hard: Option<&[f32]>, rain:
     for l in 1..sizes.len() {
         let m = sizes[l - 1];
         hin.push(down_avg(&hin[l - 1], m));
-        hards.push(hards[l - 1].as_ref().map(|v| down_avg(v, m)));
+        hards.push(hards[l - 1].as_ref().map(|v| if p.hard_max { down_max(v, m) } else { down_avg(v, m) }));
         rains.push(rains[l - 1].as_ref().map(|v| down_avg(v, m)));
     }
     // The finest level simulated: as fine as the smallest valleys are
@@ -361,8 +394,21 @@ fn run_levels(p: &P, h0: &[f32], n: usize, sp0: f32, hard: Option<&[f32]>, rain:
     // never under [`FINEST_SIDE`] samples a side, so that rivers end two
     // or more samples wide rather than notches of one.
     let mut finest = 0;
-    while finest < 2 && finest + 1 < sizes.len() && sizes[finest + 1] >= FINEST_SIDE && sp0 * (2u32 << finest) as f32 <= p.width {
-        finest += 1;
+    if dt.is_some() {
+        // A refinement window (finer than the whole run): no level finer
+        // than the smallest valleys is simulated, however many that skips,
+        // and none at all when the whole run's grid is already that fine.
+        // On a level finer than the valleys' width each river is cut one
+        // sample wide, along the steepest of eight ways down the smooth
+        // enlarged relief: grooves of one block running straight across
+        // the slopes.
+        while finest < sizes.len() && sp0 * (2u32 << finest) as f32 <= p.width {
+            finest += 1;
+        }
+    } else {
+        while finest < 2 && finest + 1 < sizes.len() && sizes[finest + 1] >= FINEST_SIDE && sp0 * (2u32 << finest) as f32 <= p.width * p.fineness {
+            finest += 1;
+        }
     }
     if finest >= sizes.len() {
         let z = vec![0.0; n * n];
@@ -395,9 +441,27 @@ fn run_levels(p: &P, h0: &[f32], n: usize, sp0: f32, hard: Option<&[f32]>, rain:
         (worn, laid) = (up(&worn, None), up(&laid, None));
         // A coarse sample drains four fine ones.
         last = (up(&last.0, None).into_iter().map(|a| 4.0 * a).collect(), up(&last.1, None));
+        if p.settle_fine {
+            let sp = sp0 * (1u32 << l) as f32;
+            settle(&mut h, n, [p.talus * sp, p.talus * sp * DIST[0]], hards[l].as_deref());
+        }
     }
     Some(Run { h, area: last.0, qs: last.1, worn, laid })
 }
+
+/// A few passes of loose rock sliding over `h` (`n` a side) where it stands
+/// steeper than `drop` (straight and diagonal), so that nothing the
+/// enlarged change left stands as a needle.
+fn settle(h: &mut [f32], n: usize, drop: [f32; 2], hard: Option<&[f32]>) {
+    let (mut next, mut shed, mut total) = (vec![0.0; n * n], vec![0.0; n * n], vec![0.0; n * n]);
+    for _ in 0..SETTLE_PASSES {
+        thermal_pass(h, &mut next, &mut shed, &mut total, n, drop, 1.0, hard, &Strata::default());
+        h.copy_from_slice(&next);
+    }
+}
+
+/// Passes of [`settle`] on each level finer than the simulated ones.
+const SETTLE_PASSES: usize = 6;
 
 /// The node's outputs: height, flow, wear, deposition, sediment.
 fn outputs(r: Run, n: usize) -> Vec<Vec<f32>> {
@@ -420,13 +484,111 @@ pub(super) fn erosion3_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn
     erode(ctx, inputs, cancel, P { warp: WARP, cap: true, ..P::of(ctx) })
 }
 
+/// Version 4: the same as version 3, with less creep and the finest levels
+/// let slide ([`P::of4`]).
+pub(super) fn erosion4_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    erode(ctx, inputs, cancel, P::of4(ctx))
+}
+
+/// Version 6: as version 4, the water drawn together on flat ground. A
+/// gentle relief of the terrain's own (a tenth of the erosion scale high,
+/// six scales across, by place) is laid under the run and taken off its
+/// result: water on a plateau's flat top gathers into rills as on real
+/// ground, where it spread and wandered, and they cut gullies back into
+/// its rim. Cap rock hardens flat ground standing over the land around
+/// ([`caps`]), so that a mesa's top stays flat and its walls are cut back,
+/// where version 5 wore the whole mesa down as a hill. Its refinement is
+/// version 4's: the whole run's result has the relief taken off already.
+pub(super) fn erosion6_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    let src = inputs[0].expect("erosion has its input");
+    let scale = ctx.params.f("scale").max(1.0) as f64;
+    let rolls = crate::noise::Fbm::down_to(scale * 6.0, scale, 0.5, ctx.seed ^ 0x1a7e_5eed);
+    let amp = (0.1 * scale) as f32;
+    let w = src.rect.w as usize;
+    let lay: Vec<f32> = (0..src.rect.area())
+        .into_par_iter()
+        .map(|k| {
+            let (x, z) = ctx.world(src.rect.x + (k % w) as i32, src.rect.z + (k / w) as i32);
+            amp * rolls.at(x, z)
+        })
+        .collect();
+    let mut laid = src.clone();
+    for (v, l) in laid.data.iter_mut().zip(&lay) {
+        *v += l;
+    }
+    let mut given = inputs.to_vec();
+    given[0] = Some(&laid);
+    // The cap rock, with the hardness given where it is harder.
+    let caprock = ctx.params.f("caprock").clamp(0.0, 1.0);
+    let hard = (caprock > 0.0).then(|| {
+        let mut caps = caps(src.plane(0), w, ctx.spacing() as f32, scale as f32, caprock);
+        if let Some(g) = inputs.get(1).copied().flatten() {
+            for (c, &h) in caps.iter_mut().zip(g.plane(0)) {
+                *c = c.max(h);
+            }
+        }
+        Grid { lod: src.lod, rect: src.rect, planes: 1, data: caps }
+    });
+    if let Some(h) = &hard {
+        given[1] = Some(h);
+    }
+    let mut out = erode(ctx, &given, cancel, P::of6(ctx))?;
+    for (v, l) in out[0].iter_mut().zip(&lay) {
+        *v -= l;
+    }
+    Some(out)
+}
+
+/// How much each sample of `h` (`n` a side, `sp` blocks apart) stands as
+/// a cap rock, from 0 to `k`: flat ground (under 4°, none past 10°)
+/// standing over the land around it (half the erosion `scale` over the
+/// mean of eight scales around): the tops of mesas, buttes and plateaus,
+/// not plains nor the rounded tops of hills.
+fn caps(h: &[f32], n: usize, sp: f32, scale: f32, k: f32) -> Vec<f32> {
+    let mut sat = vec![0.0f64; (n + 1) * (n + 1)];
+    for z in 0..n {
+        let mut row = 0.0;
+        for x in 0..n {
+            row += h[z * n + x] as f64;
+            sat[(z + 1) * (n + 1) + x + 1] = sat[z * (n + 1) + x + 1] + row;
+        }
+    }
+    let r = ((8.0 * scale / sp) as usize).clamp(2, n / 2);
+    let smooth = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (i % n, i / n);
+            let at = |x: usize, z: usize| h[z.min(n - 1) * n + x.min(n - 1)];
+            let dx = (at(x + 1, z) - at(x.saturating_sub(1), z)) / (2.0 * sp);
+            let dz = (at(x, z + 1) - at(x, z.saturating_sub(1))) / (2.0 * sp);
+            let slope = dx.hypot(dz).atan().to_degrees();
+            let (x0, x1, z0, z1) = (x.saturating_sub(r), (x + r + 1).min(n), z.saturating_sub(r), (z + r + 1).min(n));
+            let sum = sat[z1 * (n + 1) + x1] - sat[z0 * (n + 1) + x1] - sat[z1 * (n + 1) + x0] + sat[z0 * (n + 1) + x0];
+            let mean = (sum / ((x1 - x0) * (z1 - z0)) as f64) as f32;
+            k * smooth((10.0 - slope) / 6.0) * smooth((h[i] - mean) / (0.5 * scale))
+        })
+        .collect()
+}
+
+/// Version 4 refined over a window, as [`erosion3_refine`].
+pub(super) fn erosion4_refine(ctx: &Ctx, inputs: &[Option<&Grid>], coarse: &[Grid], coarse_lod: i8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    refine(ctx, inputs, coarse, coarse_lod, cancel, P::of4(ctx))
+}
+
 /// Version 3 at a level finer than the simulations', over a window: the
 /// whole run's result brought there (`coarse`) eroded further on the
 /// levels finer than the simulations', each step as long as the whole
 /// run's, so that valleys narrower than its samples are cut. The masks
 /// stay the whole run's, the same across windows.
-pub(super) fn erosion3_refine(ctx: &Ctx, inputs: &[Option<&Grid>], coarse: &[Grid], coarse_lod: u8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
-    let p = P { warp: WARP, cap: true, ..P::of(ctx) };
+pub(super) fn erosion3_refine(ctx: &Ctx, inputs: &[Option<&Grid>], coarse: &[Grid], coarse_lod: i8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    refine(ctx, inputs, coarse, coarse_lod, cancel, P { warp: WARP, cap: true, ..P::of(ctx) })
+}
+
+fn refine(ctx: &Ctx, inputs: &[Option<&Grid>], coarse: &[Grid], coarse_lod: i8, cancel: &(dyn Fn() -> bool + Sync), p: P) -> Option<Vec<Vec<f32>>> {
     let n = ctx.rect.w as usize;
     let plane = |i: usize| inputs.get(i).copied().flatten().map(|g| g.plane(0));
     let finer = coarse_lod.saturating_sub(ctx.lod) as usize;

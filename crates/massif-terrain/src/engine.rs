@@ -118,7 +118,7 @@ pub struct Counters {
     /// How many times each simulation (by node name and level) asked
     /// whether to stop the last time it ran,
     /// and how many microseconds it took.
-    polls: Mutex<HashMap<(String, u8), (u64, u64)>>,
+    polls: Mutex<HashMap<(String, i8), (u64, u64)>>,
 }
 
 impl Counters {
@@ -185,17 +185,17 @@ impl Meter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     /// A tile of an output.
-    Tile { hash: u64, port: u8, lod: u8, x: i32, z: i32 },
+    Tile { hash: u64, port: u8, lod: i8, x: i32, z: i32 },
     /// A simulation's output over the whole terrain at its level (the
     /// change it made, for the outputs it carries).
-    Whole { hash: u64, port: u8, lod: u8 },
+    Whole { hash: u64, port: u8, lod: i8 },
     /// Figures over a whole output.
-    Stats { hash: u64, port: u8, lod: u8 },
+    Stats { hash: u64, port: u8, lod: i8 },
     /// Geometry a node made, whole.
     Geo { hash: u64, port: u8 },
     /// A simulation's refinement over window `(x, z)` (see [`windows`]) of
     /// level `lod`.
-    Window { hash: u64, port: u8, lod: u8, x: u32, z: u32 },
+    Window { hash: u64, port: u8, lod: i8, x: u32, z: u32 },
     /// A brick of a volume, by its west, bottom, north block.
     Brick { hash: u64, port: u8, x: i32, y: i32, z: i32 },
 }
@@ -250,6 +250,11 @@ impl Cache {
             self.order.remove(&last);
         }
         self.order.insert(self.tick, key);
+        self.trim();
+    }
+
+    /// Lets entries go until the cache is within its budget.
+    fn trim(&mut self) {
         if self.bytes <= self.budget {
             return;
         }
@@ -280,17 +285,17 @@ impl Cache {
 }
 
 /// A tile of a node's output: node, output, level, place.
-type At = (usize, u8, u8, i32, i32);
+type At = (usize, u8, i8, i32, i32);
 
 /// Where a local kernel read each input: level and samples.
-type Reads = Vec<Option<(u8, Rect)>>;
+type Reads = Vec<Option<(i8, Rect)>>;
 
 /// What a tile of a node reads of something feeding it: whose output, at
 /// what level, which samples.
 #[derive(Debug, Clone, Copy)]
 struct Feed {
     src: (usize, u8),
-    lod: u8,
+    lod: i8,
     rect: Rect,
 }
 
@@ -338,6 +343,21 @@ impl Engine {
         *c = Cache { budget, ..Default::default() };
     }
 
+    /// Sets the memory the cache may hold, in bytes, letting entries go at
+    /// once if it holds more; gives the budget it had.
+    pub fn set_cache_budget(&self, bytes: usize) -> usize {
+        let mut c = self.cache.lock().expect("lock");
+        let was = c.budget;
+        c.budget = bytes;
+        c.trim();
+        was
+    }
+
+    /// The memory the cache may hold, in bytes.
+    pub fn cache_budget(&self) -> usize {
+        self.cache.lock().expect("lock").budget
+    }
+
     /// Bytes the cache holds.
     pub fn cache_bytes(&self) -> usize {
         self.cache.lock().expect("lock").bytes
@@ -353,7 +373,7 @@ impl Engine {
 
     /// The samples of `rect` at `lod` of output `out` (node and output, as
     /// [`Compiled::source`] or [`Compiled::output`] give them).
-    pub fn region(&self, c: &Compiled, out: (usize, u8), lod: u8, rect: Rect, cancel: Cancel) -> Result<Grid, EvalError> {
+    pub fn region(&self, c: &Compiled, out: (usize, u8), lod: i8, rect: Rect, cancel: Cancel) -> Result<Grid, EvalError> {
         let keys = rect.tiles();
         let tiles = self.tiles(c, out, lod, &keys, cancel)?;
         let mut grid = Grid::new(lod, rect, vec![0.0; rect.area() * c.kind(resolve(c, out)).planes()]);
@@ -364,7 +384,7 @@ impl Engine {
     }
 
     /// The whole terrain at `lod` of output `out`.
-    pub fn whole(&self, c: &Compiled, out: (usize, u8), lod: u8, cancel: Cancel) -> Result<Grid, EvalError> {
+    pub fn whole(&self, c: &Compiled, out: (usize, u8), lod: i8, cancel: Cancel) -> Result<Grid, EvalError> {
         self.region(c, out, lod, c.space.whole(lod), cancel)
     }
 
@@ -372,7 +392,7 @@ impl Engine {
     /// level with at most `max` samples a side and writes it to `path`
     /// ([`crate::files::write_bake`]), for an `input.baked` node to read
     /// back. The level it was made at.
-    pub fn bake(&self, c: &Compiled, out: (usize, u8), max: u32, path: &std::path::Path, cancel: Cancel) -> Result<u8, String> {
+    pub fn bake(&self, c: &Compiled, out: (usize, u8), max: u32, path: &std::path::Path, cancel: Cancel) -> Result<i8, String> {
         let lod = c.space.lod_for(max);
         let grid = self.whole(c, out, lod, cancel).map_err(|e| e.to_string())?;
         crate::files::write_bake(path, &grid).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -380,7 +400,7 @@ impl Engine {
     }
 
     /// Tiles `keys` of output `out` at `lod`, their samples on the CPU.
-    pub fn tiles(&self, c: &Compiled, out: (usize, u8), lod: u8, keys: &[(i32, i32)], cancel: Cancel) -> Result<Vec<Arc<TileData>>, EvalError> {
+    pub fn tiles(&self, c: &Compiled, out: (usize, u8), lod: i8, keys: &[(i32, i32)], cancel: Cancel) -> Result<Vec<Arc<TileData>>, EvalError> {
         let tiles = self.evaluate(c, out, lod, keys, cancel)?;
         self.to_cpu(&tiles.iter().map(|t| &**t).collect::<Vec<_>>());
         Ok(tiles)
@@ -389,7 +409,7 @@ impl Engine {
     /// Tiles `keys` of output `out` at `lod`, their samples on the graphics
     /// card ([`TileData::gpu_buffer`]); on the CPU when the engine has no
     /// card.
-    pub fn gpu_tiles(&self, c: &Compiled, out: (usize, u8), lod: u8, keys: &[(i32, i32)], cancel: Cancel) -> Result<Vec<Arc<TileData>>, EvalError> {
+    pub fn gpu_tiles(&self, c: &Compiled, out: (usize, u8), lod: i8, keys: &[(i32, i32)], cancel: Cancel) -> Result<Vec<Arc<TileData>>, EvalError> {
         let tiles = self.evaluate(c, out, lod, keys, cancel)?;
         let refs: Vec<&TileData> = tiles.iter().map(|t| &**t).collect();
         match &self.gpu {
@@ -400,18 +420,18 @@ impl Engine {
     }
 
     /// Plans and makes tiles `keys` of `out` at `lod`, wherever they are made.
-    fn evaluate(&self, c: &Compiled, out: (usize, u8), lod: u8, keys: &[(i32, i32)], cancel: Cancel) -> Result<Vec<Arc<TileData>>, EvalError> {
+    fn evaluate(&self, c: &Compiled, out: (usize, u8), lod: i8, keys: &[(i32, i32)], cancel: Cancel) -> Result<Vec<Arc<TileData>>, EvalError> {
         Ok(self.evaluate_many(c, &[out], lod, keys, cancel, None)?.pop().expect("one output asked"))
     }
 
     /// Tiles `keys` at `lod` of several outputs, planned together: what
     /// they share upstream is made once, whatever the cache keeps.
-    pub fn regions(&self, c: &Compiled, outs: &[(usize, u8)], lod: u8, rect: Rect, cancel: Cancel) -> Result<Vec<Grid>, EvalError> {
+    pub fn regions(&self, c: &Compiled, outs: &[(usize, u8)], lod: i8, rect: Rect, cancel: Cancel) -> Result<Vec<Grid>, EvalError> {
         self.regions_metered(c, outs, lod, rect, cancel, None)
     }
 
     /// [`Engine::regions`], saying how far it is on `meter`.
-    pub fn regions_metered(&self, c: &Compiled, outs: &[(usize, u8)], lod: u8, rect: Rect, cancel: Cancel, meter: Option<&Arc<Meter>>) -> Result<Vec<Grid>, EvalError> {
+    pub fn regions_metered(&self, c: &Compiled, outs: &[(usize, u8)], lod: i8, rect: Rect, cancel: Cancel, meter: Option<&Arc<Meter>>) -> Result<Vec<Grid>, EvalError> {
         let keys = rect.tiles();
         *self.meter.lock().expect("lock") = meter.cloned();
         let all = self.evaluate_many(c, outs, lod, &keys, cancel, meter.map(|m| &**m));
@@ -431,7 +451,7 @@ impl Engine {
 
     /// Plans and makes tiles `keys` at `lod` of each of `outs`, wherever
     /// they are made.
-    fn evaluate_many(&self, c: &Compiled, outs: &[(usize, u8)], lod: u8, keys: &[(i32, i32)], cancel: Cancel, meter: Option<&Meter>) -> Result<Vec<Vec<Arc<TileData>>>, EvalError> {
+    fn evaluate_many(&self, c: &Compiled, outs: &[(usize, u8)], lod: i8, keys: &[(i32, i32)], cancel: Cancel, meter: Option<&Meter>) -> Result<Vec<Vec<Arc<TileData>>>, EvalError> {
         // What each output really is: an output node gives what feeds it.
         let mut roots = Vec::with_capacity(outs.len());
         for &out in outs {
@@ -450,8 +470,8 @@ impl Engine {
         let Some(root) = roots.iter().map(|r| r.0).max() else { return Ok(Vec::new()) };
 
         // Plan: what each node must make, walking back from the root.
-        let mut need: Vec<BTreeSet<(u8, i32, i32)>> = vec![BTreeSet::new(); root + 1];
-        let mut todo: Vec<Vec<(u8, i32, i32)>> = vec![Vec::new(); root + 1];
+        let mut need: Vec<BTreeSet<(i8, i32, i32)>> = vec![BTreeSet::new(); root + 1];
+        let mut todo: Vec<Vec<(i8, i32, i32)>> = vec![Vec::new(); root + 1];
         let mut have: HashMap<At, Arc<TileData>> = HashMap::new();
         for &(r, _) in &roots {
             need[r].extend(keys.iter().map(|&(x, z)| (lod, x, z)));
@@ -499,7 +519,7 @@ impl Engine {
                         if !matches!(node.spec.kernel, Kernel::Global { .. }) {
                             return t.len() as u64 * self.counters.tile_cost(&node.id);
                         }
-                        let runs: BTreeSet<u8> = t.iter().map(|k| k.0.max(c.sim_lod())).collect();
+                        let runs: BTreeSet<i8> = t.iter().map(|k| k.0.max(c.sim_lod())).collect();
                         let sims: u64 = runs
                             .into_iter()
                             .filter(|&run| self.get(&Key::Whole { hash: node.hash, port: 0, lod: run }).is_none())
@@ -561,7 +581,7 @@ impl Engine {
     }
 
     /// All of a node's outputs at a tile, when the cache has them.
-    fn cached(&self, c: &Compiled, n: usize, lod: u8, x: i32, z: i32) -> Option<Vec<Arc<TileData>>> {
+    fn cached(&self, c: &Compiled, n: usize, lod: i8, x: i32, z: i32) -> Option<Vec<Arc<TileData>>> {
         let node = &c.nodes[n];
         let mut cache = self.cache.lock().expect("lock");
         (0..node.spec.outputs.len())
@@ -573,7 +593,7 @@ impl Engine {
     }
 
     /// Makes `tiles` of node `n`, what feeds them in `have`.
-    fn make(&self, c: &Compiled, n: usize, tiles: &[(u8, i32, i32)], have: &HashMap<At, Arc<TileData>>, cancel: Cancel) -> Result<Vec<Vec<Arc<TileData>>>, EvalError> {
+    fn make(&self, c: &Compiled, n: usize, tiles: &[(i8, i32, i32)], have: &HashMap<At, Arc<TileData>>, cancel: Cancel) -> Result<Vec<Vec<Arc<TileData>>>, EvalError> {
         let node = &c.nodes[n];
         let geos = self.geos(c, n, cancel)?;
         let area = (TILE * TILE) as usize;
@@ -582,7 +602,7 @@ impl Engine {
         let ninputs = node.inputs.len();
         // A tile fed at its own place: point kernels' inputs and driving fields.
         // (Geometry is no tile: kernels read it through `Ctx::geo`.)
-        let same = |src: Option<(usize, u8)>, l: u8, x: i32, z: i32| src.filter(|&s| c.kind(s).is_raster()).map(|(s, p)| &have[&(s, p, l, x, z)]);
+        let same = |src: Option<(usize, u8)>, l: i8, x: i32, z: i32| src.filter(|&s| c.kind(s).is_raster()).map(|(s, p)| &have[&(s, p, l, x, z)]);
         let driving = |i: usize| node.driven.get(i).copied().flatten();
         let done = |outs: Vec<Vec<f32>>| outs.into_iter().map(|o| Arc::new(TileData::cpu(o))).collect::<Vec<_>>();
         match node.spec.kernel {
@@ -645,7 +665,7 @@ impl Engine {
                     false => Vec::new(),
                 };
                 self.feeds_to_cpu(c, n, tiles, have);
-                let regions = |l: u8, x: i32, z: i32| -> (Reads, Vec<Option<Grid>>) {
+                let regions = |l: i8, x: i32, z: i32| -> (Reads, Vec<Option<Grid>>) {
                     let fs = feeds(c, n, l, x, z);
                     let reads = fs[..ninputs].iter().map(|f| f.map(|f| (f.lod, f.rect))).collect();
                     let grids = fs[..ninputs].iter().map(|f| f.map(|f| assemble(have, f.src, f.lod, f.rect))).collect();
@@ -693,10 +713,10 @@ impl Engine {
                     })
                     .collect()
             }
-            Kernel::Global { .. } if node.spec.refine.is_some() && tiles.iter().all(|t| t.0 < c.sim_lod()) => {
+            Kernel::Global { .. } if tiles.iter().all(|t| t.0 < c.sim_lod()) && node.spec.refines_at(&node.params, Space::spacing(c.sim_lod())) => {
                 // Finer than the simulation: refined window by window,
                 // the windows each tile overlaps blended.
-                let mut need: BTreeSet<(u8, u32, u32)> = BTreeSet::new();
+                let mut need: BTreeSet<(i8, u32, u32)> = BTreeSet::new();
                 for &(l, x, z) in tiles {
                     let r = Rect::tile(x, z);
                     let n = c.space.whole(l).w;
@@ -706,7 +726,7 @@ impl Engine {
                         }
                     }
                 }
-                let mut made: HashMap<(u8, u32, u32), Vec<Arc<Grid>>> = HashMap::new();
+                let mut made: HashMap<(i8, u32, u32), Vec<Arc<Grid>>> = HashMap::new();
                 for (l, wx, wz) in need {
                     made.insert((l, wx, wz), self.window(c, n, l, wx, wz, cancel)?);
                 }
@@ -747,8 +767,8 @@ impl Engine {
                     .collect()
             }
             Kernel::Global { carry, .. } => {
-                let lods: BTreeSet<u8> = tiles.iter().map(|t| t.0).collect();
-                let mut wholes: HashMap<u8, Vec<Arc<Grid>>> = HashMap::new();
+                let lods: BTreeSet<i8> = tiles.iter().map(|t| t.0).collect();
+                let mut wholes: HashMap<i8, Vec<Arc<Grid>>> = HashMap::new();
                 for l in lods {
                     wholes.insert(l, self.global(c, n, l.max(c.sim_lod()), cancel)?);
                 }
@@ -795,7 +815,23 @@ impl Engine {
                     .collect()
             }
             Kernel::Output => unreachable!("outputs are not made"),
-            Kernel::Geometry { .. } | Kernel::Volume { .. } => unreachable!("not made by tiles"),
+            Kernel::Geometry { .. } => {
+                // A geometry node's raster outputs, from its geometry.
+                let Some(rasterize) = node.spec.rasterize else { unreachable!("not made by tiles") };
+                let own: Vec<Arc<Geo>> = (0..node.spec.outputs.len()).take_while(|&p| node.spec.outputs[p].kind.is_geometry()).map(|p| self.geometry(c, (n, p as u8), cancel)).collect::<Result<_, _>>()?;
+                tiles
+                    .par_iter()
+                    .map(|&(l, x, z)| {
+                        if cancel() {
+                            return Err(EvalError::Cancelled);
+                        }
+                        let mut outs = fresh();
+                        rasterize(&ctx_of(c, &geos, n, l, Rect::tile(x, z), &[], &[]), &own, &mut outs);
+                        Ok(done(outs))
+                    })
+                    .collect()
+            }
+            Kernel::Volume { .. } => unreachable!("not made by tiles"),
         }
     }
 
@@ -843,7 +879,8 @@ impl Engine {
         let geos = self.geos(c, n, cancel)?;
         // The columns under the brick, in samples of level 0 from the
         // terrain's corner.
-        let under = Rect::new(x - c.space.x0 - halo as i32, z - c.space.z0 - halo as i32, BRICK as u32 + 2 * halo, BRICK as u32 + 2 * halo).intersect(&c.space.whole(0));
+        let h = halo as i32;
+        let under = c.space.samples_under(x - h, z - h, x + BRICK + h, z + BRICK + h).intersect(&c.space.whole(0));
         let mut rasters: Vec<Option<Grid>> = Vec::with_capacity(node.inputs.len());
         let mut volumes: Vec<Option<Arc<Brick>>> = Vec::with_capacity(node.inputs.len());
         for i in &node.inputs {
@@ -894,7 +931,8 @@ impl Engine {
         let started = std::time::Instant::now();
         let made = cpu(&ctx_of(c, &geos, n, run, whole, &[], &[]), &refs, cancel).map_err(|why| if cancel() { EvalError::Cancelled } else { EvalError::Broken { node: node.id.clone(), why } })?;
         self.counters.add(&node.id, 1, started.elapsed().as_secs_f64() * 1000.0);
-        if made.len() != node.spec.outputs.len() || made.iter().zip(node.spec.outputs).any(|(g, o)| g.kind() != o.kind) {
+        let geometric = node.spec.outputs.iter().take_while(|o| o.kind.is_geometry()).count();
+        if made.len() != geometric || made.iter().zip(node.spec.outputs).any(|(g, o)| g.kind() != o.kind) {
             return Err(EvalError::Broken { node: node.id.clone(), why: "its kernel gave other types than its outputs".to_owned() });
         }
         let made: Vec<Arc<Geo>> = made.into_iter().map(Arc::new).collect();
@@ -907,7 +945,7 @@ impl Engine {
     /// A simulation over the whole terrain at level `run`: for each output,
     /// the change it made to the input it carries (or its value). On the
     /// graphics card when the node can and the card takes it.
-    fn global(&self, c: &Compiled, n: usize, run: u8, cancel: Cancel) -> Result<Vec<Arc<Grid>>, EvalError> {
+    fn global(&self, c: &Compiled, n: usize, run: i8, cancel: Cancel) -> Result<Vec<Arc<Grid>>, EvalError> {
         let node = &c.nodes[n];
         let Kernel::Global { cpu, gpu, carry } = node.spec.kernel else { unreachable!("only simulations run whole") };
         let keys: Vec<Key> = (0..node.spec.outputs.len()).map(|p| Key::Whole { hash: node.hash, port: p as u8, lod: run }).collect();
@@ -1000,7 +1038,7 @@ impl Engine {
     /// Node `n`'s refinement over window `(wx, wz)` of level `l` (finer
     /// than the simulations'): its inputs read over the window, its whole
     /// result brought there, then its [`crate::kernel::RefineFn`].
-    fn window(&self, c: &Compiled, n: usize, l: u8, wx: u32, wz: u32, cancel: Cancel) -> Result<Vec<Arc<Grid>>, EvalError> {
+    fn window(&self, c: &Compiled, n: usize, l: i8, wx: u32, wz: u32, cancel: Cancel) -> Result<Vec<Arc<Grid>>, EvalError> {
         let node = &c.nodes[n];
         let Kernel::Global { carry, .. } = node.spec.kernel else { unreachable!("only simulations refine") };
         let refine = node.spec.refine.expect("a refining simulation");
@@ -1026,7 +1064,7 @@ impl Engine {
         // each, not the windows around too.
         let read = |src: (usize, u8)| -> Result<Grid, EvalError> {
             let from = &c.nodes[src.0];
-            if from.spec.refine.is_some() && from.broken.is_none() && matches!(from.spec.kernel, Kernel::Global { .. }) {
+            if from.broken.is_none() && from.spec.refines_at(&from.params, Space::spacing(run)) {
                 Ok((*self.window(c, src.0, l, wx, wz, cancel)?[src.1 as usize]).clone())
             } else {
                 self.region(c, src, l, rect, cancel)
@@ -1060,6 +1098,11 @@ impl Engine {
         let ctx = ctx_of(c, &geos, n, l, rect, &driven, &[]);
         let ins: Vec<Option<&Grid>> = inputs.iter().map(Option::as_ref).collect();
         let outs = refine(&ctx, &ins, &coarse, run, cancel).ok_or(EvalError::Cancelled)?;
+        // MASSIF_TRACE_WINDOWS: each window made, to see that none is made
+        // twice (apply_perf_tests).
+        if std::env::var_os("MASSIF_TRACE_WINDOWS").is_some() {
+            eprintln!("window {} l{l} ({wx},{wz}) {:.0} ms, cache {} MB", node.id, started.elapsed().as_secs_f64() * 1000.0, self.cache_bytes() >> 20);
+        }
         self.counters.add(&node.id, 1, started.elapsed().as_secs_f64() * 1000.0);
         let grids: Vec<Arc<Grid>> = outs.into_iter().map(|o| Arc::new(Grid::new(l, rect, o))).collect();
         for (k, g) in keys.into_iter().zip(&grids) {
@@ -1083,7 +1126,7 @@ impl Engine {
     }
 
     /// Brings to the CPU every tile feeding `tiles` of node `n`.
-    fn feeds_to_cpu(&self, c: &Compiled, n: usize, tiles: &[(u8, i32, i32)], have: &HashMap<At, Arc<TileData>>) {
+    fn feeds_to_cpu(&self, c: &Compiled, n: usize, tiles: &[(i8, i32, i32)], have: &HashMap<At, Arc<TileData>>) {
         let mut wanted: Vec<&TileData> = Vec::new();
         for &(l, x, z) in tiles {
             for f in feeds(c, n, l, x, z).into_iter().flatten() {
@@ -1123,7 +1166,7 @@ impl Engine {
 /// What tile `(x, z)` at `l` of node `n` reads: one entry per input, then
 /// one per setting (the field driving it), `None` where nothing is read
 /// tile by tile (what is unconnected, and what a simulation reads whole).
-fn feeds(c: &Compiled, n: usize, l: u8, x: i32, z: i32) -> Vec<Option<Feed>> {
+fn feeds(c: &Compiled, n: usize, l: i8, x: i32, z: i32) -> Vec<Option<Feed>> {
     let node = &c.nodes[n];
     let tile = Rect::tile(x, z);
     // Geometry is read whole (see `Engine::geometry`), never by tiles.
@@ -1162,7 +1205,7 @@ fn feeds(c: &Compiled, n: usize, l: u8, x: i32, z: i32) -> Vec<Option<Feed>> {
 /// a terrain `size` blocks wide, from its middle) sends the samples `rect`
 /// of level `from`: the box of its corners, with one more sample on each
 /// side for interpolating.
-fn mapped(rect: Rect, from: u8, to: u8, m: &[f64; 6], size: f64) -> Rect {
+fn mapped(rect: Rect, from: i8, to: i8, m: &[f64; 6], size: f64) -> Rect {
     let (s, t) = (Space::spacing(from), Space::spacing(to));
     let (x0, z0, x1, z1) = (rect.x as f64 * s, rect.z as f64 * s, rect.x1() as f64 * s, rect.z1() as f64 * s);
     let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
@@ -1180,7 +1223,7 @@ fn mapped(rect: Rect, from: u8, to: u8, m: &[f64; 6], size: f64) -> Rect {
 }
 
 /// The context of node `n`'s kernel, with the geometry feeding it.
-fn ctx_of<'a>(c: &'a Compiled, geos: &'a [Option<Arc<Geo>>], n: usize, lod: u8, rect: Rect, driven: &'a [Option<&'a [f32]>], reads: &'a [Option<(u8, Rect)>]) -> crate::kernel::Ctx<'a> {
+fn ctx_of<'a>(c: &'a Compiled, geos: &'a [Option<Arc<Geo>>], n: usize, lod: i8, rect: Rect, driven: &'a [Option<&'a [f32]>], reads: &'a [Option<(i8, Rect)>]) -> crate::kernel::Ctx<'a> {
     let mut ctx = c.ctx(n, lod, rect, driven, reads);
     ctx.geos = geos;
     ctx
@@ -1269,7 +1312,7 @@ fn copy_into(grid: &mut Grid, from: Rect, data: &[f32]) {
 }
 
 /// The samples of `rect` at `lod` of an output, from its tiles in `have`.
-fn assemble(have: &HashMap<At, Arc<TileData>>, (s, p): (usize, u8), lod: u8, rect: Rect) -> Grid {
+fn assemble(have: &HashMap<At, Arc<TileData>>, (s, p): (usize, u8), lod: i8, rect: Rect) -> Grid {
     let tiles = rect.tiles();
     let planes = tiles.first().map_or(1, |&(tx, tz)| have[&(s, p, lod, tx, tz)].planes.max(1));
     let mut grid = Grid::new(lod, rect, vec![0.0; rect.area() * planes]);
@@ -1281,7 +1324,7 @@ fn assemble(have: &HashMap<At, Arc<TileData>>, (s, p): (usize, u8), lod: u8, rec
 }
 
 /// An output node's place in a request: what feeds it.
-fn resolve(c: &Compiled, out: (usize, u8)) -> (usize, u8) {
+pub fn resolve(c: &Compiled, out: (usize, u8)) -> (usize, u8) {
     let node = &c.nodes[out.0];
     if node.spec.is_output()
         && let Some(src) = node.inputs.first().copied().flatten()
@@ -1308,5 +1351,22 @@ mod cache_tests {
         assert!(c.get(&Key::Whole { hash: 1, port: 0, lod: 2 }).is_some(), "the simulation stays");
         assert!(c.get(&Key::Window { hash: 2, port: 0, lod: 0, x: 0, z: 0 }).is_none(), "the oldest window went");
         assert!(c.get(&Key::Window { hash: 2, port: 0, lod: 0, x: 2, z: 0 }).is_some());
+    }
+
+    /// A budget set lower lets entries go at once; set back, it keeps what
+    /// was made.
+    #[test]
+    fn a_budget_set_lower_trims_at_once() {
+        let e = Engine::new(Settings { cache_mb: 1 });
+        let grid = || Entry::Whole(Arc::new(Grid::new(0, Rect::new(0, 0, 256, 256), vec![0.0; 65536])));
+        let was = e.set_cache_budget(4 << 20);
+        assert_eq!(was, 1 << 20);
+        for x in 0..3 {
+            e.put(Key::Window { hash: 2, port: 0, lod: 0, x, z: 0 }, grid());
+        }
+        assert_eq!(e.cache_bytes(), 3 << 18, "three windows of 256 KB kept under 4 MB");
+        e.set_cache_budget(300 << 10);
+        assert_eq!(e.cache_bytes(), 1 << 18, "one left under 300 KB");
+        assert_eq!(e.cache_budget(), 300 << 10);
     }
 }

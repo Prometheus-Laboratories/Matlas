@@ -148,6 +148,10 @@ pub struct Structure {
     /// it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ground: Vec<(i32, i32, f32)>,
+    /// The village's building or wall it is built from (see
+    /// [`crate::settlements`]): built again whenever that changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<crate::settlements::Item>,
 }
 
 /// Who placed a structure.
@@ -385,7 +389,7 @@ mod bytes {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn hut() -> Structure {
@@ -408,6 +412,7 @@ mod tests {
             source: StructureSource::User,
             recipe: None,
             ground: Vec::new(),
+            owner: None,
         };
         // A floor of planks 3 × 3 at y 64 across a section's edge, air
         // above it, a chest in the middle.

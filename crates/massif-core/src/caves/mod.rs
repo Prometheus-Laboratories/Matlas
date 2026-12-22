@@ -167,15 +167,29 @@ impl CaveDef {
 /// A box of blocks, `min..max` (max exclusive).
 pub type CaveBox = ([i32; 3], [i32; 3]);
 
-/// The boxes of the structures placed over tile `pos` of `dim`, which bring
-/// their own air: no water nor lava of a cave comes within a block of them
-/// and of the ragged edge they carve around them ([`STRUCTURE_MARGIN`]; a
-/// shell of rock stays), and no decoration of caves goes in them. The
-/// structures' engine (branch `structures`) gives them by
-/// `Dimension::structure_boxes`; until it lands, none.
+/// The boxes of the structures placed over tile `pos` of `dim`, or within
+/// [`STRUCTURE_MARGIN`] and a block of its edges, which bring their own
+/// air: no water nor lava of a cave comes within a block of them and of the
+/// ragged edge they carve around them (a shell of rock stays), and no
+/// decoration of caves goes in them. Sorted, so that the caves' cache key
+/// changes with them and only with them.
 pub fn kept_dry(dim: &crate::world::Dimension, pos: crate::coords::TilePos) -> Vec<CaveBox> {
-    let _ = (dim, pos);
-    Vec::new()
+    if dim.structures.is_empty() {
+        return Vec::new();
+    }
+    let reach = STRUCTURE_MARGIN + 1;
+    let (x0, z0) = pos.origin();
+    let (x1, z1) = (x0 + crate::coords::TILE_SIZE, z0 + crate::coords::TILE_SIZE);
+    let mut out: Vec<CaveBox> = Vec::new();
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let near = crate::coords::TilePos::new(pos.x + dx, pos.z + dz);
+            out.extend(dim.structure_boxes(near).into_iter().filter(|(a, b)| b[0] + reach > x0 && a[0] - reach < x1 && b[2] + reach > z0 && a[2] - reach < z1));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// How far around its pieces' boxes a structure carves its own air: the

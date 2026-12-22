@@ -73,7 +73,7 @@ impl std::fmt::Debug for GpuTile {
 /// by row, as [`Grid`] holds them.
 #[derive(Debug)]
 pub struct GpuGrid {
-    pub lod: u8,
+    pub lod: i8,
     pub rect: Rect,
     pub planes: usize,
     pub buffer: wgpu::Buffer,
@@ -216,7 +216,7 @@ impl Gpu {
     }
 
     /// A grid of `planes` planes over `rect` at `lod`, zeroed.
-    pub fn grid(&self, lod: u8, rect: Rect, planes: usize) -> GpuGrid {
+    pub fn grid(&self, lod: i8, rect: Rect, planes: usize) -> GpuGrid {
         GpuGrid { lod, rect, planes, buffer: self.buffer("terrain grid", rect.area() as u64 * planes as u64 * 4) }
     }
 

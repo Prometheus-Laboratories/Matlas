@@ -232,6 +232,97 @@ pub fn check(dim: &Dimension) -> WaterCheck {
     tiles.par_iter().map(|&p| check_tile(dim, p)).reduce(WaterCheck::default, WaterCheck::add)
 }
 
+/// What [`keep_dry`] found of a column the ground went down in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptDry {
+    /// The column was dry before (no water, or a level kept under its
+    /// ground), so it is dry still.
+    pub dry: bool,
+    /// Its level, which the ground went under, was dropped.
+    pub cleared: bool,
+}
+
+/// The rule every tool that moves the ground keeps to, so that sculpting
+/// never spills water onto land: column `i`, whose ground went from `was`
+/// down to `now`, stays dry if it was dry. A dry column often keeps a water
+/// level under its ground (a WorldPainter map one in every column, a
+/// generated map the sea's, a lake's shore the lake's): the ground lowered
+/// under it, that level is dropped rather than left standing over the
+/// land. Water already over the ground stays (a lake's bed dug deeper).
+#[inline]
+pub fn keep_dry(fluid: &mut crate::plane::Plane<i16>, i: usize, was: f32, now: f32) -> KeptDry {
+    use crate::tile::NO_FLUID;
+    let water = fluid.get(i);
+    // Water over the layers under its waterline is water (Flood's).
+    if crate::ops::under_water(was, water, true) {
+        return KeptDry { dry: false, cleared: false };
+    }
+    let cleared = crate::ops::under_water(now, water, true);
+    if cleared {
+        fluid.set(i, NO_FLUID);
+    }
+    KeptDry { dry: true, cleared }
+}
+
+/// The dry columns `banks` of the ground level, lowered by a tool, brought
+/// back up to the level of the water beside them where they went under it:
+/// water never stands beside lower dry land, where the game would run it
+/// out of its bed. With [`keep_dry`], the rule of the sculpting tools.
+///
+/// The sea is the exception: land lowered under the sea's level beside it
+/// takes the sea's water, and so does the land lowered with it under that
+/// level that it reaches, so that digging into the sea deepens and widens
+/// it rather than leaving a dry pit walled by banks at its level.
+pub fn hold_banks(edit: &mut crate::history::Edit, banks: &[(i32, i32)]) {
+    use crate::compose::block_top;
+    use crate::tile::NO_FLUID;
+    if edit.level_index() != 0 {
+        return;
+    }
+    let wet = |edit: &crate::history::Edit, x: i32, z: i32| -> Option<i16> {
+        let t = edit.view(TilePos::containing(x, z))?;
+        let j = local_index(x, z);
+        let f = t.fluid.get(j);
+        (t.present(j) && crate::ops::under_water(t.top.get(j), f, true)).then_some(f)
+    };
+    let top_at = |edit: &crate::history::Edit, x: i32, z: i32| edit.view(TilePos::containing(x, z)).map(|t| t.top.get(local_index(x, z)));
+    let sea = edit.sea_level();
+    const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    // The sea runs into the lowered land under its level, from the
+    // columns beside it across the land lowered with them.
+    let under_sea = |edit: &crate::history::Edit, x: i32, z: i32| sea != NO_FLUID && top_at(edit, x, z).is_some_and(|h| (sea as i32) > crate::ops::wet_top(h));
+    let lowered: std::collections::HashSet<(i32, i32)> = banks.iter().copied().filter(|&(x, z)| under_sea(edit, x, z)).collect();
+    let mut seas: Vec<(i32, i32)> = lowered.iter().copied().filter(|&(x, z)| SIDES.iter().any(|(dx, dz)| wet(edit, x + dx, z + dz) == Some(sea))).collect();
+    let mut flooded: std::collections::HashSet<(i32, i32)> = seas.iter().copied().collect();
+    while let Some((x, z)) = seas.pop() {
+        for (dx, dz) in SIDES {
+            let n = (x + dx, z + dz);
+            if lowered.contains(&n) && flooded.insert(n) {
+                seas.push(n);
+            }
+        }
+    }
+    for &(x, z) in &flooded {
+        if let Some(t) = edit.tile_mut(TilePos::containing(x, z)) {
+            t.fluid.set(local_index(x, z), sea);
+        }
+    }
+    let raised: Vec<(i32, i32, i16)> = banks
+        .iter()
+        .filter(|b| !flooded.contains(b))
+        .filter_map(|&(x, z)| {
+            let level = SIDES.into_iter().filter_map(|(dx, dz)| wet(edit, x + dx, z + dz)).max()?;
+            let top = top_at(edit, x, z)?;
+            (level as i32 > block_top(top)).then_some((x, z, level))
+        })
+        .collect();
+    for (x, z, level) in raised {
+        if let Some(t) = edit.tile_mut(TilePos::containing(x, z)) {
+            t.top.set(local_index(x, z), level as f32);
+        }
+    }
+}
+
 /// Water runs into the land lowered beside it: over `rect` of the ground
 /// level, each dry column whose ground lies under the surface of the water
 /// beside it takes that water, the highest first, and so on across `rect`
@@ -365,33 +456,71 @@ pub fn seal(edit: &mut crate::history::Edit, rect: crate::coords::BlockRect, ris
 
 /// [`seal`] over the ground of a map outside its history (a map being
 /// imported), a few tiles at a time, again until it holds.
-pub fn seal_level(level: &mut crate::level::Level, rect: crate::coords::BlockRect, rise: &dyn Fn(i32, i32) -> f32, mine: &dyn Fn(i32, i32) -> bool, floor: i16) -> usize {
+pub fn seal_level(level: &mut crate::level::Level, rect: crate::coords::BlockRect, rise: &(dyn Fn(i32, i32) -> f32 + Sync), mine: &(dyn Fn(i32, i32) -> bool + Sync), floor: i16) -> usize {
     const BLOCK: i32 = 8 * TILE_SIZE;
+    let mut parts = Vec::new();
+    let mut z = rect.z0;
+    while z < rect.z1 {
+        let mut x = rect.x0;
+        while x < rect.x1 {
+            parts.push(crate::coords::BlockRect::new(x, z, (x + BLOCK).min(rect.x1), (z + BLOCK).min(rect.z1)));
+            x += BLOCK;
+        }
+        z += BLOCK;
+    }
+    seal_parts(level, &parts, rise, mine, floor)
+}
+
+/// Columns changed by sealing: `(x, z, top, water)`.
+type Changes = Vec<(i32, i32, f32, i16)>;
+
+/// [`seal_level`] over `parts`, rectangles side by side on a grid of eight
+/// tiles a side (a part being read whole): again until it holds, each time
+/// over the parts changed and those beside them only. Parts two apart are
+/// worked out at once, on every core, and written after.
+pub fn seal_parts(level: &mut crate::level::Level, parts: &[crate::coords::BlockRect], rise: &(dyn Fn(i32, i32) -> f32 + Sync), mine: &(dyn Fn(i32, i32) -> bool + Sync), floor: i16) -> usize {
+    const BLOCK: i32 = 8 * TILE_SIZE;
+    let colour = |r: &crate::coords::BlockRect| ((r.x0.div_euclid(BLOCK) & 1) | ((r.z0.div_euclid(BLOCK) & 1) << 1)) as usize;
     let mut total = 0;
+    let mut todo: Vec<usize> = (0..parts.len()).collect();
     for _ in 0..8 {
-        let mut changed = 0;
-        let mut z = rect.z0;
-        while z < rect.z1 {
-            let mut x = rect.x0;
-            while x < rect.x1 {
-                let part = crate::coords::BlockRect::new(x, z, (x + BLOCK).min(rect.x1), (z + BLOCK).min(rect.z1));
-                let mut cols = SealColumns::read(level, part);
-                if cols.seal(rise, mine, floor) > 0 {
-                    for p in part.tiles() {
-                        let clip = part.intersect(&p.rect());
-                        if let Some(tile) = level.tile_mut(p) {
-                            changed += cols.write(clip, tile) as usize;
+        let mut changed_parts = Vec::new();
+        for c in 0..4 {
+            let level_ref = &*level;
+            // Each part's columns changed: (x, z, top, water).
+            let found: Vec<(usize, Changes)> = todo
+                .par_iter()
+                .filter(|&&k| colour(&parts[k]) == c)
+                .filter_map(|&k| {
+                    let mut cols = SealColumns::read(level_ref, parts[k]);
+                    (cols.seal(rise, mine, floor) > 0).then(|| (k, cols.changes(parts[k]))).filter(|(_, ch)| !ch.is_empty())
+                })
+                .collect();
+            for (k, changes) in found {
+                total += changes.len();
+                changed_parts.push(parts[k]);
+                let mut by_tile: std::collections::HashMap<TilePos, Changes> = std::collections::HashMap::new();
+                for ch in changes {
+                    by_tile.entry(TilePos::containing(ch.0, ch.1)).or_default().push(ch);
+                }
+                for (p, cells) in by_tile {
+                    if let Some(tile) = level.tile_mut(p) {
+                        for (x, z, top, fluid) in cells {
+                            let i = local_index(x, z);
+                            tile.top.set(i, top);
+                            tile.fluid.set(i, fluid);
                         }
+                        tile.compact();
                     }
                 }
-                x += BLOCK;
             }
-            z += BLOCK;
         }
-        total += changed;
-        if changed == 0 {
+        if changed_parts.is_empty() {
             break;
         }
+        // A part changed reads differently, and so do those it touches.
+        let near = |a: &crate::coords::BlockRect, b: &crate::coords::BlockRect| a.x0 <= b.x1 && b.x0 <= a.x1 && a.z0 <= b.z1 && b.z0 <= a.z1;
+        todo = (0..parts.len()).filter(|&k| changed_parts.iter().any(|c| near(c, &parts[k]))).collect();
     }
     total
 }
@@ -478,6 +607,20 @@ impl SealColumns {
 
     /// Write what changed in `clip` (inside the rectangle) into `tile`;
     /// whether anything did.
+    /// The columns of `part` changed: `(x, z, top, water)`.
+    fn changes(&self, part: crate::coords::BlockRect) -> Changes {
+        let mut out = Vec::new();
+        for z in part.z0..part.z1 {
+            for x in part.x0..part.x1 {
+                let c = (z - self.z0) as usize * self.w + (x - self.x0) as usize;
+                if self.top[c].to_bits() != self.before_top[c].to_bits() || self.fluid[c] != self.before_fluid[c] {
+                    out.push((x, z, self.top[c], self.fluid[c]));
+                }
+            }
+        }
+        out
+    }
+
     fn write(&self, clip: crate::coords::BlockRect, tile: &mut crate::tile::Tile) -> bool {
         let mut any = false;
         for z in clip.z0..clip.z1 {

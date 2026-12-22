@@ -449,6 +449,7 @@ fn map_picture(source: &Source, land: &Land, room: [u32; 2]) -> RgbaImage {
         seed: source.world.meta.seed,
         annotations: false,
         palette: if true_colour { crate::true_color::key(&source.world.registry) } else { 0 },
+        layered: source.world.meta.smooth.on,
         ..MapStyle::default()
     };
     let image = render_region(dim, &source.world.registry, source.world.meta.sea_level as f32, style, lod, (cx0 * chunk) as i32, (cz0 * chunk) as i32, nx, nz);

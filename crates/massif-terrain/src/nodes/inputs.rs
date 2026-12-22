@@ -51,7 +51,17 @@ fn map_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
         out[8].fill(0.0);
         return;
     }
-    if !ctx.env.read_map(MapLayer::Water, space, lod, rect, &mut out[2]) {
+    // The map's heights are the world's: in the graph's own (see
+    // Space::ground).
+    let graph = |v: &mut [f32]| {
+        if space.ground != (0.0, 1.0) {
+            v.iter_mut().for_each(|h| *h = space.graph_y(*h));
+        }
+    };
+    graph(&mut out[0]);
+    if ctx.env.read_map(MapLayer::Water, space, lod, rect, &mut out[2]) {
+        graph(&mut out[2]);
+    } else {
         let (ground, rest) = out.split_at_mut(1);
         rest[1].copy_from_slice(&ground[0]);
     }

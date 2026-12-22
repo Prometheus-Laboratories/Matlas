@@ -1386,6 +1386,35 @@ fn water_output_fills_the_hollows() {
     assert_eq!(tile.fluid.get(at(64, 64)), 62);
 }
 
+/// Without a sea and without water of its own, a build leaves its ground
+/// dry: the map's old sea goes where it lays its ground; with the sea, the
+/// columns keep the sea's level.
+#[test]
+fn a_build_without_a_sea_lays_no_water() {
+    use crate::history::History;
+    use crate::tile::NO_FLUID;
+    for (sea, want) in [(NO_FLUID as i32, NO_FLUID), (62, 62)] {
+        let mut world = bowl_world();
+        let mut g = Graph::default();
+        let map = g.add(NodeKind::MapHeight, [0.0, 0.0]);
+        let height = g.add(NodeKind::HeightOutput, [400.0, 0.0]);
+        g.connect(map, 0, height, 0);
+        let ext = Extent::covering(crate::coords::BlockRect::new(0, 0, 256, 256), 256);
+        let source = GroundMap::new(world.dims[0].snapshot(), 1, 0.0, vec![[10, 20, 30], [40, 50, 60]], Vec::new());
+        let built = g.build_on(Some(&source), &ext, &AtomicBool::new(false), &Progress::default()).unwrap();
+        assert!(built.water.is_none() && built.heights.is_some());
+        let mut h = History::default();
+        h.begin("graph", 0);
+        let tiles = map_tiles(&world);
+        apply(&mut h.edit(&mut world, 0), &ext, &built, 1, &Painting::colors(&[]), &GroundWrite { sea, ..write(&tiles) });
+        h.commit();
+        let tile = world.dims[0].ground().view(TilePos::new(0, 0)).unwrap();
+        let at = |x: usize, z: usize| crate::coords::cell_index(x, z);
+        assert_eq!(tile.fluid.get(at(64, 64)), want, "the bowl's floor, sea {sea}");
+        assert_eq!(tile.fluid.get(at(10, 10)), want, "the bowl's rim, sea {sea}");
+    }
+}
+
 /// Converted as an overlay, the map's ground is left alone: a trench is a
 /// Carve level holding its water, a mound a Solid level, a lake's water
 /// rides a slab of the ground's own top block; and with the levels gone

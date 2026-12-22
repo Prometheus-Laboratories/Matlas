@@ -128,7 +128,7 @@ impl Presence {
 
     /// Everything painted somewhere on the dimension.
     pub fn used(&self) -> HashSet<Match> {
-        self.tiles.values().flat_map(|(_, s)| s.found.iter().map(|(m, _)| *m)).collect()
+        self.tiles.values().flat_map(|(_, s)| s.found.iter().map(|(m, _)| m.clone())).collect()
     }
 
     /// The places `what` is on: one column for each patch of tiles that

@@ -31,6 +31,36 @@ fn the_open_map_builds_into_chunks() {
     assert!(bytes < 256 * 256 * 4 * 17 / 16, "{bytes} bytes for 65,536 columns");
 }
 
+/// An object layer hidden in the Layers panel stands nowhere in the scene
+/// (the Diorama, the Render side), as on the map and in the 3D view: a
+/// forest of pillars twenty blocks high, shown, then hidden.
+#[test]
+fn hidden_object_layers_are_left_out_of_the_scene() {
+    use massif_core::brush::{Brush, Profile};
+    use massif_core::objects::{ObjectDef, ObjectLayerDef};
+    let mut world = generate(&GenParams { tiles_x: 1, tiles_z: 1, landform: Landform::Flat, flat_height: 64.0, sea_level: 20, beaches: false, seed: 3, ..GenParams::default() });
+    let pillar = world.registry.objects.len() as u32;
+    world.registry.objects.push(ObjectDef::new("Pillar", [1, 20, 1], vec!["minecraft:air".into(), "minecraft:oak_log".into()], vec![1; 20]));
+    let mut layer = ObjectLayerDef::new("Pillars", &[pillar], &world.registry);
+    (layer.soil_only, layer.density, layer.spacing) = (false, 1.0, 8);
+    let n = world.registry.add_object_layer(layer);
+    let mut h = massif_core::History::default();
+    h.begin("pillars", 0);
+    massif_core::ops::paint_objects(&mut h.edit(&mut world, 0), &Brush { radius: 200.0, profile: Profile::Constant, strength: 1.0, ..Brush::default() }, 64.0, 64.0, n, 1);
+    h.commit();
+    let top = |world: &World| {
+        let target = map_source::target_for(None);
+        let mut builder = MapBuilder::start(world.clone(), 0, target, Arc::new(Materials::new(None, 64)), map_source::tiles_by_distance(world, 0, 0.0, 0.0));
+        let built = builder.wait_all();
+        assert!(builder.error().is_none(), "{:?}", builder.error());
+        built.iter().flat_map(|b| &b.chunks).map(|c| c.top).max().unwrap_or(0)
+    };
+    let shown = top(&world);
+    world.registry.object_layers[n as usize - 1].hidden = true;
+    let hidden = top(&world);
+    assert!(shown >= hidden + 15, "the pillars stand shown, and only then: {shown} shown, {hidden} hidden");
+}
+
 pub(crate) fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).ok()?;
@@ -455,7 +485,7 @@ fn models_up_close() {
 
 /// A zip of `(name, bytes)` stored as they are (no compression, no CRC:
 /// the reader needs neither), for a resource pack made in a test.
-fn stored_zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn stored_zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let (mut out, mut central) = (Vec::new(), Vec::new());
     let le16 = |v: &mut Vec<u8>, x: u16| v.extend_from_slice(&x.to_le_bytes());
     let le32 = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());

@@ -583,6 +583,33 @@ impl Level {
         }
     }
 
+    /// A copy of the tiles at `positions` only (those it has): the tiles
+    /// compressed share their compressed form, the others are copied.
+    pub fn excerpt(&self, positions: &[TilePos]) -> Level {
+        let mut out = Level::new(self.id, self.name.clone(), self.kind);
+        out.visible = self.visible;
+        for &pos in positions {
+            match self.tiles.get(&pos) {
+                Some(Slot::Hot { tile, .. }) => out.insert(pos, (**tile).clone()),
+                Some(Slot::Cold(blob)) => out.insert_blob(pos, blob.clone()),
+                None => {}
+            }
+        }
+        out.dirty.clear();
+        out
+    }
+
+    /// Mark the tiles at `positions` that it has dirty, for the views to
+    /// draw them again: what they show of them depends on others (a
+    /// stream's bed on the layer painted beside it).
+    pub fn mark_dirty(&mut self, positions: impl IntoIterator<Item = TilePos>) {
+        for pos in positions {
+            if self.tiles.contains_key(&pos) {
+                self.dirty.insert(pos);
+            }
+        }
+    }
+
     /// Tiles changed since the last call; used to invalidate render caches.
     pub fn take_dirty(&mut self) -> Vec<TilePos> {
         self.dirty.drain().collect()

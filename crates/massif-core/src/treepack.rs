@@ -5,13 +5,13 @@
 //! same way every time, in eight sizes and shapes, and becomes an object
 //! layer that plants one of them at a time.
 
-use crate::objects::{ObjectDef, ObjectLayerDef};
+use crate::objects::ObjectDef;
 use crate::registry::Registry;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
 /// A kind of tree of the pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TreeKind {
     TallSpruce,
     Fir,
@@ -185,59 +185,23 @@ impl TreeKind {
     }
 
     /// The object layer of this kind in `reg`: the one made before (by its
-    /// name, its trees from the pack), or a new one with its trees. Returns
-    /// its number.
+    /// name, its trees from the pack or its species), or a new one with
+    /// the trees of its species as the map has it (see
+    /// [`crate::species`]). Returns its number.
     pub fn install(self, reg: &mut Registry) -> u16 {
-        if let Some(k) = reg.object_layers.iter().position(|l| !l.removed && l.name == self.name() && l.objects.iter().all(|o| reg.objects.get(o.0 as usize).is_some_and(|d| d.source == SOURCE))) {
-            return k as u16 + 1;
-        }
-        let first = reg.objects.len() as u32;
-        let trees = self.trees_and_sizes();
-        let n = trees.len() as u32;
-        reg.objects.extend(trees);
-        let indices: Vec<u32> = (first..first + n).collect();
-        let mut layer = ObjectLayerDef::new(self.name(), &indices, reg);
-        // The smaller ones only where Tree sizes ask for them.
-        for o in layer.objects.iter_mut().skip(VARIANTS) {
-            o.1 = 0;
-        }
-        let reach = indices.iter().map(|&k| reg.objects[k as usize].reach()).max().unwrap_or(2);
-        // A forest: crowns may touch, a little.
-        layer.spacing = ((reach as f32 * 1.3) as u16 + 2).clamp(3, 64);
-        layer.density = 0.75;
-        layer.color = self.color();
-        // Bushes grow under the canopy of the trees painted with them.
-        layer.understory = matches!(self, TreeKind::Bush | TreeKind::Azalea);
-        reg.add_object_layer(layer)
+        let s = crate::species::find(&reg.species, &crate::species::kind_id(self)).expect("every kind is a species");
+        crate::species::install(&s, reg)
     }
 }
 
 /// An object layer named `name` of the trees of several kinds, each kind
 /// with its weight (shared among its variants): WorldPainter's own forests
-/// (Deciduous: big oaks and birches) as the pack has them. The one made
-/// before, by its name and its trees from the pack, or a new one. Returns
-/// its number.
+/// (Deciduous: big oaks and birches) as the pack has them, each kind's
+/// trees those of its species as the map has it. The one made before, by
+/// its name and its trees, or a new one. Returns its number.
 pub fn install_mix(name: &str, kinds: &[(TreeKind, u16)], reg: &mut Registry) -> u16 {
-    if let Some(k) = reg.object_layers.iter().position(|l| !l.removed && l.name == name && l.objects.iter().all(|o| reg.objects.get(o.0 as usize).is_some_and(|d| d.source == SOURCE))) {
-        return k as u16 + 1;
-    }
-    let mut objects = Vec::new();
-    for &(kind, weight) in kinds {
-        let first = reg.objects.len() as u32;
-        let trees = kind.trees_and_sizes();
-        let n = trees.len() as u32;
-        reg.objects.extend(trees);
-        // The smaller ones only where Tree sizes ask for them.
-        objects.extend((first..first + n).map(|k| (k, if k - first < VARIANTS as u32 { weight.max(1) } else { 0 })));
-    }
-    let indices: Vec<u32> = objects.iter().map(|o| o.0).collect();
-    let mut layer = ObjectLayerDef::new(name, &indices, reg);
-    layer.objects = objects;
-    let reach = indices.iter().map(|&k| reg.objects[k as usize].reach()).max().unwrap_or(2);
-    layer.spacing = ((reach as f32 * 1.3) as u16 + 2).clamp(3, 64);
-    layer.density = 0.75;
-    layer.color = kinds.first().map_or([58, 112, 52], |k| k.0.color());
-    reg.add_object_layer(layer)
+    let species: Vec<(crate::species::Species, u16)> = kinds.iter().filter_map(|&(k, w)| crate::species::find(&reg.species, &crate::species::kind_id(k)).map(|s| (s, w))).collect();
+    crate::species::install_mix(name, &species, reg)
 }
 
 /// Smaller trees for the sizes of a kind, from its `trees`: the first half

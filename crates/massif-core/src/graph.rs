@@ -2590,7 +2590,9 @@ pub struct GroundWrite<'a> {
     /// For a graph that started from the map: the levels it writes
     /// ([`Graph::own_levels`]).
     pub map: Option<&'a [String]>,
-    /// The sea's level.
+    /// The sea's level: water up to it where the build has none of its
+    /// own. [`crate::tile::NO_FLUID`]: no sea, the map's water gone where
+    /// the build lays its ground.
     pub sea: i32,
     /// The terrain of new tiles where the build paints none.
     pub blank: TerrainId,
@@ -2705,6 +2707,10 @@ pub fn apply_blended(edit: &mut Edit, extent: &Extent, outputs: &Outputs, seed: 
                         }
                     };
                     tile.fluid.set(i, fluid);
+                } else if sea == crate::tile::NO_FLUID as i32 && outputs.heights.is_some() {
+                    // No sea and no water of the build's: dry where its
+                    // ground is laid.
+                    tile.fluid.set(i, if w >= 0.5 { crate::tile::NO_FLUID } else { old_fluid });
                 } else if base.is_some() {
                     tile.fluid.set(i, old_fluid);
                 }

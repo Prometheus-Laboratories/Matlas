@@ -124,7 +124,7 @@
       "type": "terrain.layers",
       "inputs": {
         "mask_1": "steep",
-        "mask_2": "worn.talus",
+        "mask_2": "worn.scree",
         "mask_4": "snow"
       },
       "params": {

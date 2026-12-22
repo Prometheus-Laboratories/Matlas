@@ -512,7 +512,7 @@ fn winter_colours_colour_and_apply() {
             "colours": { "type": "project:winter", "inputs": { "height": "erode.height", "flow": "erode.flow", "wear": "erode.wear", "deposition": "erode.deposition" } },
             "out": { "type": "output.map", "inputs": { "height": "erode.height", "albedo": "colours.color", "terrain": "colours.terrain" } } } }"#).unwrap();
         graph.components.insert("project:winter".into(), component);
-        graph.terrain.size = Some(1024);
+        graph.terrain.size = 1024;
         // The picture: shaded heights in its colours.
         let (c, diags) = massif_terrain::compile::compile(&graph, massif_terrain::space::Space::new(1024), 512);
         assert!(diags.iter().all(|d| d.severity != massif_terrain::compile::Severity::Error), "{stem}: {diags:?}");

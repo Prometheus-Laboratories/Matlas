@@ -1,0 +1,419 @@
+{
+  "label": "Caldera",
+  "category": "Shapes",
+  "summary": "A volcano whose top fell in: a wide caldera with a flat floor ringed by steep, gullied walls, amid sharp ridges cut by rivers all around. Lake fills its floor.",
+  "outputs": [
+    {
+      "name": "height",
+      "label": "Height",
+      "from": "lakebed.height"
+    },
+    {
+      "name": "water",
+      "label": "Water",
+      "from": "water.height"
+    },
+    {
+      "name": "lake",
+      "label": "Lake",
+      "from": "lake_s.out"
+    },
+    {
+      "name": "flow",
+      "label": "Flow",
+      "from": "micro.flow"
+    },
+    {
+      "name": "wear",
+      "label": "Wear",
+      "from": "micro.wear"
+    },
+    {
+      "name": "deposition",
+      "label": "Deposition",
+      "from": "erode.deposition"
+    },
+    {
+      "name": "scree",
+      "label": "Scree",
+      "from": "slide.scree"
+    },
+    {
+      "name": "rock",
+      "label": "Rock",
+      "from": "slide.rock"
+    }
+  ],
+  "exposed": [
+    {
+      "name": "eye",
+      "label": "Eye",
+      "help": "Where the caldera's middle lies on the map: the cone, its crater and its lake move with it.",
+      "targets": [
+        "cone_s.centre",
+        "hole_s.centre",
+        "lake_s.centre",
+        "bed_s.centre"
+      ],
+      "category": "Shape",
+      "default": {
+        "x": 0.5,
+        "z": 0.5
+      }
+    },
+    {
+      "name": "seed",
+      "label": "Seed",
+      "help": "Another seed gives another caldera of the same kind.",
+      "targets": [
+        "cone.seed",
+        "ridges.seed",
+        "carve.seed",
+        "erode.seed",
+        "micro.seed",
+        "slide.seed"
+      ]
+    },
+    {
+      "name": "size",
+      "label": "Size",
+      "help": "How large the caldera is drawn: 0.45 suits a 4096-block terrain with ridges all around, 1 fills it.",
+      "targets": [
+        "cone_s.scale",
+        "hole_s.scale",
+        "lake_s.scale",
+        "bed_s.scale"
+      ],
+      "default": 0.45,
+      "min": 0,
+      "max": 1,
+      "soft": [
+        0,
+        1
+      ],
+      "category": "Shape"
+    },
+    {
+      "name": "depth",
+      "label": "Depth",
+      "help": "How far below the rim the caldera's floor lies, in blocks.",
+      "targets": [
+        "cone.crater_depth",
+        "depth_c.value"
+      ],
+      "default": 200,
+      "min": 20,
+      "max": 380,
+      "soft": [
+        60,
+        340
+      ],
+      "unit": "blocks",
+      "category": "Shape"
+    },
+    {
+      "name": "lake",
+      "label": "Lake level",
+      "help": "How high the crater lake's water stands over the caldera's floor, in blocks; 0 leaves the floor dry. The lake is water, not ground: it shows once the node's Water goes to the Map Output's Water (Height alone keeps the floor).",
+      "targets": [
+        "lake_d.value"
+      ],
+      "default": 0,
+      "min": 0,
+      "max": 300,
+      "soft": [
+        0,
+        80
+      ],
+      "unit": "blocks",
+      "category": "Shape"
+    },
+    {
+      "name": "erosion",
+      "label": "Erosion",
+      "help": "How long rivers have cut the valleys between the ridges: longer, deeper valleys and sharper ridges.",
+      "targets": [
+        "carve.duration",
+        "erode.duration"
+      ],
+      "default": 2.5,
+      "min": 0,
+      "max": 10,
+      "soft": [
+        0,
+        5
+      ],
+      "category": "Erosion"
+    },
+    {
+      "name": "gullies",
+      "label": "Rills",
+      "help": "How deep the fine rills cut every slope, a few blocks apart, as rain leaves them: 0 smooth flanks, 4 deeply furrowed. Seen up close; from afar the slopes only look rougher.",
+      "targets": [
+        "micro.strength"
+      ],
+      "default": 1.8,
+      "min": 0,
+      "max": 6,
+      "soft": [
+        0,
+        4
+      ],
+      "category": "Erosion"
+    }
+  ],
+  "nodes": {
+    "ground": {
+      "type": "pattern.constant",
+      "params": {
+        "value": 70
+      }
+    },
+    "cone": {
+      "type": "mountain.volcano",
+      "params": {
+        "volcanoes": [
+          {
+            "x": 0.5,
+            "z": 0.5,
+            "height": 320,
+            "radius": 1350
+          }
+        ],
+        "kind": "caldera",
+        "base": 0,
+        "crater": 0.5,
+        "crater_depth": 200,
+        "gullies": 1.0,
+        "gully_count": 72,
+        "cones": 1,
+        "roughness": 0.7,
+        "seed": 11
+      }
+    },
+    "cone_s": {
+      "type": "adjust.transform@2",
+      "params": {
+        "scale": 1
+      },
+      "inputs": {
+        "in": "cone.height"
+      }
+    },
+    "ridges": {
+      "type": "noise.fbm",
+      "params": {
+        "style": "ridged",
+        "scale": 650,
+        "height": 170,
+        "base": 0,
+        "octaves": 8,
+        "roughness": 0.55,
+        "seed": 3
+      }
+    },
+    "hole": {
+      "type": "pattern.shape",
+      "params": {
+        "shape": "circle",
+        "center": [
+          {
+            "x": 0.5,
+            "z": 0.5
+          }
+        ],
+        "radius": 700,
+        "softness": 260
+      }
+    },
+    "hole_s": {
+      "type": "adjust.transform@2",
+      "params": {
+        "scale": 1
+      },
+      "inputs": {
+        "in": "hole.mask"
+      }
+    },
+    "keep": {
+      "type": "mask.invert",
+      "inputs": {
+        "mask": "hole_s.out"
+      }
+    },
+    "land": {
+      "type": "combine.blend@2",
+      "params": {
+        "mode": "add"
+      },
+      "inputs": {
+        "in.a": "ground",
+        "in.b": "cone_s.out",
+        "in.c": "ridges",
+        "mask.c": "keep"
+      }
+    },
+    "carve": {
+      "type": "erosion.stream@3",
+      "inputs": {
+        "height": "land"
+      },
+      "params": {
+        "duration": 2.5,
+        "scale": 48,
+        "downcutting": 0.85,
+        "removal": 0.45,
+        "seed": 5
+      }
+    },
+    "erode": {
+      "type": "erosion.stream@3",
+      "inputs": {
+        "height": "carve.height"
+      },
+      "params": {
+        "duration": 2.5,
+        "scale": 14,
+        "downcutting": 0.6,
+        "removal": 0.35,
+        "seed": 6
+      }
+    },
+    "micro": {
+      "type": "erosion.micro@2",
+      "inputs": {
+        "height": "erode.height"
+      },
+      "params": {
+        "strength": 1.8,
+        "scale": 8,
+        "debris": 0.4,
+        "steps": 8,
+        "seed": 7
+      }
+    },
+    "slide": {
+      "type": "erosion.rockslide@2",
+      "inputs": {
+        "height": "micro.height"
+      },
+      "params": {
+        "amount": 8,
+        "chutes": 0.8,
+        "seed": 8
+      }
+    },
+    "rim": {
+      "type": "pattern.constant",
+      "params": {
+        "value": 384
+      }
+    },
+    "depth_c": {
+      "type": "pattern.constant",
+      "params": {
+        "value": 300
+      }
+    },
+    "bed_level": {
+      "type": "combine.blend@2",
+      "params": {
+        "mode": "subtract"
+      },
+      "inputs": {
+        "in.a": "rim",
+        "in.b": "depth_c"
+      }
+    },
+    "lake_d": {
+      "type": "pattern.constant",
+      "params": {
+        "value": 12
+      }
+    },
+    "surface": {
+      "type": "combine.blend@2",
+      "params": {
+        "mode": "add"
+      },
+      "inputs": {
+        "in.a": "ground",
+        "in.b": "lake_d"
+      }
+    },
+    "bed": {
+      "type": "pattern.shape",
+      "params": {
+        "shape": "circle",
+        "center": [
+          {
+            "x": 0.5,
+            "z": 0.5
+          }
+        ],
+        "radius": 600,
+        "softness": 300
+      }
+    },
+    "bed_s": {
+      "type": "adjust.transform@2",
+      "params": {
+        "scale": 1
+      },
+      "inputs": {
+        "in": "bed.mask"
+      }
+    },
+    "lakebed": {
+      "type": "combine.blend@2",
+      "params": {
+        "mode": "min"
+      },
+      "inputs": {
+        "in.a": "slide.height",
+        "in.b": "bed_level",
+        "mask.b": "bed_s.out"
+      }
+    },
+    "lake": {
+      "type": "pattern.shape",
+      "params": {
+        "shape": "circle",
+        "center": [
+          {
+            "x": 0.5,
+            "z": 0.5
+          }
+        ],
+        "radius": 820,
+        "softness": 8
+      }
+    },
+    "lake_s": {
+      "type": "adjust.transform@2",
+      "params": {
+        "scale": 1
+      },
+      "inputs": {
+        "in": "lake.mask"
+      }
+    },
+    "dry": {
+      "type": "pattern.constant",
+      "params": {
+        "value": -64
+      }
+    },
+    "water": {
+      "type": "combine.blend@2",
+      "params": {
+        "mode": "replace"
+      },
+      "inputs": {
+        "in.a": "dry",
+        "in.b": "surface",
+        "mask.b": "lake_s.out"
+      }
+    }
+  }
+}

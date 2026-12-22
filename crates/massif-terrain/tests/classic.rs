@@ -24,13 +24,15 @@ fn classic_heights(world: &World, g: &V1) -> Vec<f32> {
     out.heights.expect("a height").data.clone()
 }
 
-/// The world's terrain graph's heights over the map, 256 samples a side.
+/// The world's terrain graph's heights over its terrain (the map's square
+/// for a classic graph converted), 256 samples a side.
 fn new_heights(world: &World) -> Vec<f32> {
     let (g, _) = graph_of(world).expect("a terrain graph");
     let space = space_of(world, 0, &g);
     let (c, diags) = compile_in(&g, space, 512, Arc::new(MapEnv::new(world, 0, 1, ".")));
     assert!(diags.iter().all(|d| d.severity != massif_terrain::compile::Severity::Error), "{diags:#?}");
-    let (extent, out) = outputs(&Engine::new(Default::default()), &c, 2, &never).unwrap();
+    // 256 samples of the terrain, whatever its size.
+    let (extent, out) = outputs(&Engine::new(Default::default()), &c, c.space.lod_for(256), &never).unwrap();
     assert_eq!(extent.n, 256);
     out.heights.expect("a height").data.clone()
 }

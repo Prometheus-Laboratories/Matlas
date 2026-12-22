@@ -768,4 +768,72 @@ mod tests {
         }
         assert!(wet > 1000, "{wet}");
     }
+
+    /// A structure placed in the caves keeps their water and lava a block
+    /// beyond its ragged edge, across the edge of its tile too, where rock
+    /// stays instead; no decoration of caves goes in it; and moving it
+    /// changes the caves.
+    #[test]
+    fn caves_keep_dry_around_structures() {
+        let plain = world(2, 110.0, |_, _| true);
+        // Lakes everywhere they may be.
+        let mut defs = plain.dims[0].caves.to_vec();
+        defs[0].aquifers.density = 1.0;
+        let mut plain = plain;
+        plain.dims[0].caves = CaveLayers::new(defs);
+        // Ends 2 blocks before tile (1, 0): its margin reaches into it.
+        let (min, max) = ([60, -50, 40], [125, 20, 100]);
+        let place = |w: &World, min: [i32; 3], max: [i32; 3]| {
+            let mut w = w.clone();
+            let s = crate::structures::Structure { min, max, ..crate::structures::tests::hut() };
+            w.dims[0].structures.push(Arc::new(s));
+            w
+        };
+        let built = place(&plain, min, [max[0] - 1, max[1] - 1, max[2] - 1]);
+        let dim = &built.dims[0];
+        assert_eq!(crate::caves::kept_dry(dim, TilePos::new(0, 0)), vec![(min, max)]);
+        assert_eq!(crate::caves::kept_dry(dim, TilePos::new(1, 0)), vec![(min, max)], "within its margin of the edge");
+        assert!(crate::caves::kept_dry(dim, TilePos::new(1, 1)).is_empty());
+        let reach = crate::caves::STRUCTURE_MARGIN + 1;
+        let near = |x: i32, y: i32, z: i32| crate::caves::in_boxes(&[(min, max)], x, y, z, reach);
+        let (mut was_wet, mut shell) = (0, 0);
+        for z in (min[2] - reach..max[2] + reach).step_by(2) {
+            for x in min[0] - reach..max[0] + reach {
+                let (spans, fluids) = column(&built, x, z);
+                let (_, before) = column(&plain, x, z);
+                for &(y0, y1, _) in &fluids {
+                    assert!((y0..y1).all(|y| !near(x, y, z)), "fluid {y0}..{y1} at {x} {z}, by the structure");
+                }
+                for &(y0, y1, _) in &before {
+                    for y in (y0..y1).filter(|&y| near(x, y, z)) {
+                        was_wet += 1;
+                        shell += usize::from(spans.iter().any(|s| s.y0 <= y && y < s.y1));
+                    }
+                }
+            }
+        }
+        assert!(was_wet > 1000, "lakes there without it: {was_wet}");
+        assert_eq!(shell, was_wet, "rock where the lakes were");
+        // No decoration in it.
+        let reg = crate::registry::Registry::vanilla();
+        let inside = |w: &World| {
+            let deco = crate::caves::decorate::decorate_tile(&w.dims[0], &reg, TilePos::new(0, 0), false, &Default::default());
+            let mut n = 0;
+            for z in min[2]..max[2] {
+                for x in min[0]..max[0] {
+                    n += deco.column(crate::coords::local_index(x, z)).filter(|&(y, _)| (min[1]..max[1]).contains(&y)).count();
+                }
+            }
+            n
+        };
+        assert!(inside(&plain) > 0, "decorated without it");
+        assert_eq!(inside(&built), 0);
+        // Moved: other caves.
+        let moved = place(&plain, [min[0] - 30, min[1], min[2]], [max[0] - 31, max[1] - 1, max[2] - 1]);
+        let ground = dim.ground().view(TilePos::new(0, 0)).unwrap();
+        let a = tile_caves(&dim.caves, &ground, TilePos::new(0, 0), dim.min_y, dim.max_y, &crate::caves::kept_dry(dim, TilePos::new(0, 0))).unwrap();
+        let m = &moved.dims[0];
+        let b = tile_caves(&m.caves, &ground, TilePos::new(0, 0), m.min_y, m.max_y, &crate::caves::kept_dry(m, TilePos::new(0, 0))).unwrap();
+        assert!(!Arc::ptr_eq(&a, &b), "a new key once moved");
+    }
 }

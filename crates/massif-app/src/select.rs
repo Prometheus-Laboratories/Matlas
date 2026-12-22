@@ -61,8 +61,8 @@ impl SelectBy {
         match self.what {
             ByWhat::Terrain => f.only_on = Some(vec![Match::Terrain(terrain)]),
             ByWhat::Height => {
-                f.above = Some(self.from.min(self.to));
-                f.below = Some(self.from.max(self.to));
+                f.above = Some(self.from.min(self.to) as f32);
+                f.below = Some(self.from.max(self.to) as f32);
             }
             ByWhat::Slope => {
                 f.slope = self.slope;
@@ -214,8 +214,9 @@ impl SelectView {
         }
     }
 
-    /// Let go: the shape changes the selection. Returns what to say.
-    pub fn finish(&mut self, doc: &mut Document, feather: i32) -> Option<String> {
+    /// Let go: the shape changes the selection, the selection brush's kept
+    /// to where the brushes' `filter` lets them act. Returns what to say.
+    pub fn finish(&mut self, doc: &mut Document, feather: i32, filter: &Filter) -> Option<String> {
         let drag = self.drag.take()?;
         self.painted_outline = None;
         let (x0, x1) = (drag.start.0.min(drag.at.0), drag.start.0.max(drag.at.0));
@@ -232,7 +233,7 @@ impl SelectView {
         let shape = match shape {
             _ if click => Selection::default(),
             Some(shape) => Selection::shape(&shape),
-            None => drag.painted,
+            None => filtered(drag.painted, doc.dimension(), filter),
         };
         if shape.is_empty() {
             // A click without a shape (a new selection of nothing), or a
@@ -334,6 +335,21 @@ impl SelectView {
 }
 
 /// One dab of the selection brush, added to what it painted.
+/// What the selection brush painted, kept to where `filter` lets the
+/// brushes act and weighed as it weighs the columns (Only on dry land, a
+/// terrain, heights…): the selection a graph's area or a tool then keeps
+/// to is the one the filter shows, never the raw stroke over water.
+fn filtered(painted: Selection, dim: &massif_core::Dimension, filter: &Filter) -> Selection {
+    let Some(rect) = painted.column_bounds().filter(|_| filter.is_active()) else { return painted };
+    let mask = filter.mask(dim, rect);
+    let keep = Selection::rasterize(rect, |z, x0, row| {
+        for (k, v) in row.iter_mut().enumerate() {
+            *v = (mask.get(x0 + k as i32, z) * 255.0).round() as u8;
+        }
+    });
+    painted.combine(&keep, Combine::Intersect)
+}
+
 fn dab(drag: &mut Drag, brush: &Brush, at: (f32, f32)) {
     let rect = BlockRect::around(at.0, at.1, brush.reach());
     let w = brush.weigher();
@@ -575,6 +591,39 @@ mod tests {
         Document::new(world, None, 1)
     }
 
+    /// Painted over land and water with the brush filter on dry land, the
+    /// selection brush selects the land alone, as the filter shows it: a
+    /// graph's area made from the selection, and its Apply, keep off the
+    /// water (Akgdmu).
+    #[test]
+    fn the_selection_brush_keeps_to_the_filter() {
+        let mut d = doc();
+        let only = |m: Match| {
+            let mut f = Filter { only_on: Some(vec![m]), ..Default::default() };
+            f.resolve(&d.world);
+            f
+        };
+        let (dry, wet) = (only(Match::Land), only(Match::Water));
+        let rect = BlockRect::new(-120, -120, 120, 120);
+        let (land, water) = (dry.mask(d.dimension(), rect), wet.mask(d.dimension(), rect));
+        let columns = || (rect.z0..rect.z1).flat_map(|z| (rect.x0..rect.x1).map(move |x| (x, z)));
+        let wet_columns = columns().filter(|&(x, z)| water.get(x, z) > 0.99).count();
+        assert!(wet_columns > 200 && columns().filter(|&(x, z)| land.get(x, z) > 0.99).count() > 1000, "{wet_columns}");
+        let mut view = SelectView::default();
+        let brush = Brush { radius: 200.0, ..Default::default() };
+        view.begin(Tool::SelectBrush, (0.0, 0.0), Combine::Replace, false, &brush);
+        view.finish(&mut d, 0, &dry);
+        let sel = d.selection().unwrap();
+        let on_water = columns().filter(|&(x, z)| water.get(x, z) > 0.99 && sel.get(x, z) > 0).count();
+        let on_land = columns().filter(|&(x, z)| land.get(x, z) > 0.99 && sel.get(x, z) > 0).count();
+        assert!(on_water == 0 && on_land > 1000, "{on_water} on water, {on_land} on land");
+        // Without a filter, the stroke as it is.
+        view.begin(Tool::SelectBrush, (0.0, 0.0), Combine::Replace, false, &brush);
+        view.finish(&mut d, 0, &Filter::default());
+        let raw = d.selection().unwrap();
+        assert!(columns().filter(|&(x, z)| water.get(x, z) > 0.99 && raw.get(x, z) > 0).count() > 200);
+    }
+
     #[test]
     fn shapes_drawn_on_the_map_select_and_undo() {
         let mut d = doc();
@@ -582,19 +631,19 @@ mod tests {
         let brush = Brush::default();
         view.begin(Tool::SelectRect, (-10.2, -10.0), Combine::Replace, false, &brush);
         view.update((30.0, 20.5), 1.0, &brush);
-        assert!(view.finish(&mut d, 0).is_some());
+        assert!(view.finish(&mut d, 0, &Filter::default()).is_some());
         assert_eq!(d.selection().unwrap().area(), 41.0 * 31.0);
         // Shift adds an ellipse; Alt takes a lasso's triangle out.
         view.begin(Tool::SelectEllipse, (100.0, 0.0), combine_of(egui::Modifiers::SHIFT, false, Combine::Replace), false, &brush);
         view.update((140.0, 40.0), 1.0, &brush);
-        view.finish(&mut d, 0);
+        view.finish(&mut d, 0, &Filter::default());
         let both = d.selection().unwrap().area();
         assert!(both > 41.0 * 31.0 + 1000.0, "{both}");
         view.begin(Tool::SelectLasso, (-20.0, -20.0), combine_of(egui::Modifiers::ALT, false, Combine::Replace), false, &brush);
         for p in [(10.0, -20.0), (10.0, 10.0), (-20.0, 10.0)] {
             view.update(p, 1.0, &brush);
         }
-        view.finish(&mut d, 0);
+        view.finish(&mut d, 0, &Filter::default());
         assert!(d.selection().unwrap().get(0, 0) == 0);
         assert!(d.selection().unwrap().get(20, 15) > 0);
         // Inverted, then deselected; each a step to undo.
@@ -607,7 +656,7 @@ mod tests {
         assert_eq!(d.selection().unwrap().get(0, 0), 0);
         // A click with nothing drawn deselects.
         view.begin(Tool::SelectRect, (5.0, 5.0), Combine::Replace, false, &brush);
-        view.finish(&mut d, 0);
+        view.finish(&mut d, 0, &Filter::default());
         assert!(d.selection().is_none());
     }
 
@@ -622,7 +671,7 @@ mod tests {
         let rect = |view: &mut SelectView, d: &mut Document, from: (f64, f64), to: (f64, f64), mods: egui::Modifiers, secondary: bool| {
             view.begin(Tool::SelectRect, from, combine_of(mods, secondary, Combine::Replace), secondary, &brush);
             view.update(to, 1.0, &brush);
-            view.finish(d, 0)
+            view.finish(d, 0, &Filter::default())
         };
         rect(&mut view, &mut d, (0.0, 0.0), (20.0, 20.0), egui::Modifiers::NONE, false);
         assert_eq!(d.selection().unwrap().area(), 400.0);
@@ -640,10 +689,10 @@ mod tests {
         assert_eq!(d.selection().unwrap().area(), 400.0);
         // In the Add mode a left click keeps the selection; a right-click clears it.
         view.begin(Tool::SelectRect, (5.0, 5.0), combine_of(egui::Modifiers::NONE, false, Combine::Add), false, &brush);
-        view.finish(&mut d, 0);
+        view.finish(&mut d, 0, &Filter::default());
         assert!(d.selection().is_some());
         view.begin(Tool::SelectRect, (5.0, 5.0), combine_of(egui::Modifiers::NONE, true, Combine::Add), true, &brush);
-        view.finish(&mut d, 0);
+        view.finish(&mut d, 0, &Filter::default());
         assert!(d.selection().is_none());
     }
 
@@ -657,7 +706,7 @@ mod tests {
         };
         view.begin(Tool::SelectBrush, (0.0, 0.0), Combine::Add, false, &brush);
         view.update((60.0, 0.0), 1.0, &brush);
-        view.finish(&mut d, 0);
+        view.finish(&mut d, 0, &Filter::default());
         let s = d.selection().unwrap();
         // Full along the stroke, fading to its sides, nothing past them.
         assert!(s.get(30, 0) >= 245, "{}", s.get(30, 0));

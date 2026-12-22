@@ -83,6 +83,8 @@ pub enum Command {
     RealTerrain,
     /// A script run on the map (see `run_script`).
     RunScript,
+    /// The map made larger or smaller by tiles.
+    MapSize,
     Ores,
     Analyse,
     Theme(ThemeChoice),
@@ -104,6 +106,9 @@ pub enum Command {
     FitMap,
     /// View ▸ Show Annotations: on the map and in 3D, or hidden.
     ShowAnnotations,
+    /// The water and lava drawn in the map and the 3D views, or the
+    /// ground under them.
+    ShowWater,
     ShowSpawn,
     ShowPlayer,
     /// View ▸ Compact mode: one bar at the top and square panels docked flush, or not.
@@ -162,6 +167,7 @@ impl Command {
             Command::Quit => Action::Quit,
             Command::FullScreen => Action::FullScreen,
             Command::FitMap => Action::MapFit,
+            Command::ShowWater => Action::ShowWater,
             _ => return None,
         })
     }
@@ -202,6 +208,8 @@ pub struct State<'a> {
     pub selected: bool,
     /// The annotations are shown.
     pub annotations: bool,
+    /// The map and 3D views show the water.
+    pub water: bool,
     /// The spawn point's pin and the 3D View's mark are shown.
     pub spawn: bool,
     pub player: bool,
@@ -349,6 +357,7 @@ pub fn menus(state: &State) -> Vec<Menu> {
         },
         tipped(Command::Populate, Icon::TreeDeciduous, tr!("Populate whole map…"), map, tr!("Trees, plants, water plants, ores and villages laid as the game lays them, biome by biome: Massif's own layers and structures, to change afterwards")),
         tipped(Command::ReplaceTerrain(None), Icon::Replace, tr!("Replace terrain…"), map, tr!("Every column of one terrain painted with another, over the map or in the selection: to merge duplicates")),
+        tipped(Command::MapSize, Icon::Scaling, tr!("Map Size…"), map, tr!("Add tiles to any side of the map or take them away, the new land eased out of its edges")),
         tipped(Command::RealTerrain, Icon::Earth, tr!("Relief of a Real Place…"), map, tr!("The heights of a place on the Earth, into the selection or the whole map")),
         tipped(Command::ImportMask, Icon::ImageUp, tr!("Import Mask…"), map, tr!("An image painted onto the map: annotations, a layer, a terrain, a biome, water or the height")),
         tipped(Command::AddReference, Icon::ImagePlus, tr!("Add Reference Image…"), map, tr!("A picture over or under the map to trace over: shown only, never exported")),
@@ -377,6 +386,11 @@ pub fn menus(state: &State) -> Vec<Menu> {
         Entry::Item(Item {
             checked: Some(state.annotations),
             ..Item::new(Command::ShowAnnotations, None, tr!("Show Annotations"), map)
+        }),
+        Entry::Item(Item {
+            checked: Some(state.water),
+            tip: Some(tr!("Off, the map and the 3D views show the ground under the water and lava, to paint it. The map keeps its water").to_owned()),
+            ..Item::new(Command::ShowWater, None, tr!("Show Water"), map)
         }),
         Entry::Item(Item {
             checked: Some(state.spawn),
@@ -577,6 +591,7 @@ mod tests {
             theme: ThemeChoice::Dark,
             selected: true,
             annotations: true,
+            water: false,
             spawn: false,
             player: false,
             compact: false,
@@ -704,6 +719,7 @@ mod tests {
                 ("Deselect", Some(("d".to_owned(), command))),
                 ("Invert Selection", Some(("i".to_owned(), shifted))),
                 ("Fit the whole map", Some(("\u{F729}".to_owned(), Modifiers::NONE))),
+                ("Show Water", Some(("w".to_owned(), Modifiers::ALT))),
                 ("Massif Help", Some(("\u{F704}".to_owned(), Modifiers::NONE))),
             ]
         );

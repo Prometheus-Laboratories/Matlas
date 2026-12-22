@@ -24,7 +24,8 @@
 //!   `voxels` (one `u16` per block it has, in the order of the mask).
 
 use crate::chunk::{Chunk, Section, VOLUME};
-use crate::materials::{AIR, Class};
+use crate::materials::{AIR, Class, Materials, reach_bit};
+use std::collections::HashMap;
 
 /// The flag of an entry or a brick holding one material throughout.
 pub const UNIFORM: u32 = 0x8000_0000;
@@ -111,6 +112,67 @@ impl Patch {
         match self.section(x >> 4, z >> 4, y >> 4) {
             Some(s) => class(classes, s.get((x & 15) as usize, (y & 15) as usize, (z & 15) as usize)),
             None => Class::Air,
+        }
+    }
+
+    /// Let the models that reach past their block be seen there: each
+    /// block of air or of a model beside one takes a material of its own
+    /// that names the neighbours whose faces reach into it (see
+    /// [`Materials::with_ghosts`]); a whole block there hides them. Within
+    /// the patch: a model reaching over its side is cut there.
+    pub fn spread_models(&mut self, materials: &Materials) {
+        self.spread(&materials.reaches(), |base, mask| materials.with_ghosts(base, mask));
+    }
+
+    /// [`Self::spread_models`] with what each material reaches into, and
+    /// the material of a base with ghosts.
+    fn spread(&mut self, reach: &[u32], mut with_ghosts: impl FnMut(u16, u32) -> u16) {
+        if reach.iter().all(|&r| r == 0) {
+            return;
+        }
+        let reaches = |m: u16| reach.get(m as usize).copied().unwrap_or(0);
+        let (w, d, h) = (self.width as i32 * 16, self.depth as i32 * 16, self.sections as i32 * 16);
+        // The blocks reached, and from where (the bit toward the model).
+        let mut ghosts: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        for (k, chunk) in self.chunks.iter().enumerate() {
+            let Some(chunk) = chunk else { continue };
+            let (bx, bz) = ((k % self.width) as i32 * 16, (k / self.width) as i32 * 16);
+            for (s, section) in chunk.sections.iter().enumerate() {
+                // (A section all of one model is left as it is.)
+                let Section::Mixed(blocks) = section else { continue };
+                for (i, &m) in blocks.iter().enumerate() {
+                    let r = reaches(m);
+                    if r == 0 {
+                        continue;
+                    }
+                    let (x, y, z) = (bx + (i % 16) as i32, s as i32 * 16 + (i / 256) as i32, bz + ((i / 16) % 16) as i32);
+                    for dz in -1..=1 {
+                        for dy in -1..=1 {
+                            for dx in -1..=1 {
+                                if r & reach_bit([dx, dy, dz]) == 0 {
+                                    continue;
+                                }
+                                let n = (x + dx, y + dy, z + dz);
+                                if n.0 < 0 || n.1 < 0 || n.2 < 0 || n.0 >= w || n.1 >= h || n.2 >= d {
+                                    continue;
+                                }
+                                *ghosts.entry(n).or_default() |= reach_bit([-dx, -dy, -dz]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for ((x, y, z), mask) in ghosts {
+            let k = (z >> 4) as usize * self.width + (x >> 4) as usize;
+            let Some(chunk) = self.chunks[k].as_mut() else { continue };
+            let section = &mut chunk.sections[(y >> 4) as usize];
+            let (lx, ly, lz) = ((x & 15) as usize, (y & 15) as usize, (z & 15) as usize);
+            let base = section.get(lx, ly, lz);
+            let m = with_ghosts(base, mask);
+            if m != base {
+                section.set(lx, ly, lz, m);
+            }
         }
     }
 
@@ -448,5 +510,31 @@ mod tests {
         assert!(built[0].tree.is_empty() && built[0].voxels.is_empty());
         assert_eq!(built[0].top, 16);
         assert_eq!(trace_cpu(&built, 4, [3.5, 70.0, 3.5], [0.0, -1.0, 0.0], 200).map(|h| h.2[1]), Some(15));
+    }
+
+    /// A model reaching past its block east and up: the blocks there are
+    /// told so, the one beside the patch is not.
+    #[test]
+    fn models_reaching_out_mark_their_neighbours() {
+        let mut patch = Patch::new(0, 0, 1, 1, 1);
+        let mut blocks = Box::new([AIR; VOLUME]);
+        let at = |x: usize, y: usize, z: usize| (y * 16 + z) * 16 + x;
+        blocks[at(3, 4, 5)] = 2;
+        blocks[at(15, 0, 0)] = 2;
+        blocks[at(4, 4, 5)] = 1;
+        patch.put(Chunk { x: 0, z: 0, sections: vec![Section::Mixed(blocks)] });
+        // Material 2 reaches east (+x) and east-and-up.
+        let reach = [0, 0, reach_bit([1, 0, 0]) | reach_bit([1, 1, 0])];
+        let mut made: Vec<(u16, u32)> = Vec::new();
+        patch.spread(&reach, |base, mask| {
+            made.push((base, mask));
+            10 + made.len() as u16
+        });
+        made.sort();
+        // East of (3, 4, 5): the opaque block 1, told from the west; above
+        // that, air; east of (15, 0, 0) is outside; up-east of it, too.
+        assert_eq!(made, vec![(AIR, reach_bit([-1, -1, 0])), (1, reach_bit([-1, 0, 0]))]);
+        let s = &patch.chunks[0].as_ref().unwrap().sections[0];
+        assert!(s.get(4, 4, 5) > 10 && s.get(4, 5, 5) > 10 && s.get(3, 4, 5) == 2);
     }
 }

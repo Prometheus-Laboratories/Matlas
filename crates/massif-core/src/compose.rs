@@ -60,6 +60,11 @@ pub struct TileStack<'a> {
     /// The caves of the tile's cave layers, and how many of them count.
     caves: Option<std::sync::Arc<crate::caves::TileCaves>>,
     cave_view: Caves,
+    pos: TilePos,
+    /// The top blocks of the ground just past each side of the tile (west,
+    /// east, north, south), read once from the tiles around (see
+    /// [`TileStack::steep_floor`]).
+    edges: std::sync::OnceLock<[Box<[i32; 128]>; 4]>,
 }
 
 impl<'a> TileStack<'a> {
@@ -96,6 +101,11 @@ impl<'a> TileStack<'a> {
         stack.around = Some(dim);
         stack.set_caves(dim, pos, caves);
         Some(stack)
+    }
+
+    /// The dimension it was gathered from, when it was.
+    pub fn dimension(&self) -> Option<&'a Dimension> {
+        self.around
     }
 
     /// The object layer, sub-canopy layer and tree size painted on the
@@ -184,7 +194,48 @@ impl<'a> TileStack<'a> {
             around: None,
             caves: None,
             cave_view: Caves::Hidden,
+            pos,
+            edges: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Cover steep terrain (see [`crate::world::WorldMeta::cover_steep`]):
+    /// the top of the ground's lowest column among the four beside column
+    /// `cell` (its `y1`), down to which WorldPainter lays the terrain of a
+    /// column; `i32::MAX` where none is lower than anything (no ground
+    /// there, or nothing known of the tiles around).
+    pub fn steep_floor(&self, cell: usize) -> i32 {
+        let ground = self.ground();
+        let (lx, lz) = (cell % 128, cell / 128);
+        let top = |c: usize| block_top(ground.top.get(c)).clamp(self.min_y, self.max_y);
+        let edges = self.edges.get_or_init(|| {
+            let side = |dx: i32, dz: i32, at: &dyn Fn(usize) -> usize| -> Box<[i32; 128]> {
+                let mut out = Box::new([i32::MAX; 128]);
+                if let Some(tile) = self.around.and_then(|d| d.ground().view(TilePos::new(self.pos.x + dx, self.pos.z + dz))) {
+                    for (i, v) in out.iter_mut().enumerate() {
+                        *v = block_top(tile.top.get(at(i))).clamp(self.min_y, self.max_y);
+                    }
+                }
+                out
+            };
+            [side(-1, 0, &|i| i * 128 + 127), side(1, 0, &|i| i * 128), side(0, -1, &|i| 127 * 128 + i), side(0, 1, &|i| i)]
+        });
+        let west = if lx > 0 { top(cell - 1) } else { edges[0][lz] };
+        let east = if lx < 127 { top(cell + 1) } else { edges[1][lz] };
+        let north = if lz > 0 { top(cell - 128) } else { edges[2][lx] };
+        let south = if lz < 127 { top(cell + 128) } else { edges[3][lx] };
+        west.min(east).min(north).min(south)
+    }
+
+    /// How far below its top the terrain of `span`, in column `cell`, goes
+    /// on with Cover steep terrain: down to [`TileStack::steep_floor`],
+    /// for the ground's top only (not a slab's, nor rock). 0 where it does
+    /// not reach past the column's top block.
+    pub fn steep_cover(&self, cell: usize, span: &Span) -> u32 {
+        if span.terrain == TerrainId::ROCK || span.y1 != block_top(self.ground().top.get(cell)).clamp(self.min_y, self.max_y) {
+            return 0;
+        }
+        (span.y1 - self.steep_floor(cell)).max(0) as u32
     }
 
     /// The level whose surface is the top of column `cell`, `top` being
@@ -879,11 +930,17 @@ impl<'a> Materializer<'a> {
     /// [`Materializer::block`] at every height of `span` from `lo` up to
     /// `hi` (both within the span), handed to `put`: the column's hash and
     /// strata worked out once rather than for every block.
-    pub fn recipe_column(&self, span: &Span, x: i32, z: i32, submerged: bool, (lo, hi): (i32, i32), mut put: impl FnMut(i32, BlockId)) {
+    ///
+    /// `cover` (Cover steep terrain, see [`TileStack::steep_cover`]): the
+    /// depth down to which the recipe's last stratum goes on where the
+    /// recipe ends sooner, in place of the substrate; 0 for none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn recipe_column(&self, span: &Span, x: i32, z: i32, submerged: bool, (lo, hi): (i32, i32), cover: u32, mut put: impl FnMut(i32, BlockId)) {
         let def = self.reg.terrain(span.terrain);
         let h = hash2(x, z, self.seed);
         let column = hash3_column(x, z, self.seed);
         let bedrock = self.reg.well_known.bedrock;
+        let last = def.strata.iter().enumerate().next_back();
         let mut strata = def.strata.iter().enumerate();
         // The stratum the depth is in, and the depth where it ends.
         let mut current = None;
@@ -895,6 +952,10 @@ impl<'a> Materializer<'a> {
                     Some((i, s)) => {
                         end = end.saturating_add(stratum_thickness(s.depth, h, i));
                         current = Some((i, s));
+                    }
+                    None if depth < cover && last.is_some() => {
+                        current = last;
+                        end = cover;
                     }
                     None => {
                         current = None;
@@ -1160,7 +1221,7 @@ mod tests {
                     for submerged in [false, true] {
                         let span = Span { y0, y1, top: y1 as f32, terrain: TerrainId(t as u16) };
                         let mut got = Vec::new();
-                        m.recipe_column(&span, x, z, submerged, (y0, y1), |y, b| got.push((y, b)));
+                        m.recipe_column(&span, x, z, submerged, (y0, y1), 0, |y, b| got.push((y, b)));
                         let want: Vec<(i32, BlockId)> = (y0..y1).rev().map(|y| (y, m.block(&span, x, y, z, submerged))).collect();
                         assert_eq!(got, want, "terrain {t} at {x} {z}, {y0}..{y1}");
                     }

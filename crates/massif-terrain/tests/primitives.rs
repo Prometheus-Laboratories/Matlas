@@ -16,7 +16,7 @@ fn compiled(json: &str, size: u32) -> Compiled {
     c
 }
 
-fn whole(c: &Compiled, id: &str, lod: u8) -> Grid {
+fn whole(c: &Compiled, id: &str, lod: i8) -> Grid {
     Engine::new(Settings::default()).whole(c, c.source(id, None).unwrap(), lod, &never).unwrap()
 }
 

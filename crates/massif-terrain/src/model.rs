@@ -34,8 +34,11 @@ use std::collections::BTreeMap;
 
 /// What the `format` field says.
 pub const FORMAT: &str = "massif.terrain-graph";
-/// The version of the format this crate writes.
-pub const VERSION: u32 = 3;
+/// The version of the format this crate writes. 4: a Forest's species
+/// without choices grow as their species says, at the game's sizes in a new
+/// map; those of before are written `oak@grand`. 5: a new Forest grows
+/// on soil only; those of before grow on any ground (`grows_on: "any"`).
+pub const VERSION: u32 = 6;
 
 fn format_name() -> String {
     FORMAT.to_owned()
@@ -79,19 +82,76 @@ impl Default for Graph {
 }
 
 /// What the whole graph shares.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Terrain {
-    /// Side of the square of the world the terrain covers, in blocks
-    /// (left out: the map's own).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<u32>,
+    /// The terrain's own scale: the side of its square, in blocks, what
+    /// every length the nodes take is measured against (left out: 4,096).
+    /// The map never sets it: Apply stretches the terrain over the map,
+    /// the same relief whatever the map's size, with more or less detail a
+    /// block (or lays it a block a block, see `at_scale`).
+    #[serde(default = "Terrain::default_size", skip_serializing_if = "Terrain::is_default_size")]
+    pub size: u32,
+    /// Apply lays the terrain at its own scale, a block of the map a block
+    /// of the terrain, around the map's middle, rather than stretched over
+    /// the map.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_scale: bool,
     /// The seed all the graph's randomness starts from.
     #[serde(default)]
     pub seed: u64,
     /// The sea level, in blocks (left out: the world's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sea_level: Option<f32>,
+    /// Whether the graph has a sea: water up to the sea level wherever the
+    /// ground lies lower. Without one the map takes no water but the
+    /// graph's own (its Map Output's Water), and nothing in the graph is
+    /// under the sea. Graphs saved before the setting keep theirs; a new
+    /// graph starts without (see [`Terrain::dry`]).
+    #[serde(default = "Terrain::yes", skip_serializing_if = "Terrain::is_yes")]
+    pub sea: bool,
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        Self { size: Self::DEFAULT_SIZE, at_scale: false, seed: 0, sea_level: None, sea: true }
+    }
+}
+
+/// The sea level a graph without a sea gives its nodes: the world's floor,
+/// so that no ground is under it.
+pub const NO_SEA: f32 = -64.0;
+
+impl Terrain {
+    /// The terrain's own size a graph takes unless given another.
+    pub const DEFAULT_SIZE: u32 = 4096;
+
+    /// A new graph's settings: no sea.
+    pub fn dry() -> Self {
+        Self { sea: false, ..Self::default() }
+    }
+
+    /// The sea level the graph's nodes and Apply take: its own, else the
+    /// world's `world`; [`NO_SEA`] without a sea.
+    pub fn sea_in(&self, world: f32) -> f32 {
+        if self.sea { self.sea_level.unwrap_or(world) } else { NO_SEA }
+    }
+
+    fn yes() -> bool {
+        true
+    }
+
+    fn is_yes(b: &bool) -> bool {
+        *b
+    }
+
+    fn default_size() -> u32 {
+        Self::DEFAULT_SIZE
+    }
+
+    fn is_default_size(size: &u32) -> bool {
+        *size == Self::DEFAULT_SIZE
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -201,6 +261,11 @@ pub struct Component {
     /// graphs using it still load and work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// A copy of a Workshop composite: where it came from,
+    /// `workshop:<package id>/<name>@<its version there>`, so that it
+    /// follows the package's later versions; empty for the graph's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<PortDecl>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -219,7 +284,7 @@ pub struct Component {
 
 impl Default for Component {
     fn default() -> Self {
-        Self { version: 1, label: String::new(), category: String::new(), summary: String::new(), hidden: false, inputs: Vec::new(), outputs: Vec::new(), exposed: Vec::new(), nodes: BTreeMap::new(), ui: BTreeMap::new(), frames: BTreeMap::new() }
+        Self { version: 1, label: String::new(), category: String::new(), summary: String::new(), hidden: false, source: String::new(), inputs: Vec::new(), outputs: Vec::new(), exposed: Vec::new(), nodes: BTreeMap::new(), ui: BTreeMap::new(), frames: BTreeMap::new() }
     }
 }
 
@@ -298,6 +363,63 @@ pub struct Exposed {
 
 /// Whether a node type names a composite: `project:<name>` or
 /// `massif:<name>` (with `@N` for a later version).
+/// The Forests of `nodes` made before species had their Scale: each
+/// built-in species the tree generator grows, named without choices (or
+/// left at the Forest's default), is written at grand sizes, as it grew.
+fn grand_forests(nodes: &mut BTreeMap<String, Node>) {
+    let Some(spec) = crate::registry::latest("points.forest") else { return };
+    for n in nodes.values_mut().filter(|n| n.kind == "points.forest" || n.kind.starts_with("points.forest@")) {
+        for p in spec.params.iter().filter(|p| p.name.starts_with("species.")) {
+            let crate::registry::ParamKind::Text { default } = p.kind else { continue };
+            let key = n.params.get(p.name).and_then(|v| v.as_str()).unwrap_or(default).to_owned();
+            let grown = massif_core::species::find(&[], &key).is_some_and(|s| s.is_grown() && massif_core::species::is_builtin(&s.id));
+            if !key.contains('@') && grown {
+                n.params.insert(p.name.to_owned(), format!("{}@grand", key.trim()).into());
+            }
+        }
+    }
+}
+
+/// The Forests of a graph of before version 5 keep growing on any ground,
+/// as they did then.
+/// `source` (`node` or `node.output`) with the output's current name, if
+/// the node's type renamed it since.
+fn current_source(nodes: &BTreeMap<String, Node>, source: &str) -> Option<String> {
+    let (node, port) = source.split_once('.')?;
+    let spec = crate::registry::spec(&nodes.get(node)?.kind)?;
+    let now = spec.current_output(port);
+    (now != port).then(|| format!("{node}.{now}"))
+}
+
+/// Links and a component's outputs that name an output renamed since
+/// (Thermal erosion's Talus, now Scree) name it as it is now.
+fn renamed_outputs(nodes: &mut BTreeMap<String, Node>, outputs: Option<&mut Vec<OutputDecl>>) {
+    let mut moved: Vec<(String, String, String)> = Vec::new();
+    for (id, n) in nodes.iter() {
+        for (input, source) in &n.inputs {
+            if let Some(now) = current_source(nodes, source) {
+                moved.push((id.clone(), input.clone(), now));
+            }
+        }
+    }
+    for (id, input, now) in moved {
+        if let Some(n) = nodes.get_mut(&id) {
+            n.inputs.insert(input, now);
+        }
+    }
+    for o in outputs.into_iter().flatten() {
+        if let Some(now) = current_source(nodes, &o.from) {
+            o.from = now;
+        }
+    }
+}
+
+fn any_ground_forests(nodes: &mut BTreeMap<String, Node>) {
+    for n in nodes.values_mut().filter(|n| n.kind == "points.forest" || n.kind.starts_with("points.forest@")) {
+        n.params.entry("grows_on".to_owned()).or_insert_with(|| "any".into());
+    }
+}
+
 pub fn is_component_type(kind: &str) -> bool {
     kind.starts_with("project:") || kind.starts_with("massif:")
 }
@@ -366,10 +488,39 @@ impl Graph {
 
     /// Brings a graph of an earlier version up to this one, losing
     /// nothing: version 2's frames, which the editor kept under `editor`,
-    /// become the graph's own, holding the nodes that sit inside them. A
-    /// graph of a later version is left as it is (and not built).
+    /// become the graph's own, holding the nodes that sit inside them;
+    /// version 3's Forests keep the grand trees their built-in species grew
+    /// then (`oak` becomes `oak@grand`). A graph of a later version is left
+    /// as it is (and not built).
     pub fn upgrade(&mut self) {
+        // Whatever the version: outputs are renamed within one.
+        renamed_outputs(&mut self.nodes, None);
+        for c in self.components.values_mut() {
+            renamed_outputs(&mut c.nodes, Some(&mut c.outputs));
+        }
+        if self.version >= VERSION {
+            return;
+        }
+        if self.version < 6 {
+            // Heights were blocks of the world: the Map Output keeps them so.
+            for n in self.nodes.values_mut().chain(self.components.values_mut().flat_map(|c| c.nodes.values_mut())) {
+                if n.kind == "output.map" && !n.params.contains_key("heights") {
+                    n.params.insert("heights".to_owned(), serde_json::Value::from("range"));
+                }
+            }
+        }
+        if self.version < 4 {
+            grand_forests(&mut self.nodes);
+            for c in self.components.values_mut() {
+                grand_forests(&mut c.nodes);
+            }
+        }
+        any_ground_forests(&mut self.nodes);
+        for c in self.components.values_mut() {
+            any_ground_forests(&mut c.nodes);
+        }
         if self.version >= 3 {
+            self.version = VERSION;
             return;
         }
         if self.frames.is_empty()
@@ -424,6 +575,44 @@ impl Graph {
 mod tests {
     use super::*;
 
+    /// A graph saved before the Sea setting keeps its sea, at its level or
+    /// the world's; a new graph starts without one, which it keeps once
+    /// saved, and its nodes see no ground under a sea.
+    #[test]
+    fn old_graphs_keep_their_sea_and_new_ones_start_dry() {
+        let old = Graph::from_json(r#"{ "nodes": {} }"#).unwrap();
+        assert!(old.terrain.sea);
+        assert_eq!(old.terrain.sea_in(62.0), 62.0);
+        let set = Graph::from_json(r#"{ "terrain": { "sea_level": 40 }, "nodes": {} }"#).unwrap();
+        assert_eq!(set.terrain.sea_in(62.0), 40.0);
+        let new = Graph { terrain: Terrain::dry(), ..Graph::default() };
+        let json = serde_json::to_string(&new).unwrap();
+        assert!(json.contains(r#""sea":false"#), "{json}");
+        let back = Graph::from_json(&json).unwrap();
+        assert!(!back.terrain.sea);
+        assert_eq!(back.terrain.sea_in(62.0), NO_SEA);
+        assert!(!serde_json::to_string(&old).unwrap().contains(r#""sea""#), "a graph with a sea is saved as before");
+        let space = crate::compile::compile_in(&back, crate::space::Space::new(1024), 256, std::sync::Arc::new(crate::kernel::NoEnv)).0.space;
+        assert!(!space.has_sea());
+        let space = crate::compile::compile_in(&old, crate::space::Space::new(1024), 256, std::sync::Arc::new(crate::kernel::NoEnv)).0.space;
+        assert!(space.has_sea() && space.sea_level == 62.0);
+    }
+
+    /// Thermal erosion's Talus is Scree: a graph naming the old output
+    /// reads it, and is rewritten with the new name, in its components too.
+    #[test]
+    fn renamed_outputs_still_read() {
+        let mut g = Graph::from_json(r#"{ "version": 5, "nodes": {
+            "t": { "type": "erosion.thermal" },
+            "m": { "type": "adjust.blur", "inputs": { "in": "t.talus" } } },
+          "components": { "project:x": { "label": "X", "outputs": [{ "name": "talus", "label": "Talus", "from": "t.talus" }], "nodes": { "t": { "type": "erosion.thermal" } } } } }"#).unwrap();
+        assert_eq!(g.nodes["m"].inputs["in"], "t.scree");
+        assert_eq!(g.components["project:x"].outputs[0].from, "t.scree");
+        assert_eq!(crate::registry::spec("erosion.thermal").unwrap().output("talus"), Some(1));
+        g.upgrade();
+        assert_eq!(g.nodes["m"].inputs["in"], "t.scree");
+    }
+
     #[test]
     fn reads_and_writes() {
         let text = r#"{
@@ -462,6 +651,28 @@ mod tests {
         assert!(moved.same_terrain(&g) && moved != g);
         moved.set("hills", "scale", 900);
         assert!(!moved.same_terrain(&g));
+    }
+
+    #[test]
+    fn a_forest_of_version_3_keeps_its_grand_trees() {
+        let text = r#"{ "version": 3, "nodes": {
+            "f": { "type": "points.forest", "params": { "species.2": "Dead tree", "species.3": "big_oaks", "species.4": "my_fir" } },
+            "g": { "type": "points.forest", "params": { "species.1": "spruce@game", "species.2": "none" } } },
+            "components": { "wood": { "label": "Wood", "nodes": { "f": { "type": "points.forest" } } } } }"#;
+        let g = Graph::from_json(text).unwrap();
+        assert_eq!(g.version, VERSION);
+        let f = &g.nodes["f"].params;
+        // The default oak written out, grand; the tree pack's and the map's
+        // own as they were.
+        assert_eq!((f["species.1"].as_str(), f["species.2"].as_str(), f["species.3"].as_str(), f["species.4"].as_str()), (Some("oak@grand"), Some("Dead tree@grand"), Some("big_oaks"), Some("my_fir")));
+        let g2 = &g.nodes["g"].params;
+        assert_eq!((g2["species.1"].as_str(), g2["species.2"].as_str(), g2["species.3"].as_str()), (Some("spruce@game"), Some("none"), Some("birch@grand")));
+        assert_eq!(g.components["wood"].nodes["f"].params["species.2"].as_str(), Some("spruce@grand"));
+        // Read again: as it is.
+        assert_eq!(Graph::from_json(&g.to_json()).unwrap(), g);
+        // A graph of this version: bare ids, the species' own choices.
+        let new = Graph::from_json(r#"{ "nodes": { "f": { "type": "points.forest" } } }"#).unwrap();
+        assert!(new.nodes["f"].params.is_empty());
     }
 
     #[test]

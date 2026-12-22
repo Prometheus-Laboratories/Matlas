@@ -123,6 +123,9 @@ struct Settings {
     /// choice of pictures there, `home_background` and `backdrops_seen`,
     /// read as ever: what is not a field any more is left out.)
     animate_backdrop: bool,
+    /// It goes on moving while another window is in front, at most 30
+    /// frames a second.
+    animate_in_background: bool,
     /// The background behind the home screen: its style, and each style's
     /// settings.
     backdrop: crate::backdrop::Background,
@@ -170,6 +173,10 @@ struct Settings {
     /// The 2D map shows the biomes while a biome tool is in hand, the
     /// terrains while a terrain one is (Settings ▸ Appearance).
     map_follows_tool: bool,
+    /// The Info panel shows heights with their decimals, as stored (a
+    /// layered WorldPainter map's 18.875), and water depths to match
+    /// (Settings ▸ Appearance).
+    exact_heights: bool,
     /// Compact mode: the window's commands, sides and workspaces on one row
     /// at the top, and square panels docked flush, one line between them.
     compact: bool,
@@ -205,6 +212,9 @@ struct Settings {
     wp_import: WpImportOptions,
     /// The names exports are offered under (Settings ▸ Export).
     file_names: crate::file_names::Naming,
+    /// What the export of Minecraft worlds remembers and proposes
+    /// (Settings ▸ Export ▸ Minecraft worlds).
+    world_export: crate::world_export::WorldExport,
     /// How the Generator Viewer looks, as last chosen (none: its defaults).
     viewer: Option<crate::terrain::viewer_prefs::ViewerPrefs>,
 }
@@ -287,6 +297,7 @@ impl Default for Settings {
             loader: crate::loader::Pattern::Orbit,
             tool_icons: crate::icons::IconStyle::Line,
             animate_backdrop: true,
+            animate_in_background: true,
             backdrop: crate::backdrop::Background::default(),
             reticle: crate::reticle::Reticle::default(),
             developer: false,
@@ -306,9 +317,11 @@ impl Default for Settings {
             no_slow_note: false,
             pack_author: String::new(),
             map_follows_tool: true,
+            exact_heights: false,
             compact: false,
             depots: Vec::new(),
             rule_presets: Vec::new(),
+            world_export: Default::default(),
             extensions_off: Vec::new(),
             language: crate::i18n::Language::System,
             tour_done: false,
@@ -408,6 +421,16 @@ struct ExportForm {
     tab: ExportTab,
     parent: PathBuf,
     name: String,
+    /// The name the settings gave the world in `parent`: changed with the
+    /// folder while the user has not typed another.
+    auto_name: String,
+    /// The world's name before its folder is made free (see
+    /// [`crate::world_export::WorldExport::world_name`]).
+    stem: String,
+    /// The version proposed for `parent`, and why; `None` when the folder
+    /// says nothing or Settings ▸ Export does not detect it.
+    detected: Option<crate::world_export::Detected>,
+    detect: bool,
     game_mode: GameMode,
     difficulty: massif_anvil::Difficulty,
     hardcore: bool,
@@ -517,6 +540,30 @@ fn mod_uses(reg: &massif_core::registry::Registry, cat: Option<&massif_assets::C
 /// The versions the export offers, newest first: every release known, and
 /// the games installed on this computer (true), whose own data version is
 /// read from them when they are newer than the list.
+/// The versions' names and data versions, for [`crate::world_export::detect`].
+fn version_list(versions: &[(massif_anvil::Target, bool)]) -> Vec<(String, i32)> {
+    versions.iter().map(|(t, _)| (t.name.clone(), t.data_version)).collect()
+}
+
+impl ExportForm {
+    /// Export into `dir`: the version it is for proposed (when the settings
+    /// detect it), and the name the settings gave made free there, unless
+    /// the user typed another.
+    fn set_folder(&mut self, dir: PathBuf) {
+        if self.name.trim() == self.auto_name {
+            self.name = crate::world_export::free_folder(&dir, &self.stem);
+            self.auto_name.clone_from(&self.name);
+        }
+        self.parent = dir;
+        if self.detect {
+            self.detected = crate::world_export::detect(&self.parent, &version_list(&self.versions));
+            if let Some(t) = self.detected.as_ref().and_then(|d| self.versions.iter().find(|(t, _)| t.name == d.version)) {
+                self.target = t.0.clone();
+            }
+        }
+    }
+}
+
 fn export_versions() -> Vec<(massif_anvil::Target, bool)> {
     let mut versions: Vec<(massif_anvil::Target, bool)> = massif_anvil::Target::releases().into_iter().map(|t| (t, false)).collect();
     for jar in massif_assets::find_jars() {
@@ -581,6 +628,8 @@ enum Dialog {
     Snowfall(Box<crate::snowfall_ui::SnowfallForm>),
     Populate(Box<crate::populate_ui::PopulateForm>),
     GrowTrees(Box<crate::grow_trees::GrowForm>),
+    /// The Building Designer, on one building of the map (1.6).
+    BuildingDesigner(Box<crate::settlements_ui::Designer>),
     /// The survival check of the whole map.
     Analysis(Box<crate::analysis::AnalysisView>),
     /// The ores the export lays.
@@ -601,6 +650,8 @@ enum Dialog {
     /// The selection to write as a schematic: its settings, its blocks and
     /// its file as they are built.
     ExportSchematic(Box<crate::schem_export::SchemForm>),
+    /// The map made larger or smaller: its new tiles, and what fills them.
+    MapSize(Box<crate::map_size::SizeForm>),
     /// The relief of a real place: where, at what scale, how high.
     Real(Box<crate::real_terrain::RealForm>),
     /// A save point to make (`None`) or rename (its index): its name.
@@ -740,6 +791,9 @@ pub struct MassifApp {
     inspected: Option<Inspected>,
     legend: Option<Legend>,
     map_center: Option<[f64; 2]>,
+    /// Where the map last used looked: a map opened anew (another
+    /// workspace's) looks there too, as the 3D view keeps its own.
+    map_framing: Option<crate::map_view::Framing>,
     /// The map editor keyboard zooming applies to: the last one used.
     active_map: Option<AreaId>,
     jobs: Vec<Job>,
@@ -1259,6 +1313,7 @@ impl MassifApp {
         let recent = self.settings.recent.clone();
         let mut action = None;
         let animate = self.settings.animate_backdrop;
+        let animate_unfocused = self.settings.animate_in_background;
         let background = self.settings.backdrop;
         let large_maps = self.settings.large_maps;
         let update = self.update_offer().map(|r| r.tag_name.trim_start_matches('v').to_owned());
@@ -1266,6 +1321,7 @@ impl MassifApp {
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
             if let Some(home) = &mut self.home {
                 home.animate = animate;
+                home.animate_unfocused = animate_unfocused;
                 home.background = background;
                 home.new_map.large_maps = large_maps;
                 if home.new_map.palettes != palettes {
@@ -1496,6 +1552,7 @@ impl MassifApp {
             legend: None,
             map_center: None,
             active_map: None,
+            map_framing: None,
             jobs: Vec::new(),
             dialog: None,
             wp_import: None,
@@ -1570,6 +1627,13 @@ impl MassifApp {
             backdrop_preview: Default::default(),
             sample: None,
         }
+    }
+
+    /// The view of map area `id`, opened where the last map looked
+    /// (`framing`) when it is new: a workspace's map shows the part of the
+    /// map the last one did.
+    fn map_view(maps: &mut HashMap<AreaId, MapView>, framing: Option<crate::map_view::Framing>, id: AreaId) -> &mut MapView {
+        maps.entry(id).or_insert_with(|| framing.map(MapView::with_framing).unwrap_or_default())
     }
 
     /// The open map, for tests outside this module.
@@ -1807,6 +1871,10 @@ impl MassifApp {
             crate::widgets::row(ui, tr!("Switch the map's view with the tool"), |ui| {
                 crate::widgets::switch(ui, &mut self.settings.map_follows_tool);
             });
+            // A layered map's heights are fractions of a block.
+            crate::widgets::row(ui, tr!("Heights with decimals in Info"), |ui| {
+                crate::widgets::switch(ui, &mut self.settings.exact_heights);
+            });
         });
         if crate::i18n::current() != crate::i18n::Language::English {
             ui.add_space(8.0);
@@ -1822,12 +1890,11 @@ impl MassifApp {
         self.prefs_home_background(ui, ctx);
     }
 
-    /// The home screen's background: its style, a live picture of it, and
-    /// that style's few settings — none to touch for it to look right.
+    /// The home screen's background: its style, and a live picture of it;
+    /// for a plain colour, the colours to pick from in the picture's place.
     fn prefs_home_background(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        use crate::backdrop::{Direction, FPS, Motion, PrismPalette, RidgesPalette, Shape, Style, WavesPalette};
+        use crate::backdrop::{Style, Swatch};
         let pal = Palette::of(ui);
-        let page = crate::home::backdrop_fill(&pal);
         let reduced = theme::reduce_motion(ctx);
         crate::widgets::well(ui, |ui| {
             crate::widgets::row(ui, tr!("Style"), |ui| {
@@ -1838,163 +1905,70 @@ impl MassifApp {
                     crate::sounds::play(Cue::Select);
                 }
             });
-            // The picture, alive while the background would move.
+            let style = self.settings.backdrop.style;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 172.0), Sense::hover());
             ui.painter().hline(rect.x_range().expand(12.0), rect.top(), Stroke::new(1.0, pal.border));
             let picture = rect.shrink2(vec2(0.0, 10.0));
-            let moving = self.settings.animate_backdrop && !reduced;
-            let speed = match self.settings.backdrop.style {
-                Style::Ridges => 1.0,
-                Style::Waves => self.settings.backdrop.waves.speed,
-                Style::Pixel => self.settings.backdrop.pixel.speed,
-                Style::Prism => self.settings.backdrop.prism.speed,
-            };
-            let frame = if moving { (ctx.input(|i| i.time) * FPS) as i64 } else { 0 };
-            let ppp = ctx.pixels_per_point();
-            let cell = (2.0 * ppp).round().max(1.0) / ppp;
-            let size = [(picture.width() / cell).ceil() as usize, (picture.height() / cell).ceil() as usize];
-            let (texture, uv) = self.backdrop_preview.texture(ctx, &pal, &self.settings.backdrop, size, frame);
-            ui.painter().add(egui::epaint::RectShape::filled(picture, theme::TILE_RADIUS, Color32::WHITE).with_texture(texture, uv));
-            ui.painter().rect_stroke(picture, theme::TILE_RADIUS, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
-            if moving && speed > 0.0 {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(1.0 / FPS));
-            }
-            let percent = |v: f64, _: std::ops::RangeInclusive<usize>| format!("{:.0}%", v * 100.0);
-            let parse = crate::widgets::parse_percent;
-            // A palette: its colours in a disc, its name, in a menu of rows.
-            let palette_row = |ui: &mut Ui, id: &str, names: Vec<(&'static str, Vec<Color32>)>, chosen: usize| -> Option<usize> {
-                let mut picked = None;
-                crate::widgets::row(ui, tr!("Palette"), |ui| {
-                    let swatch = |ui: &Ui, c: egui::Pos2, colours: &[Color32], r: f32| {
-                        let n = colours.len().max(1);
-                        for (k, colour) in colours.iter().enumerate() {
-                            let start = std::f32::consts::TAU * k as f32 / n as f32 - std::f32::consts::FRAC_PI_2;
-                            let mut points = vec![c];
-                            points.extend((0..=6).map(|i| {
-                                let a = start + std::f32::consts::TAU / n as f32 * i as f32 / 6.0;
-                                c + vec2(a.cos(), a.sin()) * r
-                            }));
-                            ui.painter().add(egui::Shape::convex_polygon(points, *colour, Stroke::NONE));
-                        }
-                        ui.painter().circle_stroke(c, r, Stroke::new(1.0, pal.border));
+            if style == Style::Solid {
+                // The colours, six a row, each with words over it as the
+                // home screen writes them.
+                let (cols, gap) = (6usize, 8.0);
+                let size = vec2((picture.width() - gap * (cols - 1) as f32) / cols as f32, (picture.height() - gap) / 2.0);
+                for (k, swatch) in Swatch::ALL.into_iter().enumerate() {
+                    let at = picture.min + vec2((k % cols) as f32 * (size.x + gap), (k / cols) as f32 * (size.y + gap));
+                    let tile = Rect::from_min_size(at, size);
+                    let response = ui.interact(tile, ui.make_persistent_id(("swatch", k)), Sense::click());
+                    let chosen = self.settings.backdrop.solid == swatch;
+                    let name = crate::i18n::tr_name(swatch.label());
+                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
+                    let painter = ui.painter();
+                    painter.rect_filled(tile, theme::TILE_RADIUS, swatch.colour(&pal));
+                    let edge = if chosen {
+                        Stroke::new(2.0, pal.accent)
+                    } else if response.hovered() {
+                        Stroke::new(1.0, pal.text)
+                    } else {
+                        Stroke::new(1.0, pal.border)
                     };
-                    let name = crate::i18n::tr_name(names[chosen].0);
-                    crate::widgets::combo(id).selected_text(name).width(150.0).show_ui(ui, |ui| {
-                        for (k, (label, colours)) in names.iter().enumerate() {
-                            let (rect, response) = ui.allocate_exact_size(vec2(170.0, 28.0), Sense::click());
-                            if response.hovered() || k == chosen {
-                                ui.painter().rect_filled(rect, theme::TILE_RADIUS, if k == chosen { pal.accent_soft } else { theme::mix(pal.well(), pal.text, 0.05) });
-                            }
-                            swatch(ui, pos2(rect.left() + 16.0, rect.center().y), colours, 9.0);
-                            let text = crate::i18n::tr_name(label);
-                            ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, text, FontId::proportional(12.5), pal.text);
-                            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, k == chosen, text));
-                            if response.clicked() {
-                                picked = Some(k);
-                            }
-                        }
-                    });
-                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-                    swatch(ui, rect.center(), &names[chosen].1, 9.0);
-                });
-                picked
-            };
-            let arrows: Vec<String> = Direction::ALL.iter().map(|d| theme::glyph(d.icon()).to_string()).collect();
-            let arrows: Vec<&str> = arrows.iter().map(String::as_str).collect();
-            let ways: Vec<&str> = Direction::ALL.iter().map(|d| crate::i18n::tr_name(d.label())).collect();
-            let b = &mut self.settings.backdrop;
-            match b.style {
-                Style::Ridges => {
-                    let names = RidgesPalette::ALL.iter().map(|p| (p.label(), p.swatch(&pal, page))).collect();
-                    if let Some(k) = palette_row(ui, "ridges palette", names, RidgesPalette::ALL.iter().position(|p| *p == b.ridges.palette).unwrap_or(0)) {
-                        b.ridges.palette = RidgesPalette::ALL[k];
+                    painter.rect_stroke(tile, theme::TILE_RADIUS, edge, egui::StrokeKind::Inside);
+                    painter.text(tile.center() - vec2(0.0, 7.0), Align2::CENTER_CENTER, "Aa", FontId::proportional(17.0), pal.text);
+                    painter.text(tile.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, name, FontId::proportional(11.0), crate::home::art_weak(&pal));
+                    if response.clicked() && !chosen {
+                        self.settings.backdrop.solid = swatch;
                         crate::sounds::play(Cue::Select);
                     }
-                    crate::widgets::row(ui, tr!("Height"), |ui| {
-                        ui.add(crate::widgets::Field::new(&mut b.ridges.height, 0.6..=1.4).custom_formatter(percent).custom_parser(parse).width(150.0));
-                    });
-                    crate::widgets::row(ui, tr!("Glow"), |ui| {
-                        ui.add(crate::widgets::Field::new(&mut b.ridges.glow, 0.0..=1.5).custom_formatter(percent).custom_parser(parse).width(150.0));
-                    });
-                    crate::widgets::row(ui, tr!("Ranges"), |ui| {
-                        ui.add(crate::widgets::Field::new(&mut b.ridges.ranges, 3..=8).width(150.0));
-                    });
                 }
-                Style::Waves => {
-                    let names = WavesPalette::ALL.iter().map(|p| (p.label(), p.swatch(&pal, page))).collect();
-                    if let Some(k) = palette_row(ui, "waves palette", names, WavesPalette::ALL.iter().position(|p| *p == b.waves.palette).unwrap_or(0)) {
-                        b.waves.palette = WavesPalette::ALL[k];
-                        crate::sounds::play(Cue::Select);
-                    }
-                    crate::widgets::row(ui, tr!("Scale"), |ui| {
-                        ui.add(crate::widgets::Field::new(&mut b.waves.scale, 0.5..=2.0).custom_formatter(percent).custom_parser(parse).width(150.0));
-                    });
-                    crate::widgets::row(ui, tr!("Melt"), |ui| {
-                        ui.add(crate::widgets::Field::new(&mut b.waves.melt, 0.0..=1.0).custom_formatter(percent).custom_parser(parse).width(150.0));
-                    });
-                    crate::widgets::row(ui, tr!("Speed"), |ui| {
-                        ui.add_enabled(moving, crate::widgets::Field::new(&mut b.waves.speed, 0.0..=2.0).custom_formatter(percent).custom_parser(parse).width(150.0));
-                    });
-                    crate::widgets::row(ui, tr!("Direction"), |ui| {
-                        let on: Vec<bool> = Direction::ALL.iter().map(|d| b.waves.direction == *d).collect();
-                        if let Some(k) = crate::widgets::button_group_named(ui, "waves direction", &arrows, &ways, &on) {
-                            b.waves.direction = Direction::ALL[k];
-                            crate::sounds::play(Cue::Select);
-                        }
-                    });
+            } else {
+                // The picture, alive while the background would move.
+                let moving = self.settings.animate_backdrop && !reduced;
+                let fps = style.fps();
+                let frame = if moving { (ctx.input(|i| i.time) * fps) as i64 } else { 0 };
+                let ppp = ctx.pixels_per_point();
+                let cell = (2.0 * ppp).round().max(1.0) / ppp;
+                let size = [(picture.width() / cell).ceil() as usize, (picture.height() / cell).ceil() as usize];
+                let (texture, uv) = self.backdrop_preview.texture(ctx, &pal, style, size, frame);
+                ui.painter().add(egui::epaint::RectShape::filled(picture, theme::TILE_RADIUS, Color32::WHITE).with_texture(texture, uv));
+                ui.painter().rect_stroke(picture, theme::TILE_RADIUS, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+                if moving {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(1.0 / fps));
                 }
-                Style::Pixel => {
-                    let names = WavesPalette::ALL.iter().map(|p| (p.label(), p.swatch(&pal, page))).collect();
-                    if let Some(k) = palette_row(ui, "pixel palette", names, WavesPalette::ALL.iter().position(|p| *p == b.pixel.palette).unwrap_or(0)) {
-                        b.pixel.palette = WavesPalette::ALL[k];
-                        crate::sounds::play(Cue::Select);
-                    }
-                    crate::widgets::row(ui, tr!("Pixel size"), |ui| {
-                        ui.add(crate::widgets::Field::new(&mut b.pixel.across, 12.0..=96.0).max_decimals(0).suffix(tr!(" across")).width(150.0));
-                    });
-                    crate::widgets::row(ui, tr!("Speed"), |ui| {
-                        ui.add_enabled(moving, crate::widgets::Field::new(&mut b.pixel.speed, 0.0..=2.0).custom_formatter(percent).custom_parser(parse).width(150.0));
-                    });
-                }
-                Style::Prism => {
-                    let names = PrismPalette::ALL.iter().map(|p| (p.label(), p.swatch(&pal, page))).collect();
-                    if let Some(k) = palette_row(ui, "prism palette", names, PrismPalette::ALL.iter().position(|p| *p == b.prism.palette).unwrap_or(0)) {
-                        b.prism.palette = PrismPalette::ALL[k];
-                        crate::sounds::play(Cue::Select);
-                    }
-                    crate::widgets::row(ui, tr!("Shape"), |ui| {
-                        let labels: Vec<&str> = Shape::ALL.iter().map(|s| crate::i18n::tr_name(s.label())).collect();
-                        let on: Vec<bool> = Shape::ALL.iter().map(|s| b.prism.shape == *s).collect();
-                        if let Some(k) = crate::widgets::button_group(ui, "prism shape", &labels, &on) {
-                            b.prism.shape = Shape::ALL[k];
-                            crate::sounds::play(Cue::Select);
-                        }
-                    });
-                    crate::widgets::row(ui, tr!("Direction"), |ui| {
-                        let on: Vec<bool> = Direction::ALL.iter().map(|d| b.prism.direction == *d).collect();
-                        if let Some(k) = crate::widgets::button_group_named(ui, "prism direction", &arrows, &ways, &on) {
-                            b.prism.direction = Direction::ALL[k];
-                            crate::sounds::play(Cue::Select);
-                        }
-                    });
-                    crate::widgets::row(ui, tr!("Motion"), |ui| {
-                        let labels: Vec<&str> = Motion::ALL.iter().map(|m| crate::i18n::tr_name(m.label())).collect();
-                        let on: Vec<bool> = Motion::ALL.iter().map(|m| b.prism.motion == *m).collect();
-                        if let Some(k) = crate::widgets::button_group(ui, "prism motion", &labels, &on) {
-                            b.prism.motion = Motion::ALL[k];
-                            crate::sounds::play(Cue::Select);
-                        }
-                    });
-                    crate::widgets::row(ui, tr!("Speed"), |ui| {
-                        ui.add_enabled(moving, crate::widgets::Field::new(&mut b.prism.speed, 0.0..=2.0).custom_formatter(percent).custom_parser(parse).width(150.0));
-                    });
-                }
+            }
+            if style == Style::Solid {
+                return;
             }
             crate::widgets::row(ui, tr!("Animate the background"), |ui| {
                 let mut on = self.settings.animate_backdrop && !reduced;
-                let tip = if reduced { tr!("Still: Reduce motion is on (Accessibility)") } else { tr!("It moves slowly, and stops when the window is behind another") };
+                let tip = if reduced { tr!("Still: Reduce motion is on (Accessibility)") } else { tr!("It moves slowly, and stops when the window is minimised or hidden") };
                 if ui.add_enabled_ui(!reduced, |ui| crate::widgets::switch(ui, &mut on)).inner.on_hover_text(tip).changed() {
                     self.settings.animate_backdrop = on;
+                }
+            });
+            crate::widgets::row(ui, tr!("Animate in the background"), |ui| {
+                let live = self.settings.animate_backdrop && !reduced;
+                let mut on = self.settings.animate_in_background && live;
+                let tip = if live { tr!("It goes on moving while another window is in front, at 30 frames a second at most") } else { tr!("Animate the background is off") };
+                if ui.add_enabled_ui(live, |ui| crate::widgets::switch(ui, &mut on)).inner.on_hover_text(tip).changed() {
+                    self.settings.animate_in_background = on;
                 }
             });
         });
@@ -2323,6 +2297,8 @@ impl MassifApp {
         );
         self.prefs_file_names(ui);
         ui.add_space(14.0);
+        self.prefs_world_export(ui);
+        ui.add_space(14.0);
         ui.label(RichText::new(tr!("World rules")).size(13.0).medium());
         ui.add_space(6.0);
         if self.settings.rule_presets.is_empty() {
@@ -2449,6 +2425,79 @@ impl MassifApp {
         let preview = n.format(&Export { name: &name, kind: tr!("Render"), size: Some([1920, 1080]) }, Moment::now(), now.counter + 1);
         ui.label(RichText::new(tr!("A render would be named {preview}", preview = format!("{preview}.png"))).size(12.0).color(pal.text));
         ui.add(egui::Label::new(RichText::new(tr!("Tokens: {tokens}. Characters no system takes become a dash, and a name already in the folder gets -2, -3 after it.", tokens = TOKENS.join(" "))).size(11.5).color(pal.weak)).wrap());
+    }
+
+    /// Where Minecraft worlds go, for which version, and their names: what
+    /// the export dialog opens with (the last export's folder and version,
+    /// which each export keeps).
+    fn prefs_world_export(&mut self, ui: &mut Ui) {
+        use crate::world_export::{DEFAULT_TEMPLATE, PRESETS};
+        let pal = Palette::of(ui);
+        ui.label(RichText::new(tr!("Minecraft worlds")).size(13.0).medium());
+        ui.add_space(6.0);
+        let naming = crate::file_names::current();
+        let w = &mut self.settings.world_export;
+        crate::widgets::well(ui, |ui| {
+            crate::widgets::row(ui, tr!("Folder"), |ui| {
+                let shown = w.folder.clone().or_else(massif_anvil::default_saves_dir);
+                if ui.button(tr!("Choose…")).clicked()
+                    && let Some(f) = rfd::FileDialog::new().set_directory(shown.clone().filter(|d| d.is_dir()).unwrap_or_else(|| std::env::home_dir().unwrap_or_default())).pick_folder()
+                {
+                    w.folder = Some(f);
+                }
+                if w.folder.is_some() && ui.add(egui::Button::new(RichText::new(theme::glyph(Icon::RotateCcw).to_string()).color(pal.weak)).frame(false)).on_hover_text(tr!("Back to the game's saves folder")).clicked() {
+                    w.folder = None;
+                }
+                let text = match &shown {
+                    Some(d) if w.folder.is_none() => tr!("{dir} (the game's saves)", dir = d.display()),
+                    Some(d) => d.display().to_string(),
+                    None => tr!("the game's saves folder").to_owned(),
+                };
+                // As wide as the row leaves beside its name, cut from the left.
+                let room = (ui.available_width() - 90.0).max(60.0);
+                ui.allocate_ui(vec2(room, ui.spacing().interact_size.y), |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(text).size(11.5).color(pal.weak)).truncate()).on_hover_text(shown.as_ref().map(|d| d.display().to_string()).unwrap_or_default());
+                    });
+                });
+            });
+            crate::widgets::row(ui, tr!("Version"), |ui| {
+                let label = w.version.clone().map_or_else(|| tr!("The map's mods', else the newest installed").to_owned(), |v| tr!("Java {v}", v));
+                crate::widgets::combo("world export version").selected_text(label).width(240.0).height(320.0).show_ui(ui, |ui| {
+                    if ui.selectable_label(w.version.is_none(), tr!("The map's mods', else the newest installed")).clicked() {
+                        w.version = None;
+                    }
+                    for t in massif_anvil::Target::releases() {
+                        if ui.selectable_label(w.version.as_deref() == Some(t.name.as_str()), tr!("Java {name}", name = t.name)).clicked() {
+                            w.version = Some(t.name.clone());
+                        }
+                    }
+                });
+            });
+            crate::widgets::row(ui, tr!("Detect the version"), |ui| {
+                crate::widgets::switch(ui, &mut w.detect);
+                ui.label(RichText::new(tr!("from the instance or the worlds of the folder chosen")).size(11.5).color(pal.weak));
+            });
+            crate::widgets::row(ui, tr!("World names"), |ui| {
+                ui.add_sized(vec2(210.0, ui.spacing().interact_size.y), egui::TextEdit::singleline(&mut w.template));
+            });
+            crate::widgets::row(ui, tr!("Ready ones"), |ui| {
+                crate::widgets::combo("world name presets").selected_text(tr!("Choose…")).width(210.0).show_ui(ui, |ui| {
+                    for p in PRESETS {
+                        if ui.selectable_label(w.template == p, p).clicked() {
+                            w.template = p.to_owned();
+                        }
+                    }
+                });
+            });
+        });
+        if w.template.trim().is_empty() {
+            w.template = DEFAULT_TEMPLATE.to_owned();
+        }
+        ui.add_space(4.0);
+        let preview = w.stem(&naming, &self.doc.world.meta.name, None, crate::file_names::Moment::now());
+        ui.label(RichText::new(tr!("A world would be named {preview}", preview)).size(12.0).color(pal.text));
+        ui.add(egui::Label::new(RichText::new(tr!("Each export keeps its folder and version for the next. A name already in the folder gets -2, -3 after it.")).size(11.5).color(pal.weak)).wrap());
     }
 
     fn prefs_updates(&mut self, ui: &mut Ui) {
@@ -2883,11 +2932,10 @@ impl MassifApp {
             ("High contrast".to_owned(), format!("{} (now {})", follow(s.high_contrast), if s.high_contrast.on(self.access.system.contrast) { "on" } else { "off" })),
             ("Reduce motion".to_owned(), format!("{} (now {})", follow(s.reduce_motion), if s.reduce_motion.on(self.access.system.reduce_motion) { "on" } else { "off" })),
             ("Animated home background".to_owned(), if s.animate_backdrop { "on" } else { "off" }.to_owned()),
+            ("Home background behind other windows".to_owned(), if s.animate_in_background { "on" } else { "off" }.to_owned()),
             ("Home background".to_owned(), match s.backdrop.style {
-                crate::backdrop::Style::Ridges => "Ridges".to_owned(),
-                crate::backdrop::Style::Waves => format!("Waves, {:?}, scale {:.0}%, melt {:.0}%, speed {:.0}%, {:?}", s.backdrop.waves.palette, s.backdrop.waves.scale * 100.0, s.backdrop.waves.melt * 100.0, s.backdrop.waves.speed * 100.0, s.backdrop.waves.direction),
-                crate::backdrop::Style::Pixel => format!("Pixel, {:?}, {:.0} across, speed {:.0}%", s.backdrop.pixel.palette, s.backdrop.pixel.across, s.backdrop.pixel.speed * 100.0),
-                crate::backdrop::Style::Prism => format!("Prism, {:?}, {:?}, {:?}, {:?}, speed {:.0}%", s.backdrop.prism.palette, s.backdrop.prism.shape, s.backdrop.prism.direction, s.backdrop.prism.motion, s.backdrop.prism.speed * 100.0),
+                crate::backdrop::Style::Solid => format!("Solid colour, {:?}", s.backdrop.solid),
+                style => format!("{style:?}"),
             }),
             ("Memory for decoded tiles".to_owned(), if s.memory_mb == 0 { "as much as it takes".to_owned() } else { format!("{} MB", s.memory_mb) }),
             ("Load".to_owned(), if s.load_whole { "the whole map".to_owned() } else { format!("around the view, {} blocks", s.view_distance) }),
@@ -3289,12 +3337,25 @@ impl MassifApp {
                 if self.doc.read_only.is_some() {
                     return;
                 }
+                self.end_chunk_pick(ctx, false);
                 if let Some(name) = self.doc.restore_point(index) {
-                    self.map_cache.invalidate_all();
-                    self.view3d.invalidate_all();
-                    self.sculpt3d.invalidate_all();
-                    self.extra3d.iter_mut().for_each(View3d::invalidate_all);
+                    self.redraw_all();
                     self.say(ctx, tr!("Restored “{name}”: undo to take it back", name), false, None);
+                }
+            }
+            Action::RestoreZone(index) => {
+                if self.doc.read_only.is_some() {
+                    return;
+                }
+                if let Some(point) = self.doc.world.points.get(index).map(|p| (p.created, p.name.clone())) {
+                    self.end_chunk_pick(ctx, false);
+                    let mut pick = crate::tools::ChunkPick { point, ..Default::default() };
+                    // A selection made already gives the zone to start from.
+                    if let Some(sel) = &self.doc.dimension().selection {
+                        pick.add_selection(sel);
+                    }
+                    self.tools.chunk_pick = Some(pick);
+                    self.versions.compare_with(&self.doc.world.points, Some(index));
                 }
             }
             Action::Open { index, read_only } => {
@@ -3587,6 +3648,24 @@ impl MassifApp {
         }
     }
 
+    /// Keep the map's pick of tiles and the review's in step, made or
+    /// dropped as the review picks or not: the side changed since they last
+    /// agreed (clicks on the map, or the review deciding the tiles) wins.
+    fn sync_tile_pick(&mut self) {
+        match &mut self.versions.reviewing {
+            Some(r) if r.picking => {
+                let pick = self.tools.tile_pick.get_or_insert_with(Default::default);
+                if pick.tiles != r.synced {
+                    r.picked = pick.tiles.clone();
+                } else {
+                    pick.tiles = r.picked.clone();
+                }
+                r.synced = r.picked.clone();
+            }
+            _ => self.tools.tile_pick = None,
+        }
+    }
+
     /// Merge what was accepted of the contribution under review: one step
     /// to undo, then a version of the map as it is after.
     fn apply_review(&mut self, ctx: &egui::Context) {
@@ -3599,8 +3678,12 @@ impl MassifApp {
         // in conflict now.
         if self.doc.revision != r.revision {
             let fresh = massif_core::merge::classify(&map, &r.patch);
-            let worse = r.review.areas.iter().zip(&r.verdicts).any(|(a, v)| {
-                *v == crate::collab::Verdict::Accepted && a.tiles.iter().any(|&(p, _)| fresh.items.iter().any(|it| it.dim == a.dim && it.pos == p && it.status == massif_core::merge::Status::Conflict))
+            let worse = r.review.areas.iter().enumerate().any(|(i, a)| {
+                let taken = match &r.verdicts[i] {
+                    crate::collab::Verdict::Accepted | crate::collab::Verdict::Tiles(_) => r.taken_tiles(i),
+                    _ => HashSet::new(),
+                };
+                taken.iter().any(|&p| fresh.items.iter().any(|it| it.dim == a.dim && it.pos == p && it.status == massif_core::merge::Status::Conflict))
             });
             if worse {
                 let ready = crate::collab::ReviewReady { patch: r.patch.clone(), review: fresh, registry: r.registry.clone(), added: r.added.clone(), source: r.source.clone(), base_known: r.base_known, revision: self.doc.revision, pictures: r.take_pictures() };
@@ -3803,6 +3886,133 @@ impl MassifApp {
         }
     }
 
+    /// The map shown again after a change made outside a stroke (a zone
+    /// restored, or its preview undone).
+    fn redraw_all(&mut self) {
+        self.map_cache.invalidate_all();
+        self.view3d.invalidate_all();
+        self.sculpt3d.invalidate_all();
+        self.extra3d.iter_mut().for_each(View3d::invalidate_all);
+    }
+
+    /// Take back the preview of Restore a zone, if it is the last step.
+    fn unpreview_zone(&mut self) {
+        let Some(pick) = &mut self.tools.chunk_pick else { return };
+        if let Some((_, count)) = pick.applied.take()
+            && self.doc.history.undo_count() == count + 1
+        {
+            self.doc.undo();
+            self.redraw_all();
+        }
+    }
+
+    /// Leave Restore a zone: its chunks restored (`keep`) or the preview
+    /// taken back.
+    fn end_chunk_pick(&mut self, ctx: &egui::Context, keep: bool) {
+        if self.tools.chunk_pick.is_none() {
+            return;
+        }
+        if !keep {
+            self.unpreview_zone();
+        }
+        self.tools.chunk_pick = None;
+        self.versions.compare_with(&self.doc.world.points, None);
+        let _ = ctx;
+    }
+
+    /// Versions ▸ Restore a zone…: a bar at the foot of the window says how
+    /// many chunks are picked, shows the map as it is or as the version
+    /// had it in them, and restores them; Esc cancels. The preview is the
+    /// restore itself, a step taken back on leaving it.
+    fn chunk_pick_ui(&mut self, ctx: &egui::Context) {
+        let Some(pick) = &self.tools.chunk_pick else { return };
+        let Some(index) = self.doc.world.points.iter().position(|p| (p.created, &p.name) == (pick.point.0, &pick.point.1)) else {
+            self.end_chunk_pick(ctx, false);
+            return;
+        };
+        if self.doc.read_only.is_some() {
+            self.end_chunk_pick(ctx, false);
+            return;
+        }
+        // The preview follows the chunks once a drag is over.
+        let stale = match (&pick.applied, pick.preview) {
+            (Some((chunks, _)), true) => *chunks != pick.chunks && pick.drag.is_none(),
+            (Some(_), false) => true,
+            (None, true) => pick.drag.is_none() && !pick.chunks.is_empty(),
+            (None, false) => false,
+        };
+        if stale && !self.doc.history.is_recording() {
+            self.unpreview_zone();
+            let pick = self.tools.chunk_pick.as_mut().expect("checked above");
+            if pick.preview && !pick.chunks.is_empty() {
+                let chunks: Vec<_> = pick.chunks.iter().copied().collect();
+                let (set, count) = (pick.chunks.clone(), self.doc.history.undo_count());
+                if self.doc.restore_zone(index, &chunks) {
+                    self.tools.chunk_pick.as_mut().expect("checked above").applied = Some((set, count));
+                    self.redraw_all();
+                }
+            }
+        }
+        let pick = self.tools.chunk_pick.as_ref().expect("checked above");
+        let (n, mut preview) = (pick.chunks.len(), pick.preview);
+        let name = self.doc.world.points[index].name.clone();
+        let selection = self.doc.dimension().selection.is_some();
+        let mut done = None;
+        let mut take_selection = false;
+        if crate::keymap::peek(ctx, crate::keymap::Action::Cancel) && !ctx.egui_wants_keyboard_input() {
+            done = Some(false);
+        }
+        let screen = ctx.content_rect();
+        egui::Area::new(Id::unique("chunk pick")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -48.0)).show(ctx, |ui| {
+            let pal = Palette::of(ui);
+            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
+                ui.set_max_width(screen.width() - 32.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(theme::glyph(Icon::Grid3x3).to_string()).color(pal.accent));
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(trn!("{n} chunk to restore from “{name}”", "{n} chunks to restore from “{name}”", n = n, name = name));
+                        ui.label(RichText::new(tr!("Click or drag over chunks; Shift adds, Cmd takes out")).size(11.5).color(pal.weak));
+                    });
+                    ui.add_space(6.0);
+                    if let Some(k) = crate::widgets::button_group(ui, "chunk pick preview", &[tr!("Now"), tr!("Version")], &[!preview, preview]) {
+                        preview = k == 1;
+                    }
+                    if selection && ui.button(tr!("Add the selection")).clicked() {
+                        take_selection = true;
+                    }
+                    if ui.button(tr!("Cancel")).clicked() {
+                        done = Some(false);
+                    }
+                    if ui.add_enabled(n > 0, theme::primary_button(ui, tr!("Restore"))).clicked() {
+                        done = Some(true);
+                    }
+                });
+            });
+        });
+        let pick = self.tools.chunk_pick.as_mut().expect("checked above");
+        pick.preview = preview;
+        if take_selection && let Some(sel) = &self.doc.dimension().selection {
+            pick.add_selection(sel);
+        }
+        match done {
+            Some(true) => {
+                let chunks: Vec<_> = pick.chunks.iter().copied().collect();
+                let applied = pick.applied.as_ref().is_some_and(|(set, count)| *set == pick.chunks && self.doc.history.undo_count() == count + 1);
+                if !applied {
+                    self.unpreview_zone();
+                    self.doc.restore_zone(index, &chunks);
+                    self.redraw_all();
+                }
+                self.end_chunk_pick(ctx, true);
+                let n = chunks.len();
+                self.say(ctx, trn!("Restored {n} chunk from “{name}”: undo to take it back", "Restored {n} chunks from “{name}”: undo to take them back", n = n, name = name), false, None);
+            }
+            Some(false) => self.end_chunk_pick(ctx, false),
+            None => {}
+        }
+    }
+
     /// The filters' eyedropper: once a spot of the map is clicked, what is
     /// there, by the pointer, to pick what the filter is on; Esc, or a
     /// click elsewhere, puts it away.
@@ -3835,9 +4045,9 @@ impl MassifApp {
                 let list = if only { &mut self.tools.filter.only_on } else { &mut self.tools.filter.except_on };
                 let list = list.get_or_insert_with(Vec::new);
                 if !list.contains(&what) {
-                    list.push(what);
+                    list.push(what.clone());
                 }
-                self.tools.filter_used_now(what);
+                self.tools.filter_used_now(what.clone());
                 let name = crate::panels::match_name(&what, &self.doc.world.registry);
                 let text = if only { tr!("The brushes act only on {name}", name) } else { tr!("The brushes act everywhere but on {name}", name) };
                 self.say(ctx, text, false, None);
@@ -3912,8 +4122,8 @@ impl MassifApp {
     /// painted, from where it looks; asked again, to the next place, and
     /// round again past the last.
     fn find_on_map(&mut self, ctx: &egui::Context, what: massif_core::filter::Match) {
-        let places = self.presence().places(what);
         let name = crate::panels::match_name(&what, &self.doc.world.registry);
+        let places = self.presence().places(what.clone());
         if places.is_empty() {
             self.finding = None;
             self.say(ctx, tr!("{name} is not painted anywhere on this map", name), false, None);
@@ -3952,7 +4162,7 @@ impl MassifApp {
             .or_else(|| areas.iter().find(|(_, k)| *k == EditorKind::Map).map(|(id, _)| *id));
         match map {
             Some(id) => {
-                self.maps.entry(id).or_default().show_spot(x as f64 + 0.5, z as f64 + 0.5);
+                Self::map_view(&mut self.maps, self.map_framing, id).show_spot(x as f64 + 0.5, z as f64 + 0.5);
                 self.active_map = Some(id);
             }
             None => self.say(ctx, tr!("{x}, {z}: no map is shown in this workspace", x, z), false, None),
@@ -4949,8 +5159,11 @@ impl MassifApp {
         // one, 1.18.2, which every later version opens.
         let versions = export_versions();
         let mods = mod_uses(&self.doc.world.registry, self.blocks.catalogue.as_deref());
-        let target = self.export_target(&versions, &mods);
-        // Into the saves of the modpack the map's mods come from.
+        let prefs = self.settings.world_export.clone();
+        // The version last exported for, else the mods' or the game's.
+        let mut target = prefs.version.as_deref().and_then(|v| versions.iter().find(|(t, _)| t.name == v)).map_or_else(|| self.export_target(&versions, &mods), |(t, _)| t.clone());
+        // Into the folder the last world went to, else the saves of the
+        // modpack the map's mods come from.
         let parent = self
             .blocks
             .catalogue
@@ -4959,11 +5172,28 @@ impl MassifApp {
             .and_then(|m| m.path.parent().filter(|d| d.file_name().is_some_and(|n| n == "mods")).and_then(|d| d.parent()).map(|d| d.join("saves")))
             .filter(|d| d.is_dir())
             .unwrap_or(parent);
-        let stem = crate::file_names::stem(crate::file_names::Export { name: &self.doc.world.meta.name, kind: tr!("World"), size: self.doc.dimension().bounds().map(|(lo, hi)| [((hi.x - lo.x + 1) * TILE_SIZE) as u32, ((hi.z - lo.z + 1) * TILE_SIZE) as u32]) });
-        let unique = massif_anvil::unique_dir(&parent, &stem);
-        let name = unique.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.doc.world.meta.name.clone());
+        let parent = prefs.folder.clone().filter(|d| d.is_dir()).unwrap_or(parent);
+        // The version the folder is for, proposed over the rest.
+        let detected = if prefs.detect { crate::world_export::detect(&parent, &version_list(&versions)) } else { None };
+        if let Some(t) = detected.as_ref().and_then(|d| versions.iter().find(|(t, _)| t.name == d.version)) {
+            target = t.0.clone();
+        }
+        let size = self.doc.dimension().bounds().map(|(lo, hi)| [((hi.x - lo.x + 1) * TILE_SIZE) as u32, ((hi.z - lo.z + 1) * TILE_SIZE) as u32]);
+        let stem = prefs.stem(&crate::file_names::current(), &self.doc.world.meta.name, size, crate::file_names::Moment::now());
+        let name = crate::world_export::free_folder(&parent, &stem);
         // The rules this map was last exported with.
         let remembered = self.doc.world.meta.export_rules;
+        // And the part and the data packs (those still there).
+        let choices = self.doc.world.meta.export_choices.clone().unwrap_or_default();
+        let has_selection = self.doc.selection().is_some();
+        let test_area = match choices.test_area {
+            Some(0) if has_selection => TestArea::Selection,
+            Some(1) => TestArea::View,
+            Some(2) => TestArea::Blocks,
+            Some(3) if !choices.test_regions.is_empty() => TestArea::Regions,
+            _ if has_selection => TestArea::Selection,
+            _ => TestArea::View,
+        };
         self.dialog = Some(Dialog::Export(Box::new(ExportForm {
             target,
             versions,
@@ -4971,7 +5201,11 @@ impl MassifApp {
             mods,
             tab: ExportTab::General,
             parent,
+            auto_name: name.clone(),
             name,
+            stem,
+            detected,
+            detect: prefs.detect,
             game_mode: remembered.map_or(GameMode::Creative, |r| game_mode_of(r.game_mode)),
             difficulty: remembered.map_or(massif_anvil::Difficulty::Normal, |r| difficulty_of(r.difficulty)),
             rules: remembered.map_or_else(Default::default, |r| r.rules),
@@ -4982,18 +5216,18 @@ impl MassifApp {
             surroundings: Surroundings::Vanilla,
             ores: self.doc.world.meta.ores.on,
             structures: true,
-            has_selection: self.doc.selection().is_some(),
-            selection_only: false,
+            has_selection,
+            selection_only: has_selection && choices.selection_only,
             overwrite: false,
             border: massif_anvil::WorldBorder::default(),
-            datapacks: Vec::new(),
+            datapacks: choices.datapacks.into_iter().filter(|p| p.exists()).collect(),
             selected_pack: None,
             spawn: self.doc.world.meta.spawn,
             test_centre: centre,
             testing: false,
-            test_area: if self.doc.selection().is_some() { TestArea::Selection } else { TestArea::View },
-            test_blocks: [centre.0 - 192, centre.1 - 192, 384, 384],
-            test_regions: Default::default(),
+            test_area,
+            test_blocks: choices.test_blocks.unwrap_or([centre.0 - 192, centre.1 - 192, 384, 384]),
+            test_regions: choices.test_regions.into_iter().collect(),
             snap_regions: false,
             pick_regions: false,
             selection_regions: self.doc.selection().map(|s| s.positions().map(|p| (p.x.div_euclid(4), p.z.div_euclid(4))).collect()).unwrap_or_default(),
@@ -5453,7 +5687,26 @@ impl MassifApp {
                         self.say(ctx, note.map_or_else(|| msg.clone(), |n| format!("{msg}. {n}")), false, None);
                     }
                 }
-                Outcome::RegionExported { dir, files, point, zone } => {
+                Outcome::Resized { dimension, added, removed, seed, revision, dim } => {
+                    if other_map || revision != self.doc.revision || dim != self.doc.dim {
+                        crate::sounds::play(Cue::Warning);
+                        self.say(ctx, tr!("Map size: {meanwhile}, nothing was done", meanwhile), true, None);
+                    } else {
+                        let size = dimension.bounds().map(|(lo, hi)| ((hi.x - lo.x + 1) * massif_core::TILE_SIZE, (hi.z - lo.z + 1) * massif_core::TILE_SIZE));
+                        match seed {
+                            Some(seed) => self.doc.replace_dimension_and_seed(dim, *dimension, seed, tr!("Map size")),
+                            None => self.doc.replace_dimension(dim, *dimension, None, tr!("Map size")),
+                        }
+                        self.map_cache.invalidate_all();
+                        self.view3d.invalidate_all();
+                        self.sculpt3d.invalidate_all();
+                        let (w, d) = size.unwrap_or_default();
+                        let msg = tr!("Map size: the map is now {w} × {d} blocks, {added} tiles added and {removed} taken away in {secs:.1} s", w, d, added, removed, secs);
+                        self.task_done(ctx, Cue::Ready, tr!("Map size changed"), &msg, secs);
+                        self.say(ctx, msg, false, None);
+                    }
+                }
+                                Outcome::RegionExported { dir, files, point, zone } => {
                     let n = files.len().saturating_sub(1);
                     if let Some(point) = point
                         && !other_map
@@ -5694,6 +5947,9 @@ impl MassifApp {
         // The whole map in view (Home).
         if pressed(Action::MapFit) {
             self.fit_map();
+        }
+        if pressed(Action::ShowWater) {
+            self.show_water(!self.water_shown());
         }
         // The map cut a layer higher or lower (PageUp, PageDown; Shift: 8),
         // turned underground first when it shows the surface.
@@ -6038,6 +6294,7 @@ impl MassifApp {
             theme: self.settings.theme,
             selected: self.doc.selection().is_some(),
             annotations: self.tools.show_annotations,
+            water: self.water_shown(),
             spawn: self.tools.show_spawn,
             player: self.tools.show_player,
             compact: self.settings.compact,
@@ -6148,6 +6405,11 @@ impl MassifApp {
                 }
             }
             Command::RealTerrain => self.open_real(false),
+            Command::MapSize => {
+                if self.doc.dimension().bounds().is_some() {
+                    self.dialog = Some(Dialog::MapSize(Box::new(crate::map_size::SizeForm::new(&self.doc.world, self.doc.dim))));
+                }
+            }
             Command::FromRealPlace => self.open_real(true),
             Command::SavePoint => self.versions_action(ctx, crate::versions::Action::Make),
             Command::Ores => self.open_ores(ctx),
@@ -6181,6 +6443,7 @@ impl MassifApp {
             }
             Command::FitMap => self.fit_map(),
             Command::ShowAnnotations => self.tools.show_annotations = !self.tools.show_annotations,
+            Command::ShowWater => self.show_water(!self.water_shown()),
             Command::ShowSpawn => self.tools.show_spawn = !self.tools.show_spawn,
             Command::ShowPlayer => self.tools.show_player = !self.tools.show_player,
             Command::CompactMode => self.settings.compact = !self.settings.compact,
@@ -6969,7 +7232,7 @@ impl MassifApp {
         match editor {
             EditorKind::Map => {
                 hui.add_space(8.0);
-                self.maps.entry(id).or_default().header(&mut hui, &mut self.settings.overlays, &mut self.tools);
+                Self::map_view(&mut self.maps, self.map_framing, id).header(&mut hui, &mut self.settings.overlays, &mut self.tools);
                 if crate::map_view::solo_chip(&mut hui, &self.doc.world.registry) {
                     self.doc.world.registry.unsolo();
                     self.doc.mark_changed();
@@ -7069,7 +7332,7 @@ impl MassifApp {
                 }
                 let overlay = self.versions.overlay(cui.ctx(), &self.doc);
                 let shows_3d = self.layout.current().root.shows(EditorKind::View3d);
-                let view = self.maps.entry(id).or_default();
+                let view = Self::map_view(&mut self.maps, self.map_framing, id);
                 view.follow_tool(self.tools.tool, self.settings.map_follows_tool);
                 view.linked = self.game_link.is_some();
                 view.ui(
@@ -7098,6 +7361,9 @@ impl MassifApp {
                 crate::team::draw_2d(&cui.painter_at(view.canvas()), &self.peers, |x, z| view.screen_of(x, z));
                 if self.map_center.is_none() {
                     self.map_center = Some(view.center);
+                }
+                if self.active_map.is_none_or(|a| a == id) {
+                    self.map_framing = Some(view.framing());
                 }
             }
             EditorKind::View3d => {
@@ -7306,7 +7572,9 @@ impl MassifApp {
                 self.sync_depot();
                 let busy = self.jobs.iter().any(|j| j.kind == jobs::JobKind::SavePoint);
                 let mut action = None;
+                self.sync_tile_pick();
                 scrolled(&mut cui, &mut |ui| action = self.versions.panel(ui, &self.doc, busy));
+                self.sync_tile_pick();
                 if let Some(action) = action {
                     let ctx = cui.ctx().clone();
                     self.versions_action(&ctx, action);
@@ -7346,6 +7614,7 @@ impl MassifApp {
                     _ => None,
                 });
                 let legend = shown.and(self.legend.as_ref()).and_then(|(_, rows)| rows.as_deref());
+                let exact_heights = self.settings.exact_heights;
                 let mut hovered = None;
                 scrolled(&mut cui, &mut |ui| {
                     // After the column, before the measure.
@@ -7355,6 +7624,7 @@ impl MassifApp {
                             hovered = crate::inspect::legend_ui(ui, mode, legend, here);
                         }
                     };
+                    crate::inspect::set_decimals(ui.ctx(), exact_heights);
                     crate::inspect::panel(ui, info, reg, note.as_deref(), measure.as_deref().map(|r| (r, drawing)), &mut legend_ui);
                 });
                 if let Some(view) = map_id.and_then(|id| self.maps.get_mut(&id))
@@ -7565,6 +7835,11 @@ impl MassifApp {
         if let Some(tab) = self.tools.open_library.take() {
             self.tools.library_tab = tab;
             self.show_editor(EditorKind::AssetLibrary);
+        }
+        if let Some(id) = self.tools.settle.open_designer.take()
+            && let Some(b) = self.doc.dimension().settlements.building(id)
+        {
+            self.dialog = Some(Dialog::BuildingDesigner(Box::new(crate::settlements_ui::Designer::new(b.clone()))));
         }
         if std::mem::take(&mut self.tools.grow_trees) {
             self.dialog = Some(Dialog::GrowTrees(Box::new(crate::grow_trees::GrowForm::new())));
@@ -8024,13 +8299,37 @@ impl MassifApp {
                     self.dialog = Some(Dialog::Populate(form));
                 }
             }
+            Dialog::BuildingDesigner(mut designer) => {
+                use crate::settlements_ui::DesignerAction;
+                let mut action = DesignerAction::Keep;
+                let response = modal(ctx, "building designer").show(ctx, |ui| {
+                    action = designer.ui(ui);
+                });
+                if response.should_close() {
+                    keep = false;
+                }
+                match action {
+                    DesignerAction::Keep => {}
+                    DesignerAction::Close => keep = false,
+                    DesignerAction::Apply => {
+                        keep = false;
+                        if let Some(note) = crate::settlements_ui::apply_designer(&mut self.doc, &designer) {
+                            self.tools.structure.rt.say(note);
+                        }
+                    }
+                }
+                if keep {
+                    self.dialog = Some(Dialog::BuildingDesigner(designer));
+                }
+            }
             Dialog::GrowTrees(mut form) => {
                 use crate::grow_trees::Choice;
                 let mut choice = Choice::Keep;
                 let n = self.tools.object_layer;
                 let layer = n.checked_sub(1).and_then(|k| self.doc.world.registry.object_layers.get(k as usize)).filter(|l| !l.removed).map(|l| l.name.clone());
+                let catalogue = self.blocks.catalogue.clone();
                 let response = modal(ctx, "grow trees").show(ctx, |ui| {
-                    choice = form.ui(ui, layer.as_deref());
+                    choice = form.ui(ui, layer.as_deref(), catalogue.as_deref());
                 });
                 if response.should_close() {
                     keep = false;
@@ -8041,6 +8340,11 @@ impl MassifApp {
                     Choice::Add(new_layer) => {
                         keep = false;
                         crate::grow_trees::add(&form, if new_layer { None } else { Some(n) }, &mut self.doc, &mut self.tools);
+                    }
+                    Choice::Save(new) => {
+                        crate::grow_trees::save(&mut form, new, &mut self.doc);
+                        self.map_cache.invalidate_all();
+                        self.view3d.invalidate_all();
                     }
                 }
                 if keep {
@@ -8509,6 +8813,30 @@ impl MassifApp {
                     form.stop();
                 }
             }
+            Dialog::MapSize(mut form) => {
+                use crate::map_size::Choice;
+                let mut choice = Choice::Keep;
+                let response = modal(ctx, "map size").show(ctx, |ui| {
+                    choice = form.ui(ui);
+                });
+                if response.should_close() {
+                    keep = false;
+                }
+                match choice {
+                    Choice::Keep => {}
+                    Choice::Close => keep = false,
+                    Choice::Apply => {
+                        keep = false;
+                        let settings = form.settings();
+                        let around = form.around();
+                        let snapshot = self.doc.world.snapshot();
+                        self.jobs.push(Job::map_size(ctx, snapshot, self.doc.dim, form.target(), settings, around, self.doc.revision).on(self.doc.generation));
+                    }
+                }
+                if keep {
+                    self.dialog = Some(Dialog::MapSize(form));
+                }
+            }
             Dialog::ExportRegion(mut form) => {
                 use crate::region_export::Choice;
                 let mut choice = Choice::Keep;
@@ -8972,6 +9300,13 @@ impl MassifApp {
                     return;
                 }
                 if let Some(test) = start {
+                    // The next export opens in this folder, for this version.
+                    let prefs = &mut self.settings.world_export;
+                    prefs.folder = Some(form.parent.clone());
+                    prefs.version = Some(form.target.name.clone());
+                    if !test {
+                        crate::file_names::counted();
+                    }
                     let mut options = ExportOptions {
                         level_name: Some(form.name.trim().to_owned()),
                         game_mode: form.game_mode,
@@ -9038,6 +9373,18 @@ impl MassifApp {
                     let rules = massif_core::world::ExportRules { rules: form.rules, game_mode: form.game_mode as u8, difficulty: form.difficulty as u8 };
                     if self.doc.world.meta.export_rules != Some(rules) {
                         self.doc.world.meta.export_rules = Some(rules);
+                        self.doc.mark_changed();
+                    }
+                    // Its part and its data packs too.
+                    let choices = massif_core::world::ExportChoices {
+                        selection_only: form.selection_only,
+                        test_area: Some(form.test_area as u8),
+                        test_blocks: Some(form.test_blocks),
+                        test_regions: form.test_regions.iter().copied().collect(),
+                        datapacks: form.datapacks.clone(),
+                    };
+                    if self.doc.world.meta.export_choices.as_ref() != Some(&choices) {
+                        self.doc.world.meta.export_choices = Some(choices);
                         self.doc.mark_changed();
                     }
                     let snapshot = self.doc.world.snapshot();
@@ -9590,6 +9937,9 @@ impl MassifApp {
         step("the work done in the background (opening, saving, exporting)");
         self.poll_autosave_opening();
         self.poll_jobs(&ctx);
+        // The palettes the brush filter names, as they are now, and the
+        // map's water as Flood lays it.
+        self.tools.filter.resolve(&self.doc.world);
         // A template's graph, applied to the map just made from it.
         if let Some(t) = self.template_apply.take() {
             let reg = &self.doc.world.registry;
@@ -9672,6 +10022,11 @@ impl MassifApp {
             self.view3d.invalidate_all();
             self.sculpt3d.invalidate_all();
             self.extra3d.iter_mut().for_each(View3d::invalidate_all);
+        }
+        // A plant two blocks high, however it came to the map, is kept as
+        // its lower half: the export writes both, the 3D View draws both.
+        if let Some(cat) = self.blocks.catalogue.as_deref() {
+            massif_assets::tall_halves(&mut self.doc.world.registry, cat);
         }
         // A cover or an object layer changed how it looks.
         let covers = covers_key(&self.doc.world.registry);
@@ -9770,6 +10125,9 @@ impl MassifApp {
         self.filter_pick_ui(&ctx);
         self.eyedrop_ui(&ctx);
         self.region_pick_ui(&ctx);
+        self.chunk_pick_ui(&ctx);
+        // A review's pick of tiles on the map, made or dropped with it.
+        self.sync_tile_pick();
         self.ui_size_tag(&ctx);
         // A flood beyond a hollow to ask about.
         if self.dialog.is_none()
@@ -9837,6 +10195,7 @@ impl MassifApp {
         self.autosave_tick(&ctx);
 
         let dirty = self.doc.take_dirty();
+        crate::streams_ui::track(&self.doc, &dirty);
         if !dirty.is_empty() {
             self.map_cache.invalidate(&dirty);
             self.view3d.invalidate(&dirty);
@@ -9862,6 +10221,22 @@ impl MassifApp {
 impl MassifApp {
     /// The whole map in the map view the user last worked in (View ▸ Fit
     /// the whole map, Home, the button by the zoom).
+    /// Whether the map and 3D views show the water: all of them do.
+    fn water_shown(&self) -> bool {
+        self.maps.values().all(|m| m.show_water) && std::iter::once(&self.view3d).chain(&self.extra3d).chain([&self.sculpt3d]).all(|v| v.water)
+    }
+
+    /// The water shown, or hidden, in every map and 3D view (View ▸ Show
+    /// Water, ⌥W): each view's own button follows.
+    fn show_water(&mut self, on: bool) {
+        for m in self.maps.values_mut() {
+            m.show_water = on;
+        }
+        for v in std::iter::once(&mut self.view3d).chain(&mut self.extra3d).chain([&mut self.sculpt3d]) {
+            v.water = on;
+        }
+    }
+
     fn fit_map(&mut self) {
         let id = self.active_map.or_else(|| self.maps.keys().next().copied());
         if let Some(view) = id.and_then(|id| self.maps.get_mut(&id)) {
@@ -9953,6 +10328,8 @@ impl eframe::App for MassifApp {
         theme::set_square(ui.ctx(), self.settings.compact);
         // GitHub's answer about new versions, once it came.
         self.updates.poll();
+        // The map's species, for every picker of trees.
+        crate::species_ui::publish(ui.ctx(), &self.doc.world.registry.species);
         // A panic in the frame is stopped here, the map kept (see
         // `after_panic`); the next frame goes on.
         let drawn = crate::startup::catch(|| {
@@ -10256,13 +10633,27 @@ pub(crate) struct Modal {
     id: Id,
 }
 
+/// What [`Modal::show`] gives: whether the dialog is to close.
+pub(crate) struct ModalResponse {
+    close: bool,
+}
+
+impl ModalResponse {
+    /// Its Close called, Escape pressed or the backdrop clicked, but never
+    /// while a popup of the dialog (a select, a menu, a picker hanging past
+    /// its edge) is open: that click or that Escape closes the popup only.
+    pub fn should_close(&self) -> bool {
+        self.close
+    }
+}
+
 impl Modal {
-    pub fn show<R>(self, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> egui::ModalResponse<R> {
+    pub fn show<R>(self, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> ModalResponse {
         // The room inside the frame's margins, and a little air.
         let room = modal_room(ctx);
         let key = self.id.with("content height");
         let tall = ctx.data(|d| d.get_temp::<f32>(key)).is_some_and(|h| h > room + 0.5);
-        self.modal.show(ctx, |ui| {
+        let shown = self.modal.show(ctx, |ui| {
             if tall {
                 let out = egui::ScrollArea::vertical().id_salt(key).max_height(room).auto_shrink([true, true]).show(ui, add);
                 let height = out.content_size.y;
@@ -10275,7 +10666,16 @@ impl Modal {
                 ui.data_mut(|d| d.insert_temp(key, height));
                 inner
             }
-        })
+        });
+        // A click while a popup of the dialog is open (a terrain picker
+        // hanging past its edge) is that popup's: it closes the popup at
+        // most, never the dialog behind. egui asks only Escape to wait for
+        // the popups open as the frame began; the backdrop now waits too.
+        let popup = shown.any_popup_open;
+        let close = (shown.backdrop_response.clicked() && !popup)
+            || shown.response.should_close()
+            || (shown.is_top_modal && !popup && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)));
+        ModalResponse { close }
     }
 }
 
@@ -10383,7 +10783,7 @@ fn export_general(ui: &mut Ui, form: &mut ExportForm) {
             if ui.button(theme::glyph(Icon::FolderOpen).to_string()).on_hover_text(tr!("Choose the folder")).clicked()
                 && let Some(dir) = rfd::FileDialog::new().set_directory(&form.parent).pick_folder()
             {
-                form.parent = dir;
+                form.set_folder(dir);
             }
         });
         row(ui, tr!("Name"), |ui| {
@@ -10411,6 +10811,17 @@ fn export_general(ui: &mut Ui, form: &mut ExportForm) {
             };
             ui.label(RichText::new(note).size(11.5).color(pal.weak));
         });
+        // Why the version is the one proposed for the folder.
+        if let Some(d) = form.detected.as_ref().filter(|d| d.version == form.target.name) {
+            let why = match &d.reason {
+                crate::world_export::Reason::Instance(launcher) => tr!("the {launcher} instance this folder is in plays {version}", launcher, version = d.version),
+                crate::world_export::Reason::Launcher => tr!("Minecraft's launcher plays {version} in this folder", version = d.version),
+                crate::world_export::Reason::World(world) => tr!("“{world}”, the world last saved here, is of {version}", world, version = d.version),
+            };
+            row(ui, "", |ui| {
+                ui.add(egui::Label::new(RichText::new(tr!("Proposed: {why}.", why)).size(11.5).color(pal.weak)).wrap());
+            });
+        }
         let caveat = form.target.caveat(form.heights.0, form.heights.1);
         if !caveat.is_empty() {
             row(ui, "", |ui| {
@@ -11032,7 +11443,7 @@ fn covers_key(reg: &massif_core::Registry) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for c in &reg.covers {
-        (c.color, c.opacity.to_bits(), c.density.to_bits(), c.removed, c.hidden, c.soil_only, c.underwater, c.height, &c.plants).hash(&mut h);
+        (c.color, c.opacity.to_bits(), c.density.to_bits(), c.removed, c.hidden, c.soil_only, c.underwater, c.on_water, c.height, &c.plants).hash(&mut h);
     }
     for l in &reg.object_layers {
         (l.spacing, l.density.to_bits(), l.rotate, l.mirror, l.soil_only, l.underwater, l.sink, l.replace, l.removed, l.hidden, &l.objects).hash(&mut h);
@@ -11058,6 +11469,10 @@ mod water_ux_tests;
 #[cfg(test)]
 #[path = "apply_rivers_tests.rs"]
 mod apply_rivers_tests;
+
+#[cfg(test)]
+#[path = "apply_perf_tests.rs"]
+mod apply_perf_tests;
 
 #[cfg(test)]
 #[path = "brush_edge_tests.rs"]
@@ -11088,6 +11503,9 @@ mod map_legend_tests;
 #[cfg(test)]
 #[path = "structures_tests.rs"]
 mod structures_tests;
+#[cfg(test)]
+#[path = "settlements_tests.rs"]
+mod settlements_tests;
 #[cfg(test)]
 #[path = "populate_tests.rs"]
 mod populate_tests;
@@ -12057,6 +12475,34 @@ mod tests {
         }
     }
 
+    /// With the Biome tool in hand, Tool Settings lists the biomes, as the
+    /// Biomes panel does: one clicked there is the one painted. Rendered
+    /// with MASSIF_SNAPSHOT_DIR.
+    #[test]
+    fn the_biome_tool_picks_its_biome_in_tool_settings() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = harness(ThemeChoice::Dark);
+        h.run_steps(3);
+        h.state_mut().tools.select(Tool::PaintBiome);
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Painted biomes override").is_some(), "Tool Settings has the biome list");
+        h.get_all_by_label("Desert").last().unwrap().scroll_to_me();
+        h.run_steps(3);
+        let desert = h.get_all_by_label("Desert").last().unwrap().rect();
+        h.get_all_by_label("Desert").last().unwrap().click();
+        h.run_steps(2);
+        let want = h.state().doc.world.registry.biome_by_id("minecraft:desert").map(|b| b.0);
+        assert_eq!(Some(h.state().tools.biome), want);
+        assert_eq!(h.state().tools.tool, Tool::PaintBiome);
+        if let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from) {
+            let image = h.render().unwrap();
+            let ppp = h.ctx.pixels_per_point();
+            let (x0, y0) = (((desert.left() - 40.0).max(0.0) * ppp) as u32, ((desert.top() - 300.0).max(0.0) * ppp) as u32);
+            let crop = image::imageops::crop_imm(&image, x0, y0, (380.0 * ppp) as u32, (420.0 * ppp) as u32).to_image();
+            crop.save(dir.join("tool-settings-biome.png")).unwrap();
+        }
+    }
+
     #[test]
     fn flatten_options_in_tool_settings() {
         use egui_kittest::kittest::Queryable;
@@ -12284,7 +12730,7 @@ mod tests {
         // Massif, File, Edit and View open, their shortcuts beside their
         // items.
         add_tower(&mut h);
-        for (menu, height) in [("Massif", 260), ("File", 380), ("Edit", 380), ("View", 220)] {
+        for (menu, height) in [("Massif", 260), ("File", 380), ("Edit", 380), ("View", 330)] {
             h.get_by_role_and_label(egui::accesskit::Role::Button, menu).click();
             h.run_steps(3);
             let image = h.render().expect("rendered");
@@ -12443,6 +12889,112 @@ mod tests {
         h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
         h.run_steps(2);
         assert!(matches!(h.state().dialog, Some(Dialog::Preferences(_))));
+    }
+
+    /// Another workspace's map shows the part of the map the last one did,
+    /// at its zoom, rather than the whole map again (as the 3D View keeps
+    /// its own). With MASSIF_SNAPSHOT_DIR, renders Layout zoomed in, then
+    /// Painting and Sculpting as they open (keep-view-*.png), and Painting
+    /// as it opened before (keep-view-before-painting.png).
+    #[test]
+    fn a_workspace_opens_on_the_map_view_of_the_last() {
+        let dir = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
+        let save = |h: &mut egui_kittest::Harness<'static, MassifApp>, name: &str| {
+            if let Some(dir) = &dir {
+                h.render().expect("rendered").save(dir.join(format!("keep-view-{name}.png"))).unwrap();
+            }
+        };
+        let index = |h: &egui_kittest::Harness<'static, MassifApp>, name: &str| h.state().layout.workspaces.iter().position(|w| w.name == name && !w.terrain).unwrap();
+        let map = |h: &egui_kittest::Harness<'static, MassifApp>| {
+            let areas: Vec<AreaId> = h.state().maps.keys().copied().collect();
+            assert_eq!(areas.len(), 1, "one map in the workspace");
+            let v = &h.state().maps[&areas[0]];
+            (areas[0], v.center, v.zoom)
+        };
+        let mut h = harness(ThemeChoice::Dark);
+        let layout = index(&h, "Layout");
+        h.state_mut().layout.activate(layout);
+        h.run_steps(6);
+        let (id, ..) = map(&h);
+        {
+            let view = h.state_mut().maps.get_mut(&id).unwrap();
+            view.center = [300.5, -200.5];
+            view.zoom = 3.0;
+        }
+        h.run_steps(4);
+        save(&mut h, "layout");
+        for name in ["Painting", "Sculpting", "Layout"] {
+            let k = index(&h, name);
+            h.state_mut().layout.activate(k);
+            h.run_steps(6);
+            let (other, center, zoom) = map(&h);
+            if name != "Layout" {
+                assert_ne!(other, id, "{name} has a map of its own");
+            }
+            assert_eq!((center, zoom), ([300.5, -200.5], 3.0), "{name} opens where the last map was");
+            save(&mut h, &name.to_lowercase());
+        }
+        // As before: a map with nothing to follow frames the whole map.
+        h.state_mut().map_framing = None;
+        let painting = index(&h, "Painting");
+        h.state_mut().layout.activate(painting);
+        h.run_steps(6);
+        let (_, _, zoom) = map(&h);
+        assert!(zoom < 3.0, "framed the whole map");
+        save(&mut h, "before-painting");
+    }
+
+    /// A click in a dialog's picker, on its "Search terrain" field hanging
+    /// below the dialog, keeps the dialog open; Escape closes the picker
+    /// first, then the dialog. With MASSIF_SNAPSHOT_DIR, renders Replace
+    /// terrain with its picker open after the click (modal-picker-*.png).
+    #[test]
+    fn a_click_in_a_dialogs_picker_keeps_the_dialog() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let dir = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
+        let mut h = harness(ThemeChoice::Dark);
+        h.run_steps(4);
+        h.state_mut().dialog = Some(Dialog::ReplaceTerrain(0, 1));
+        h.run_steps(4);
+        let open = |h: &egui_kittest::Harness<'static, MassifApp>| matches!(h.state().dialog, Some(Dialog::ReplaceTerrain(..)));
+        let click = |h: &mut egui_kittest::Harness<'static, MassifApp>, at: egui::Pos2| {
+            h.event(egui::Event::PointerMoved(at));
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            h.run_steps(3);
+        };
+        // The select on the row of "Becomes".
+        let row = h.get_by_label("Becomes").rect();
+        let combo = h.query_all_by_role(Role::ComboBox).map(|n| n.rect()).filter(|r| r.left() > row.left()).min_by(|a, b| (a.center().y - row.center().y).abs().total_cmp(&(b.center().y - row.center().y).abs())).expect("the Becomes select");
+        assert!((combo.center().y - row.center().y).abs() < 4.0, "{combo:?} beside {row:?}");
+        click(&mut h, combo.center());
+        let field = h.query_all_by_role(Role::TextInput).last().map(|n| n.rect()).expect("the picker's search field");
+        if let Some(dir) = &dir {
+            h.render().expect("rendered").save(dir.join("modal-picker-open.png")).unwrap();
+        }
+        assert!(egui::Popup::is_any_open(&h.ctx), "the picker opened");
+        // On its magnifier, which no widget takes, then on its text.
+        for at in [egui::pos2(field.left() - 12.0, field.center().y), field.center()] {
+            click(&mut h, at);
+            assert!(open(&h), "a click at {at:?} in the picker closed the dialog");
+            assert!(egui::Popup::is_any_open(&h.ctx), "a click at {at:?} on the picker's search closed the picker");
+        }
+        h.event(egui::Event::Text("gra".into()));
+        h.run_steps(3);
+        assert!(h.query_by_label("Granite").is_some() && h.query_by_label("Stone").is_none(), "the search narrows the picker");
+        if let Some(dir) = &dir {
+            h.render().expect("rendered").save(dir.join("modal-picker-search.png")).unwrap();
+        }
+        // Escape: the picker, then the dialog.
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert!(open(&h) && !egui::Popup::is_any_open(&h.ctx), "Escape closes the picker only");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert!(!open(&h), "a second Escape closes the dialog");
     }
 
     /// The 2D map shows where the 3D View is and the way it looks, in the
@@ -12728,10 +13280,10 @@ mod tests {
             let mut h = heights_harness(theme, ppp);
             let cases = [
                 ("none", None, None, false, false),
-                ("band", Some(60), Some(90), false, false),
-                ("outside", Some(60), Some(90), true, false),
-                ("all", Some(-64), None, false, false),
-                ("soft", None, Some(70), false, true),
+                ("band", Some(60.0), Some(90.0), false, false),
+                ("outside", Some(60.0), Some(90.0), true, false),
+                ("all", Some(-64.0), None, false, false),
+                ("soft", None, Some(70.0), false, true),
             ];
             for (case, above, below, beyond, fade) in cases {
                 {
@@ -12771,7 +13323,7 @@ mod tests {
         let mut h = heights_harness(ThemeChoice::Dark, 1.0);
         {
             let f = &mut h.state_mut().tools.filter;
-            (f.above, f.below) = (Some(60), Some(90));
+            (f.above, f.below) = (Some(60.0), Some(90.0));
         }
         h.run_steps(3);
         let (plot, v0, v1): (Rect, f32, f32) = h.ctx.data(|d| d.get_temp(Id::unique("height profile"))).expect("the picture of the land");
@@ -12802,18 +13354,18 @@ mod tests {
         let limits = |h: &egui_kittest::Harness<'static, MassifApp>| (h.state().tools.filter.above, h.state().tools.filter.below);
         // The line under the blocks at 60, let go over those at 70.
         drag(&mut h, y_of(59.5), y_of(69.6), false);
-        assert_eq!(limits(&h), (Some(70), Some(90)));
+        assert_eq!(limits(&h), (Some(70.0), Some(90.0)));
         // Dragged past the other limit, it stops at it.
         drag(&mut h, y_of(69.5), y_of(100.0), false);
-        assert_eq!(limits(&h), (Some(90), Some(90)));
+        assert_eq!(limits(&h), (Some(90.0), Some(90.0)));
         // Pressed under both lines, the one at the bottom of the band comes.
         drag(&mut h, y_of(75.0), y_of(64.6), false);
-        assert_eq!(limits(&h), (Some(65), Some(90)));
+        assert_eq!(limits(&h), (Some(65.0), Some(90.0)));
         // Shift: a tenth as far (the first points of a drag are a click's).
         let far = y_of(50.0) - y_of(84.0);
         drag(&mut h, y_of(90.5), y_of(90.5) + far, true);
         let (above, below) = limits(&h);
-        assert!(above == Some(65) && below.is_some_and(|b| (85..=89).contains(&b)), "34 blocks down, finely: {below:?}");
+        assert!(above == Some(65.0) && below.is_some_and(|b| (85.0..=89.0).contains(&b)), "34 blocks down, finely: {below:?}");
         let (after, _, _): (Rect, f32, f32) = h.ctx.data(|d| d.get_temp(Id::unique("height profile"))).unwrap();
         assert_eq!(after, plot, "the panel did not scroll under the drags");
     }
@@ -14528,8 +15080,8 @@ mod tests {
                 let app = h.state_mut();
                 let grass = app.doc.world.registry.terrain_by_name("Grass").unwrap().0;
                 app.tools.filter = massif_core::filter::Filter {
-                    above: Some(40),
-                    below: Some(120),
+                    above: Some(40.0),
+                    below: Some(120.0),
                     fade: true,
                     only_on: Some(vec![massif_core::filter::Match::Terrain(grass), massif_core::filter::Match::Water]),
                     slope_above: true,
@@ -17382,6 +17934,78 @@ mod tests {
         }
     }
 
+    /// The user's case: a caldera of Size 0.71 on a map of 6,400 blocks.
+    /// Before, the terrain took the map's 6,400 blocks (its volcano in
+    /// blocks, a fifth of the map, the viewer's 1K reading 1K → 800); now
+    /// its own 4,096 stretched ×1.56 over the map (a third, 1K exact).
+    /// MASSIF_SNAPSHOT_DIR renders the Generator Viewer and the World map
+    /// after Apply, both ways (before as the map's size used to be taken).
+    #[test]
+    fn terrain_scale_renders() {
+        let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from) else { return };
+        let ppp = std::env::var("MASSIF_SNAPSHOT_PPP").unwrap_or_else(|_| "1".into());
+        // The caldera, and an Alpine Range of before (version 3, 2,600 blocks wide).
+        let caldera = r#"{ "nodes": {
+                "v": { "type": "mountain.volcano", "params": { "kind": "caldera", "size": 0.71, "base": 66, "crater": 0.45, "crater_depth": 60, "lake": 30,
+                    "volcanoes": [ { "x": 0.5, "z": 0.5, "height": 190, "radius": 2048 } ] } },
+                "out": { "type": "output.map", "inputs": { "height": "v", "water": "v.water" } } } }"#;
+        let alpine = r#"{ "nodes": { "r": { "type": "massif:alpine-range@3" }, "out": { "type": "output.map", "inputs": { "height": "r" } } } }"#;
+        for (case, json) in [("caldera", caldera), ("alpine", alpine)] {
+        for (name, size) in [("before", Some(6400u32)), ("after", None)] {
+            let mut h = harness(ThemeChoice::Dark);
+            h.run_steps(3);
+            let mut graph = massif_terrain::model::Graph::from_json(json).unwrap();
+            if let Some(s) = size {
+                graph.terrain.size = s;
+            }
+            {
+                let app = h.state_mut();
+                // 50 × 50 tiles of 128: 6,400 blocks a side.
+                let mut world = massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 50, tiles_z: 50, landform: massif_core::generate::Landform::Flat, ..Default::default() });
+                world.meta.terrain_graph = serde_json::to_value(&graph).ok();
+                app.doc = Document::new(world, None, 7);
+                app.layout.show_side(crate::layout::Side::Terrain);
+            }
+            h.run_steps(6);
+            {
+                let p = h.state_mut().terrain_panel.as_mut().expect("the terrain side's panel");
+                p.look.resolution = 1024;
+                p.apply_asked = true;
+            }
+            let mut frames = 0;
+            while h.state().terrain_panel.as_ref().is_some_and(|p| p.applying.is_some() || p.apply_asked) {
+                h.step();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                frames += 1;
+                assert!(frames < 40000, "Apply never finished");
+            }
+            for _ in 0..60 {
+                h.step();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            h.render().unwrap().save(dir.join(format!("terrain-scale-{case}-{name}-viewer-{ppp}x.png"))).unwrap();
+            h.state_mut().layout.show_side(crate::layout::Side::World);
+            h.run_steps(4);
+            let id = h.state().active_map.or_else(|| h.state().maps.keys().next().copied()).expect("a map view");
+            {
+                let view = h.state_mut().maps.get_mut(&id).unwrap();
+                view.center = [0.0, 0.0];
+                view.zoom = 0.13;
+            }
+            let mut frames = 0;
+            while frames < 8 || h.state().map_cache.busy() {
+                h.step();
+                frames += 1;
+                assert!(frames < 3000, "the map never finished");
+            }
+            h.run_steps(4);
+            h.render().unwrap().save(dir.join(format!("terrain-scale-{case}-{name}-world-{ppp}x.png"))).unwrap();
+            // The relief written: no Apply stopped on the way.
+            assert!(h.state().doc.dimension().bounds().is_some());
+        }
+        }
+    }
+
     /// The 3D view's Density overlay over a painted forest, with its legend,
     /// and the forest hidden by the Objects button.
     #[test]
@@ -17470,7 +18094,7 @@ mod tests {
         for (name, forced) in [("map2d-biome-paint", false), ("map2d-biome-paint-objects", true)] {
             for m in h.state_mut().maps.values_mut() {
                 m.mode = MapMode::Biome;
-                m.objects = forced;
+                m.objects = forced.then_some(true);
                 assert_eq!(m.objects_shown(Tool::PaintBiome), forced);
                 assert!(m.objects_shown(Tool::Objects), "shown with the Decor tools");
             }
@@ -17991,6 +18615,84 @@ mod tests {
         h.state_mut().redo(&ctx);
         h.run_steps(2);
         check_resized(&h);
+    }
+
+    /// Edit ▸ Map Size…: two tiles more on the east and one less on the
+    /// north, a tile clicked off; the new land continues the edges; one
+    /// undo takes it all back.
+    #[test]
+    fn map_size_grows_and_crops_the_map() {
+        use egui_kittest::kittest::Queryable;
+        use massif_core::{TILE_SIZE, TilePos};
+        let dir = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
+        let mut h = harness(ThemeChoice::Dark);
+        h.run_steps(5);
+        let before: std::collections::HashSet<TilePos> = h.state().doc.dimension().ground().positions().collect();
+        let (lo, hi) = h.state().doc.dimension().bounds().unwrap();
+        let ctx = h.ctx.clone();
+        h.state_mut().command(&ctx, Command::MapSize);
+        let started = std::time::Instant::now();
+        while !matches!(&h.state().dialog, Some(Dialog::MapSize(form)) if form.preview_ready()) {
+            assert!(started.elapsed().as_secs() < 30, "no picture");
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let corner = TilePos::new(hi.x, hi.z);
+        if let Some(Dialog::MapSize(form)) = &mut h.state_mut().dialog {
+            form.sides.east = 2;
+            form.sides.north = -1;
+            form.toggle(corner);
+        }
+        let started = std::time::Instant::now();
+        while !matches!(&h.state().dialog, Some(Dialog::MapSize(form)) if form.preview_ready()) {
+            assert!(started.elapsed().as_secs() < 30, "no preview");
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        h.run_steps(3);
+        if let Some(dir) = &dir {
+            h.render().unwrap().save(dir.join("dialog-map-size.png")).unwrap();
+        }
+        let target = match &h.state().dialog {
+            Some(Dialog::MapSize(form)) => form.target(),
+            _ => panic!("the dialog stays open"),
+        };
+        h.get_by_label("Apply").click();
+        h.run_steps(2);
+        let started = std::time::Instant::now();
+        while !h.state().jobs.is_empty() {
+            assert!(started.elapsed().as_secs() < 120, "the job timed out");
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        h.run_steps(3);
+        assert_eq!(h.state().doc.history.undo_label(), Some("Map size"), "{:?}", h.state().status.as_ref().map(|s| s.text.clone()));
+        let after: std::collections::HashSet<TilePos> = h.state().doc.dimension().ground().positions().collect();
+        assert_eq!(after, target);
+        assert!(!after.contains(&corner) && !after.contains(&TilePos::new(lo.x, lo.z)));
+        assert!(after.contains(&TilePos::new(hi.x + 2, hi.z - 1)));
+        // The seam: the first column added is close to the last of the map.
+        {
+            let dim = h.state().doc.dimension();
+            let z = (lo.z + 1) * TILE_SIZE + 40;
+            let col = |x: i32| {
+                let p = TilePos::containing(x, z);
+                let s = massif_core::TileStack::new(dim, p, false).unwrap();
+                let (ox, oz) = p.origin();
+                s.ground().top.get(((z - oz) * TILE_SIZE + x - ox) as usize)
+            };
+            let edge = (hi.x + 1) * TILE_SIZE;
+            assert!((col(edge) - col(edge - 1)).abs() < 3.0, "seam {} → {}", col(edge - 1), col(edge));
+        }
+        if let Some(dir) = &dir {
+            h.state_mut().command(&ctx, Command::FitMap);
+            h.run_steps(20);
+            h.render().unwrap().save(dir.join("map-size-applied.png")).unwrap();
+        }
+        h.state_mut().undo(&ctx);
+        h.run_steps(2);
+        let undone: std::collections::HashSet<TilePos> = h.state().doc.dimension().ground().positions().collect();
+        assert_eq!(undone, before, "one undo takes it back");
     }
 
     /// The sizes typed for the map are whole tiles of 128 blocks, from one
@@ -19468,6 +20170,11 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().tools.brush_3d().radius, 100.0);
         assert_eq!(h.query_all_by_label(&note).count(), 0);
+        // Paint terrain too: it takes whole columns, as on the map.
+        h.state_mut().tools.tool = Tool::PaintTerrain;
+        h.run_steps(3);
+        assert_eq!(h.state().tools.brush_3d().radius, 100.0);
+        assert_eq!(h.query_all_by_label(&note).count(), 0);
         if let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from) {
             h.state_mut().tools.tool = Tool::Raise;
             h.state_mut().brushes_called = None;
@@ -20669,6 +21376,80 @@ mod tests {
             h.state_mut().tools.gradient.editor.as_mut().unwrap().selected = 2;
             h.run_steps(24);
             h.render().unwrap().save(dir.join(format!("gradient-editor-band-{suffix}.png"))).unwrap();
+        }
+    }
+
+    /// The Gradient laid by slope on mountains: the Alpine preset picked,
+    /// the whole map filled in one click, one undo; the map before and
+    /// after, its Slope view, and the editor in slope mode. Renders with
+    /// MASSIF_SNAPSHOT_DIR (with the game's textures when a Minecraft jar
+    /// is installed).
+    #[test]
+    fn gradient_by_slope_fills_mountains_and_its_editor_renders() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from) else {
+            return;
+        };
+        let ppp = std::env::var("MASSIF_SNAPSHOT_PPP").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        for (theme, suffix) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(vec2(1600.0, 1000.0))
+                .with_pixels_per_point(ppp)
+                .with_accessibility_check(false)
+                .wgpu()
+                .build_eframe(move |cc| {
+                    theme::install(&cc.egui_ctx);
+                    let world = generate(&GenParams { tiles_x: 6, tiles_z: 6, landform: Landform::Mountains, seed: 77, ..GenParams::default() });
+                    let mut app = MassifApp::for_tests(world);
+                    app.settings.theme = theme;
+                    app
+                });
+            let ctx = h.ctx.clone();
+            if !massif_assets::find_jars().is_empty() {
+                h.state_mut().blocks.load(&ctx, None, Vec::new());
+                let started = std::time::Instant::now();
+                while h.state().blocks.catalogue.is_none() && started.elapsed().as_secs() < 60 {
+                    h.step();
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+            h.run_steps(5);
+            let map_png = |app: &MassifApp, mode: crate::map_render::MapMode, name: &str| {
+                let style = crate::map_render::MapStyle { seed: app.doc.world.meta.seed, mode, ..crate::map_render::MapStyle::default() };
+                let image = crate::map_render::render_region(app.doc.dimension(), &app.doc.world.registry, app.doc.world.meta.sea_level as f32, style, 0, -384, -384, 6, 6);
+                let rgba: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+                image::save_buffer(dir.join(name), &rgba, image.width() as u32, image.height() as u32, image::ColorType::Rgba8).unwrap();
+            };
+            if suffix == "light" {
+                map_png(h.state(), crate::map_render::MapMode::Terrain, "slope-gradient-map-before.png");
+                map_png(h.state(), crate::map_render::MapMode::Slope, "slope-gradient-map-slope-view.png");
+            }
+            {
+                let app = h.state_mut();
+                app.tools.select(Tool::Gradient);
+                let alpine = massif_core::gradient::built_in().into_iter().find(|g| g.name == "Alpine").unwrap();
+                app.tools.gradient.choose(alpine);
+                assert_eq!(app.tools.gradient.layout, massif_core::gradient::Layout::Slope, "a slope preset lays the brush by slope");
+            }
+            h.run_steps(4);
+            h.get_by_label_contains("Fill the whole map").scroll_to_me();
+            h.run_steps(4);
+            h.get_by_label_contains("Fill the whole map").click();
+            h.run_steps(20);
+            let app = h.state();
+            assert_eq!(app.doc.history.undo_label(), Some("Fill the map by slope"));
+            assert!(app.tools.gradient.last_fill.is_some_and(|n| n > 10_000), "{:?}", app.tools.gradient.last_fill);
+            if suffix == "light" {
+                map_png(app, crate::map_render::MapMode::Terrain, "slope-gradient-map-after.png");
+            }
+            h.render().unwrap().save(dir.join(format!("slope-gradient-window-{suffix}.png"))).unwrap();
+            // The editor on Alpine, its grass band chosen (highest y 150).
+            h.state_mut().tools.gradient.edit(false);
+            h.run_steps(24);
+            h.render().unwrap().save(dir.join(format!("slope-gradient-editor-{suffix}.png"))).unwrap();
+            h.state_mut().tools.gradient.editor.as_mut().unwrap().selected = 1;
+            h.run_steps(24);
+            h.render().unwrap().save(dir.join(format!("slope-gradient-editor-transition-{suffix}.png"))).unwrap();
         }
     }
 
@@ -22539,14 +23320,15 @@ mod tests {
         }
     }
 
-    /// Every background behind the home screen (MASSIF_SNAPSHOT_DIR): each
-    /// style in two palettes, in the dark and light themes at two moments,
-    /// and in high contrast; and still with Reduce motion on (no frame asked
-    /// for). A sheet of them all, a style and palette a row, is written
-    /// beside them.
+    /// Every background behind the home screen (MASSIF_SNAPSHOT_DIR): the
+    /// pond, the river and every plain colour, in the dark and light themes
+    /// (the pond and the river at two moments), and in high contrast; still
+    /// with Reduce motion on (no frame asked for). The words keep their
+    /// contrast over every plain colour. A sheet of them all, a background a
+    /// row, is written beside them.
     #[test]
     fn the_home_backgrounds() {
-        use crate::backdrop::{Background, PrismPalette, Style, WavesPalette};
+        use crate::backdrop::{Background, Style, Swatch};
         let dir = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
         let ppp = std::env::var("MASSIF_SNAPSHOT_PPP").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         let mut h = harness(ThemeChoice::Dark);
@@ -22557,22 +23339,8 @@ mod tests {
             app.open_home(Page::NewMap);
         }
         h.run_steps(5);
-        let with = |style: Style, waves: WavesPalette, prism: PrismPalette| {
-            let mut b = Background { style, ..Background::default() };
-            b.waves.palette = waves;
-            b.pixel.palette = waves;
-            b.prism.palette = prism;
-            b
-        };
-        let rows = [
-            ("ridges", with(Style::Ridges, WavesPalette::Flamingo, PrismPalette::Ember)),
-            ("waves-flamingo", with(Style::Waves, WavesPalette::Flamingo, PrismPalette::Ember)),
-            ("waves-theme", with(Style::Waves, WavesPalette::Theme, PrismPalette::Ember)),
-            ("pixel-flamingo", with(Style::Pixel, WavesPalette::Flamingo, PrismPalette::Ember)),
-            ("pixel-lagoon", with(Style::Pixel, WavesPalette::Lagoon, PrismPalette::Ember)),
-            ("prism-ember", with(Style::Prism, WavesPalette::Flamingo, PrismPalette::Ember)),
-            ("prism-ultraviolet", with(Style::Prism, WavesPalette::Flamingo, PrismPalette::Ultraviolet)),
-        ];
+        let mut rows = vec![("pond".to_owned(), Background { style: Style::Pond, ..Background::default() }), ("river".to_owned(), Background { style: Style::River, ..Background::default() }), ("axolotl".to_owned(), Background { style: Style::Axolotl, ..Background::default() })];
+        rows.extend(Swatch::ALL.map(|solid| (format!("solid-{}", format!("{solid:?}").to_lowercase()), Background { style: Style::Solid, solid })));
         let shots = [
             (ThemeChoice::Dark, false, 0.0, "dark-t0"),
             (ThemeChoice::Dark, false, 6.0, "dark-t1"),
@@ -22599,13 +23367,17 @@ mod tests {
                     image::imageops::replace(&mut sheet, &small, (col as u32 * tw) as i64, (row as u32 * th) as i64);
                 }
             }
-            assert_ne!(frames[0], frames[1], "{name} moves");
+            if background.style == Style::Solid {
+                assert_eq!(frames[0], frames[1], "{name} stands still");
+            } else {
+                assert_ne!(frames[0], frames[1], "{name} moves");
+            }
         }
         if let Some(dir) = &dir {
             sheet.save(dir.join(format!("home-backgrounds-sheet-{ppp}x.png"))).unwrap();
         }
         // Reduce motion: a still frame, and no frame asked for.
-        for style in [Style::Ridges, Style::Waves] {
+        for style in [Style::Pond, Style::River, Style::Axolotl] {
             h.state_mut().settings.backdrop = Background { style, ..Background::default() };
             h.state_mut().settings.theme = ThemeChoice::Dark;
             h.state_mut().settings.high_contrast = Follow::Off;
@@ -22624,116 +23396,20 @@ mod tests {
         }
     }
 
-    /// Contact sheets of the home backgrounds, to judge them by eye
-    /// (MASSIF_BACKGROUND_PREVIEWS, a folder): one PNG a style, named
-    /// `<style>-<n>.png`, `n` one more than the last one there. On a sheet,
-    /// a cell a picture: the reference the style is drawn after (from
-    /// MASSIF_BACKGROUND_REFS, `<style>.png`, where there is one), the dark
-    /// theme, the light one; three moments of the dark theme 4 s apart;
-    /// high contrast dark and light, and another palette. MASSIF_BACKGROUND_ONLY
-    /// (styles, by name, with commas) draws only those.
-    #[test]
-    fn background_previews() {
-        use crate::backdrop::{Background, PrismPalette, Style, WavesPalette};
-        let Some(out) = std::env::var_os("MASSIF_BACKGROUND_PREVIEWS").map(PathBuf::from) else {
-            return;
-        };
-        let refs = std::env::var_os("MASSIF_BACKGROUND_REFS").map(PathBuf::from);
-        let only = std::env::var("MASSIF_BACKGROUND_ONLY").ok();
-        std::fs::create_dir_all(&out).unwrap();
-        let mut h = harness(ThemeChoice::Dark);
-        {
-            let app = h.state_mut();
-            app.has_map = false;
-            app.settings.recent.clear();
-            app.open_home(Page::NewMap);
-        }
-        h.run_steps(5);
-        let (cw, ch) = (800u32, 500u32);
-        let fit = |img: &image::RgbaImage| -> image::RgbaImage {
-            let k = (cw as f32 / img.width() as f32).min(ch as f32 / img.height() as f32);
-            let small = image::imageops::resize(img, (img.width() as f32 * k) as u32, (img.height() as f32 * k) as u32, image::imageops::FilterType::Triangle);
-            let mut cell = image::RgbaImage::from_pixel(cw, ch, image::Rgba([24, 24, 27, 255]));
-            image::imageops::replace(&mut cell, &small, ((cw - small.width()) / 2) as i64, ((ch - small.height()) / 2) as i64);
-            cell
-        };
-        for (style, name) in [(Style::Waves, "waves"), (Style::Pixel, "pixel"), (Style::Prism, "prism"), (Style::Ridges, "ridges")] {
-            if only.as_deref().is_some_and(|o| !o.split(',').any(|n| n.trim() == name)) {
-                continue;
-            }
-            let base = Background { style, ..Background::default() };
-            let mut other = base;
-            other.waves.palette = WavesPalette::Lagoon;
-            other.pixel.palette = WavesPalette::Lagoon;
-            other.prism.palette = PrismPalette::Ultraviolet;
-            let shot = |h: &mut egui_kittest::Harness<'static, MassifApp>, b: Background, theme: ThemeChoice, high: bool, t: f64| {
-                h.state_mut().settings.backdrop = b;
-                h.state_mut().settings.theme = theme;
-                h.state_mut().settings.high_contrast = if high { Follow::On } else { Follow::Off };
-                h.state_mut().home.as_mut().unwrap().wave_time = Some(t);
-                h.run_steps(3);
-                fit(&h.render().unwrap())
-            };
-            let reference = refs.as_ref().and_then(|r| image::open(r.join(format!("{name}.png"))).ok()).map(|i| fit(&i.to_rgba8()));
-            let cells: Vec<Option<image::RgbaImage>> = if style == Style::Ridges {
-                // A palette a row: the dark theme low and tall, the light one.
-                let mut cells = Vec::new();
-                for palette in [crate::backdrop::RidgesPalette::Theme, crate::backdrop::RidgesPalette::Glacier, crate::backdrop::RidgesPalette::Dusk] {
-                    for (theme, height) in [(ThemeChoice::Dark, 0.7), (ThemeChoice::Dark, 1.3), (ThemeChoice::Light, 1.0)] {
-                        let mut b = base;
-                        b.ridges.palette = palette;
-                        b.ridges.height = height;
-                        cells.push(Some(shot(&mut h, b, theme, false, 0.0)));
-                    }
-                }
-                cells
-            } else {
-                vec![
-                    reference,
-                    Some(shot(&mut h, base, ThemeChoice::Dark, false, 0.0)),
-                    Some(shot(&mut h, base, ThemeChoice::Light, false, 0.0)),
-                    Some(shot(&mut h, base, ThemeChoice::Dark, false, 4.0)),
-                    Some(shot(&mut h, base, ThemeChoice::Dark, false, 8.0)),
-                    Some(shot(&mut h, base, ThemeChoice::Dark, false, 12.0)),
-                    Some(shot(&mut h, base, ThemeChoice::Dark, true, 0.0)),
-                    Some(shot(&mut h, base, ThemeChoice::Light, true, 0.0)),
-                    Some(shot(&mut h, other, ThemeChoice::Dark, false, 0.0)),
-                ]
-            };
-            let gap = 8u32;
-            let mut sheet = image::RgbaImage::from_pixel(3 * cw + 4 * gap, 3 * ch + 4 * gap, image::Rgba([12, 12, 14, 255]));
-            for (k, cell) in cells.iter().enumerate() {
-                if let Some(cell) = cell {
-                    let (col, row) = (k as u32 % 3, k as u32 / 3);
-                    image::imageops::replace(&mut sheet, cell, (gap + col * (cw + gap)) as i64, (gap + row * (ch + gap)) as i64);
-                }
-            }
-            // The next number of this style.
-            let n = std::fs::read_dir(&out)
-                .unwrap()
-                .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter_map(|f| f.strip_prefix(&format!("{name}-"))?.strip_suffix(".png")?.parse::<u32>().ok())
-                .max()
-                .unwrap_or(0)
-                + 1;
-            sheet.save(out.join(format!("{name}-{n}.png"))).unwrap();
-        }
-    }
-
     /// Settings ▸ Appearance ▸ Home background: a click on a style shows its
-    /// picture and its own few settings; the page rendered for each style
-    /// with MASSIF_SNAPSHOT_DIR, in both themes.
+    /// picture, a plain colour the colours to pick from in its place; the
+    /// page rendered for each style with MASSIF_SNAPSHOT_DIR, in both
+    /// themes.
     #[test]
     fn choosing_a_background() {
-        use crate::backdrop::Style;
+        use crate::backdrop::{Style, Swatch};
         use egui_kittest::kittest::Queryable;
         let dir = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
         let ppp = std::env::var("MASSIF_SNAPSHOT_PPP").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         let mut h = harness(ThemeChoice::Dark);
-        assert_eq!(h.state().settings.backdrop.style, Style::Ridges, "the ridges by default");
+        assert_eq!(h.state().settings.backdrop.style, Style::Pond, "the pond by default");
         h.state_mut().dialog = Some(Dialog::Preferences(PrefsSection::Appearance));
         h.run_steps(4);
-        assert!(h.query_all_by_label("Melt").next().is_none(), "the waves' settings are not shown under the ridges");
         // The background's settings, at the bottom of the page.
         h.event(egui::Event::PointerMoved(pos2(880.0, 560.0)));
         for _ in 0..12 {
@@ -22741,23 +23417,18 @@ mod tests {
             h.run_steps(2);
         }
         h.run_steps(10);
-        for (label, style, own) in [("Waves", Style::Waves, "Melt"), ("Pixel", Style::Pixel, "Pixel size"), ("Prism", Style::Prism, "Motion"), ("Ridges", Style::Ridges, "Glow")] {
+        assert!(h.query_all_by_label("Periwinkle").next().is_none(), "the colours only for a plain colour");
+        for (label, style) in [("Forest river", Style::River), ("Axolotl", Style::Axolotl), ("Solid colour", Style::Solid), ("Pond", Style::Pond)] {
             h.get_by_label(label).click();
             h.run_steps(4);
             assert_eq!(h.state().settings.backdrop.style, style);
-            h.get_by_label(own);
-            if style == Style::Waves {
-                // The palettes, a row each with its colours.
-                h.get_by_value("Flamingo").click();
+            if style == Style::Solid {
+                assert!(h.query_all_by_label("Animate the background").next().is_none(), "a plain colour does not move");
+                h.get_by_label("Periwinkle").click();
                 h.run_steps(4);
-                if let Some(dir) = &dir {
-                    h.render().unwrap().save(dir.join(format!("dialog-settings-background-palettes-dark-{ppp}x.png"))).unwrap();
-                }
-                h.get_by_label("Lagoon").click();
-                h.run_steps(4);
-                assert_eq!(h.state().settings.backdrop.waves.palette, crate::backdrop::WavesPalette::Lagoon);
-                h.state_mut().settings.backdrop.waves.palette = crate::backdrop::WavesPalette::Flamingo;
-                h.run_steps(4);
+                assert_eq!(h.state().settings.backdrop.solid, Swatch::Periwinkle);
+            } else {
+                h.get_by_label("Animate the background");
             }
             if let Some(dir) = &dir {
                 let name = format!("{style:?}").to_lowercase();
@@ -22769,9 +23440,12 @@ mod tests {
                 h.run_steps(4);
             }
         }
-        // Settings from before the backgrounds read as the ridges.
+        // Settings from before the backgrounds, or with a style gone, read
+        // as the pond.
         let old: Settings = serde_json::from_str(r#"{"theme":"Dark","animate_backdrop":true,"recent":[]}"#).unwrap();
         assert_eq!(old.backdrop, crate::backdrop::Background::default());
+        let gone: Settings = serde_json::from_str(r#"{"theme":"Dark","recent":[],"backdrop":{"style":"Prism","prism":{"palette":"Ember"}}}"#).unwrap();
+        assert_eq!(gone.backdrop.style, Style::Pond);
     }
 
     /// A new map is at most 65,536 blocks a side, and up to
@@ -22865,11 +23539,15 @@ mod tests {
             h.render().unwrap().save(dir.join("home-dark.png")).unwrap();
         }
         // The highest Minecraft allows, and back.
-        h.get_by_label("2032").click();
+        h.get(egui_kittest::kittest::by().role(egui::accesskit::Role::ComboBox).value("384")).click();
+        h.run_steps(2);
+        h.get_by_label_contains("the most").click();
         h.run_steps(2);
         let p = &h.state().home.as_ref().unwrap().new_map.params;
         assert_eq!((p.min_y, p.max_y), (-64, 2032));
-        h.get_by_label("320").click();
+        h.get(egui_kittest::kittest::by().role(egui::accesskit::Role::ComboBox).value("2,096")).click();
+        h.run_steps(2);
+        h.get_by_label_contains("as in Minecraft").click();
         h.run_steps(2);
         let p = &h.state().home.as_ref().unwrap().new_map.params;
         assert_eq!((p.min_y, p.max_y), (-64, 320));
@@ -23591,6 +24269,66 @@ mod tests {
         h.render().unwrap().save(dir.join("dialog-export-world.png")).unwrap();
     }
 
+    /// The map keeps what it was last exported with besides its rules: the
+    /// part of a test export (blocks typed in, region files picked) and the
+    /// data packs, offered again at its next export, and kept in its file.
+    /// A data pack gone since is left out.
+    #[test]
+    fn the_export_remembers_its_part_and_data_packs_with_the_map() {
+        use egui_kittest::kittest::Queryable;
+        let out = std::env::temp_dir().join(format!("massif-export-choices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        let (pack, gone) = (out.join("packs").join("trees"), out.join("packs").join("gone"));
+        for p in [&pack, &gone] {
+            std::fs::create_dir_all(p).unwrap();
+            std::fs::write(p.join("pack.mcmeta"), r#"{"pack":{"pack_format":48,"description":"test"}}"#).unwrap();
+        }
+        let mut h = harness(ThemeChoice::Dark);
+        h.run_steps(3);
+        h.state_mut().open_export_dialog();
+        h.run_steps(2);
+        let Some(Dialog::Export(form)) = &mut h.state_mut().dialog else { panic!("the export dialog") };
+        assert!(form.datapacks.is_empty() && form.test_regions.is_empty(), "nothing remembered at first");
+        form.target = massif_anvil::Target::release("1.21.11").unwrap();
+        form.parent = out.clone();
+        form.name = "choices".into();
+        form.tab = ExportTab::Rules;
+        form.test_area = TestArea::Blocks;
+        form.test_blocks = [-64, -32, 128, 96];
+        form.test_regions = [(0, 0), (-1, 0)].into_iter().collect();
+        form.datapacks = vec![pack.clone(), gone.clone()];
+        h.run_steps(4);
+        h.get_by_label("Export").click();
+        h.run_steps(2);
+        while !h.state().jobs.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.run_steps(1);
+        }
+        assert!(out.join("choices").join("datapacks").join("trees").join("pack.mcmeta").exists(), "the data pack in the world");
+        let kept = h.state().doc.world.meta.export_choices.clone().expect("kept with the map");
+        assert_eq!((kept.test_area, kept.test_blocks), (Some(TestArea::Blocks as u8), Some([-64, -32, 128, 96])));
+        // In the map's file.
+        let text = serde_json::to_string(&h.state().doc.world.meta).unwrap();
+        let read: massif_core::world::WorldMeta = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.export_choices.as_ref(), Some(&kept));
+        // Offered again, without the pack gone since.
+        std::fs::remove_dir_all(&gone).unwrap();
+        h.state_mut().open_export_dialog();
+        h.run_steps(2);
+        let Some(Dialog::Export(form)) = &h.state().dialog else { panic!("the export dialog") };
+        assert_eq!(form.datapacks, vec![pack.clone()]);
+        assert_eq!(form.test_area, TestArea::Blocks);
+        assert_eq!(form.test_blocks, [-64, -32, 128, 96]);
+        assert_eq!(form.test_regions, [(0, 0), (-1, 0)].into_iter().collect());
+        // Another map has its own.
+        h.state_mut().doc.world.meta.export_choices = None;
+        h.state_mut().open_export_dialog();
+        h.run_steps(2);
+        let Some(Dialog::Export(form)) = &h.state().dialog else { panic!("the export dialog") };
+        assert!(form.datapacks.is_empty() && form.test_regions.is_empty());
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
     /// The export dialog's Rules: a preset chosen sets every rule; a rule
     /// changed makes them one's own, saved under a name into the settings
     /// (Settings ▸ Export lists them); the rules a version lacks are greyed
@@ -23674,6 +24412,9 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 h.run_steps(1);
             }
+            // The next export opens in this folder, for this version.
+            let prefs = &h.state().settings.world_export;
+            assert_eq!((prefs.folder.as_deref(), prefs.version.as_deref()), (Some(out.as_path()), Some("1.21.11")), "the folder and version remembered");
             let kept = h.state().doc.world.meta.export_rules.expect("kept with the map");
             assert_eq!(kept.rules, GameRules { keep_inventory: true, ..Preset::Frozen.rules() });
             let level = std::fs::read(out.join(format!("rules {name}")).join("level.dat")).unwrap();
@@ -23694,6 +24435,54 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    /// The export opens in the folder of Settings ▸ Export ▸ Minecraft
+    /// worlds: in a Prism Launcher instance of 1.12.2, that version is
+    /// proposed with why, and the world takes the template's name, free in
+    /// the folder. With MASSIF_SNAPSHOT_DIR, renders the dialog and the
+    /// settings (world-export-*.png).
+    #[test]
+    fn the_export_proposes_the_version_of_its_folder() {
+        use egui_kittest::kittest::Queryable;
+        let dir = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
+        let instance = std::env::temp_dir().join(format!("massif-export-defaults-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&instance);
+        let saves = instance.join(".minecraft").join("saves");
+        std::fs::create_dir_all(saves.join("Hills")).unwrap();
+        std::fs::write(instance.join("mmc-pack.json"), r#"{"components":[{"uid":"net.minecraft","version":"1.12.2"}]}"#).unwrap();
+        let mut h = harness(ThemeChoice::Dark);
+        h.run_steps(4);
+        h.state_mut().doc.world.meta.name = "Hills".into();
+        let w = &mut h.state_mut().settings.world_export;
+        w.folder = Some(saves.clone());
+        w.version = Some("1.21.11".into());
+        w.template = "{name}".into();
+        h.state_mut().open_export_dialog();
+        h.run_steps(6);
+        let Some(Dialog::Export(form)) = &h.state().dialog else { panic!("the export dialog") };
+        assert_eq!(form.parent, saves, "the folder of the settings");
+        assert_eq!(form.target.name, "1.12.2", "the instance's version over the one last exported for");
+        assert_eq!(form.name, "Hills-2", "free beside the world already there");
+        assert!(h.query_by_label_contains("Prism Launcher instance this folder is in plays 1.12.2").is_some(), "why it is proposed");
+        if let Some(dir) = &dir {
+            h.render().unwrap().save(dir.join("world-export-dialog.png")).unwrap();
+        }
+        // Detection off: the version last exported for.
+        h.state_mut().dialog = None;
+        h.state_mut().settings.world_export.detect = false;
+        h.state_mut().open_export_dialog();
+        h.run_steps(4);
+        let Some(Dialog::Export(form)) = &h.state().dialog else { panic!("the export dialog") };
+        assert_eq!(form.target.name, "1.21.11");
+        h.state_mut().settings.world_export.detect = true;
+        h.state_mut().dialog = Some(Dialog::Preferences(PrefsSection::Export));
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("A world would be named Hills").is_some());
+        if let Some(dir) = &dir {
+            h.render().unwrap().save(dir.join("world-export-settings.png")).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&instance);
     }
 
     /// Save points through the app: made from File ▸ Save Point…, listed
@@ -25903,7 +26692,8 @@ mod tests {
         assert_eq!(h.state().doc.world.registry.biomes.len(), n + 1);
         h.state_mut().biome_search = "spikes".into();
         h.run_steps(3);
-        h.get_by_label("Ice Spikes").click();
+        // Tool Settings lists the biomes too, Paint biome being in hand.
+        h.query_all_by_label("Ice Spikes").next().unwrap().click();
         h.run_steps(3);
         assert!(h.state().doc.world.registry.biome_by_id("minecraft:ice_spikes").is_some(), "the game's biomes the map lacked");
 
@@ -25922,6 +26712,8 @@ mod tests {
         h.state_mut().biome_search = "Terralith:Bad Id".into();
         h.run_steps(3);
         assert!(h.query_by_label_contains("Use terralith").is_none(), "no id of capitals and spaces");
+        // Another tool in hand, the Biomes panel's list is the only one.
+        h.state_mut().tools.tool = Tool::Raise;
         h.state_mut().biome_search = "mystic".into();
         h.run_steps(3);
         h.get_by_label("Mystic Grove");

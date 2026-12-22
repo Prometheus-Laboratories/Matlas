@@ -1471,6 +1471,9 @@ impl<'a> Ctx<'a> {
             return None;
         }
         match (def.underwater, self.lava, wet) {
+            _ if def.on_water => (!self.lava && wet.is_some()).then_some(name),
+            (true, _, None) if def.on_land => Some(name),
+            (true, false, Some((f0, f1))) if def.on_land => (f1 - f0 <= height).then_some(name),
             (false, _, None) => Some(name),
             (true, false, Some((f0, f1))) if f1 - f0 >= height => Some(name),
             _ => None,

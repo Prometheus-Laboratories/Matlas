@@ -42,6 +42,8 @@ pub struct ViewerLook {
     /// Times the automatic exaggeration.
     pub relief: f32,
     pub contours: bool,
+    /// In 2D, arrows showing a wind (a node's Vector output) over it.
+    pub wind: bool,
     /// The mask laid over the relief, 0 to 1.
     pub overlay: f32,
     /// Pixels.
@@ -65,7 +67,7 @@ pub struct ViewerLook {
 
 impl Default for ViewerLook {
     fn default() -> Self {
-        Self { three_d: true, surface: Surface::Colour, sun: [315.0, 40.0], yaw: 25.0, pitch: 34.0, distance: 1.0, relief: 1.0, contours: false, overlay: 0.85, size: [640, 400], back: [20, 20, 21], window: [0.0, 0.0, 1.0, 1.0], center: [0.5, 0.5], span: 1.0, sky: true, sides: true, resolution: 0 }
+        Self { three_d: true, surface: Surface::Colour, sun: [315.0, 40.0], yaw: 25.0, pitch: 34.0, distance: 1.0, relief: 1.0, contours: false, wind: true, overlay: 0.85, size: [640, 400], back: [20, 20, 21], window: [0.0, 0.0, 1.0, 1.0], center: [0.5, 0.5], span: 1.0, sky: true, sides: true, resolution: 0 }
     }
 }
 
@@ -126,10 +128,14 @@ pub struct Picture {
     /// while a newer one is made.
     pub window: [f32; 4],
     /// Samples a side over the whole terrain the picture was made at (as
-    /// asked, but never finer than a sample a block), and the simulations'
+    /// asked, whatever the terrain's size in blocks, unless this computer's
+    /// memory cannot give it), and the simulations'
     /// whole run; 0 for a thumbnail.
     pub made: u32,
     pub sims: u32,
+    /// The viewer's resolution asked (0 for Auto and thumbnails): finer
+    /// than `made` when this computer's memory could not give it.
+    pub asked: u32,
     /// The planes the graph's simulations hold, their outputs a plane a
     /// value: what its memory grows with (see viewer::memory_gb).
     pub sim_planes: usize,
@@ -264,14 +270,19 @@ fn work(shared: &Shared, engine: &Engine, req: Request) {
         Some(c) if c.space == req.space => (None, Vec::new()),
         _ => {
             let (mut c, mut d) = compile_in(&req.graph, req.space, req.sim_res, req.env.clone());
+            // The viewer's simulations may run finer than a block: its
+            // resolution is the terrain's own, apart from its size.
+            c.fine = true;
             // Simulations whole at the viewer's resolution take memory
             // with the samples: coarser, down to the graph's own setting,
-            // until it fits this computer.
+            // until they fit this computer beside the picture's samples.
             let mut sim_res = req.sim_res;
             let planes = sim_planes(&c);
-            while sim_res > 1024 && super::viewer::memory_allowed().is_some_and(|most| super::viewer::memory_gb(c.space.samples(c.sim_lod()), planes) > most) {
+            let made = req.viewers.iter().map(|v| c.space.samples(c.space.lod_for_fine(v.2.resolution.clamp(256, MAX_RESOLUTION)))).max().unwrap_or(0);
+            while sim_res > 1024 && super::viewer::memory_allowed().is_some_and(|most| super::viewer::memory_gb_with(made.max(c.space.samples(c.sim_lod())), c.space.samples(c.sim_lod()), planes) > most) {
                 sim_res /= 2;
                 (c, d) = compile_in(&req.graph, req.space, sim_res, req.env.clone());
+                c.fine = true;
             }
             (Some(c), d)
         }
@@ -316,10 +327,12 @@ fn work(shared: &Shared, engine: &Engine, req: Request) {
         let mut relief_x = 1.0;
         let mut window = [0.0, 0.0, 1.0, 1.0];
         let mut at = (0, 0);
+        let mut asked = 0;
         let (what, viewer, sharp, made) = match step {
             Step::Viewer { k, sharp } => {
                 let (slot, what, look) = req.viewers[k].clone();
                 relief_x = look.relief;
+                asked = look.resolution;
                 if !look.three_d {
                     window = look.window;
                 }
@@ -333,10 +346,10 @@ fn work(shared: &Shared, engine: &Engine, req: Request) {
                 // the finest level that fits, as the viewer offers.
                 let planes = sim_planes(c);
                 let mut samples = samples;
-                while samples > 1024 && super::viewer::memory_allowed().is_some_and(|most| super::viewer::memory_gb(c.space.samples(c.space.lod_for(samples)), planes) > most) {
+                while samples > 1024 && super::viewer::memory_allowed().is_some_and(|most| super::viewer::memory_gb_with(c.space.samples(c.space.lod_for_fine(samples)), c.space.samples(c.sim_lod()), planes) > most) {
                     samples /= 2;
                 }
-                at = (c.space.samples(c.space.lod_for(samples)), c.space.samples(c.sim_lod()));
+                at = (c.space.samples(c.space.lod_for_fine(samples)), c.space.samples(c.sim_lod()));
                 if let Some((.., p)) = made_for.iter().find(|m| m.0 == what && m.1 == look && m.2 == samples) {
                     push(Picture { viewer: Some(slot), rgba: p.rgba.clone(), relief: p.relief.clone(), what: p.what.clone(), ..*p });
                     continue;
@@ -350,7 +363,7 @@ fn work(shared: &Shared, engine: &Engine, req: Request) {
                 {
                     let auto = relief.as_ref().map_or(1.0, |r| r.exaggeration / look.relief);
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
-                    made_for.push((what.clone(), look, samples, Picture { revision, what: what.clone(), viewer: None, sharp, size: *size, rgba: rgba.clone(), range: *range, kind: *kind, ms, relief: relief.clone(), auto, window, made: at.0, sims: at.1, sim_planes: sim_planes(c) }));
+                    made_for.push((what.clone(), look, samples, Picture { revision, what: what.clone(), viewer: None, sharp, size: *size, rgba: rgba.clone(), range: *range, kind: *kind, ms, relief: relief.clone(), auto, window, made: at.0, sims: at.1, asked, sim_planes: sim_planes(c) }));
                 }
                 (what.clone(), Some(slot), sharp, made)
             }
@@ -368,7 +381,7 @@ fn work(shared: &Shared, engine: &Engine, req: Request) {
                 let ms = t0.elapsed().as_secs_f64() * 1000.0;
                 shared.status.lock().expect("lock").last_ms = ms;
                 let auto = relief.as_ref().map_or(1.0, |r| r.exaggeration / relief_x);
-                push(Picture { revision, what, viewer, sharp, size, rgba, range, kind, ms, relief, auto, window, made: at.0, sims: at.1, sim_planes: sim_planes(c) });
+                push(Picture { revision, what, viewer, sharp, size, rgba, range, kind, ms, relief, auto, window, made: at.0, sims: at.1, asked, sim_planes: sim_planes(c) });
             }
             Ok(None) => {}
             Err(e) => {
@@ -430,7 +443,7 @@ fn relief_of(c: &Compiled, src: (usize, u8)) -> Option<(usize, u8)> {
 type Shading = (Grid, Option<Grid>, Option<(Grid, [u8; 3])>);
 
 /// The planes the simulations of `c` hold, their outputs a plane a value.
-fn sim_planes(c: &Compiled) -> usize {
+pub(super) fn sim_planes(c: &Compiled) -> usize {
     c.nodes.iter().filter(|n| n.broken.is_none() && matches!(n.spec.kernel, massif_terrain::registry::Kernel::Global { .. })).map(|n| n.spec.outputs.iter().map(|o| o.kind.planes()).sum::<usize>()).sum()
 }
 
@@ -463,8 +476,8 @@ pub(super) enum Reduce {
 /// at most one region's samples are held at a time. `ground` is the index
 /// in `wanted` of the heights the water stands on.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn by_regions(engine: &Engine, c: &Compiled, wanted: &[((usize, u8), Reduce)], ground: Option<usize>, lod: u8, shown: u8, cancel: &(dyn Fn() -> bool + Sync), regions: &dyn Fn(usize, usize)) -> Result<HashMap<(usize, u8), Grid>, String> {
-    let f = 1usize << (shown - lod);
+pub(super) fn by_regions(engine: &Engine, c: &Compiled, wanted: &[((usize, u8), Reduce)], ground: Option<usize>, lod: i8, shown: i8, cancel: &(dyn Fn() -> bool + Sync), regions: &dyn Fn(usize, usize)) -> Result<HashMap<(usize, u8), Grid>, String> {
+    let f = 1usize << (shown - lod) as u32;
     let (n, m) = (c.space.samples(lod) as usize, c.space.samples(shown) as usize);
     let srcs: Vec<(usize, u8)> = wanted.iter().map(|w| w.0).collect();
     // Sums in place of the picture's samples (at most 16 × 16 = 256 each:
@@ -540,7 +553,10 @@ fn picture(engine: &Engine, c: &Compiled, what: &Shown, samples: u32, look: Opti
     let Some((src, kind)) = (if whole_map { c.output("height").map(|s| (s, PortKind::Height)) } else { source(c, what) }) else {
         return Ok(None);
     };
-    let lod = c.space.lod_for(samples);
+    // The viewer's levels go finer than a block when asked for more
+    // samples than the terrain has blocks; a thumbnail's stop at a block.
+    let lod_for = |s: u32| if look.is_some() { c.space.lod_for_fine(s) } else { c.space.lod_for(s) };
+    let lod = lod_for(samples);
     let window = look.map_or([0.0, 0.0, 1.0, 1.0], |l| if l.three_d { [0.0, 0.0, 1.0, 1.0] } else { l.window });
     let whole = c.space.whole(lod);
     // The samples the 2D viewer's window covers, at a level sharp for it.
@@ -548,7 +564,7 @@ fn picture(engine: &Engine, c: &Compiled, what: &Shown, samples: u32, look: Opti
         let span = (window[2] - window[0]).max(window[3] - window[1]).max(1e-3);
         // As sharp as asked, the window holding at most the samples a
         // picture keeps: zoomed in, a terrain made finer shows its detail.
-        let lod = c.space.lod_for((samples as f32 / span) as u32).max(c.space.lod_for((SHOWN_MAX as f32 / span) as u32));
+        let lod = lod_for((samples as f32 / span) as u32).max(lod_for((SHOWN_MAX as f32 / span) as u32));
         let n = c.space.samples(lod) as f32;
         // Only the terrain: beyond its edges the picture shows the ground
         // of the card.
@@ -565,12 +581,12 @@ fn picture(engine: &Engine, c: &Compiled, what: &Shown, samples: u32, look: Opti
     };
     // Finer than a picture keeps, over the whole terrain: made by regions,
     // brought down to the picture's samples.
-    let shown = c.space.lod_for(SHOWN_MAX);
+    let shown = lod_for(SHOWN_MAX);
     let by_region = rect == whole && lod < shown;
     let (lod, rect, whole) = if by_region { (shown, c.space.whole(shown), c.space.whole(shown)) } else { (lod, rect, whole) };
     let mut made: HashMap<(usize, u8), Grid> = HashMap::new();
     if by_region {
-        let full = c.space.lod_for(samples);
+        let full = lod_for(samples);
         let raster = if kind.is_raster() { Some(src) } else { relief_of(c, src) };
         let mut wanted: Vec<((usize, u8), Reduce)> = Vec::new();
         let mut want = |s: Option<(usize, u8)>, how: Reduce| {
@@ -620,8 +636,9 @@ fn picture(engine: &Engine, c: &Compiled, what: &Shown, samples: u32, look: Opti
             None => return Err(t!("Nothing to show here yet").to_owned()),
         },
     };
-    let sea = c.space.sea_level;
     let main = eval(src)?;
+    // Without a sea, none is drawn: its level under the lowest ground.
+    let sea = if c.space.has_sea() { c.space.sea_level } else { main.range().0 - 1.0 };
     let cut = match volume {
         Some(v) => Some(volume_cut(engine, c, v, (sea as i32) - 16, lod, rect, cancel).map_err(|e| e.to_string())?),
         None => None,
@@ -688,8 +705,13 @@ fn picture(engine: &Engine, c: &Compiled, what: &Shown, samples: u32, look: Opti
     let surface = match (look, kind) {
         (_, PortKind::Color | PortKind::Terrain | PortKind::Biome | PortKind::Vector) => Surface::Colour,
         (Some(l), _) => l.surface,
+        // The Map Output's thumbnail is the map as it comes out: its
+        // colours, even with the thumbnails in clay.
+        (None, _) if whole_map && colors.is_some() => Surface::Colour,
         (None, _) => thumb_surface,
     };
+    // No colour wired, none shown: the clay, not tints nobody asked for.
+    let surface = if colors.is_none() { Surface::Clay } else { surface };
     let relief = Relief { heights: &heights, colors: colors.as_ref(), sea };
     let overlay = match cut {
         Some(m) => {
@@ -735,9 +757,35 @@ fn picture(engine: &Engine, c: &Compiled, what: &Shown, samples: u32, look: Opti
     if let Some(g) = geo
         && look.is_none_or(|l| !l.three_d)
     {
-        let shown = engine.geometry(c, g, cancel).map_err(|e| e.to_string())?;
+        let mut shown = engine.geometry(c, g, cancel).map_err(|e| e.to_string())?;
+        // A Forest's trees where its Grows on lets them stand, on the map's
+        // ground as it is, as Apply keeps them on the ground it writes.
+        let node = &c.nodes[massif_terrain::engine::resolve(c, g).0];
+        if node.spec.id == "points.forest"
+            && let massif_terrain::kernel::Geo::Points(p) = &*shown
+        {
+            let rule = massif_terrain::forest::grows_on(&node.params);
+            if !rule.is_any() {
+                let mut crowns = [4.0f32; massif_terrain::forest::SPECIES];
+                for s in massif_terrain::forest::species_of(&node.params, |k| req.env.species(k)) {
+                    crowns[s.slot] = s.crown();
+                }
+                let mut kept = p.clone();
+                kept.items.retain(|q| rule.keeps(q.pos[0].floor() as i32, q.pos[2].floor() as i32, crowns[massif_terrain::forest::slot_of(q)] * q.scale, |x, z| req.env.ground_block(x, z)));
+                shown = Arc::new(massif_terrain::kernel::Geo::Points(kept));
+            }
+        }
         let win = look.map_or([0.0, 0.0, 1.0, 1.0], |l| l.window);
         draw_geometry(&mut rgba, size, &shown, c, win, super::sockets::color(shown_kind).to_array());
+    }
+    // The wind, as arrows over the picture seen from above.
+    if look.is_some_and(|l| !l.three_d && l.wind)
+        && let Some(v) = wind_source(c, n)
+    {
+        let field = eval(v)?;
+        if field.planes >= 2 {
+            draw_wind(&mut rgba, size, &field, view_of(&heights, rect, whole, window, c.space.samples(lod)), rect);
+        }
     }
     let kind = if shown_kind.is_raster() { kind } else { shown_kind };
     Ok(Some((size, rgba, range, Some(kind), None)))
@@ -872,9 +920,10 @@ fn relief_3d(heights: &Grid, colors: Option<&Grid>, overlay: Option<Overlay>, su
 /// A volume cut at height `y`, one sample of it under each sample of
 /// `rect` at `lod` (1 inside, 0 outside): the bricks under them only, not
 /// every block, so that a thumbnail of a large terrain stays quick.
-fn volume_cut(engine: &Engine, c: &Compiled, src: (usize, u8), y: i32, lod: u8, rect: massif_terrain::space::Rect, cancel: &(dyn Fn() -> bool + Sync)) -> Result<Grid, massif_terrain::engine::EvalError> {
+fn volume_cut(engine: &Engine, c: &Compiled, src: (usize, u8), y: i32, lod: i8, rect: massif_terrain::space::Rect, cancel: &(dyn Fn() -> bool + Sync)) -> Result<Grid, massif_terrain::engine::EvalError> {
     use massif_terrain::kernel::BRICK;
-    let step = massif_terrain::space::Space::spacing(lod);
+    // Volumes lie in the map's blocks.
+    let step = massif_terrain::space::Space::spacing(lod) * c.space.scale;
     let at = |i: u32, k: u32| -> [i32; 2] { [c.space.x0 + ((rect.x as f64 + i as f64 + 0.5) * step) as i32, c.space.z0 + ((rect.z as f64 + k as f64 + 0.5) * step) as i32] };
     let by = y.div_euclid(BRICK) * BRICK;
     let mut origins: Vec<[i32; 3]> = Vec::new();
@@ -905,7 +954,8 @@ fn volume_cut(engine: &Engine, c: &Compiled, src: (usize, u8), y: i32, lod: u8, 
 fn draw_geometry(rgba: &mut [u8], size: [usize; 2], geo: &massif_terrain::kernel::Geo, c: &Compiled, window: [f32; 4], color: [u8; 4]) {
     use massif_terrain::kernel::Geo;
     let (w, h) = (size[0] as f64, size[1] as f64);
-    let side = c.space.size as f64;
+    // Geometry lies in the map's blocks.
+    let side = c.space.world_side();
     let (wx, wz) = ((window[2] - window[0]).max(1e-6) as f64, (window[3] - window[1]).max(1e-6) as f64);
     // The picture keeps the terrain's square in its middle.
     let fit = (w / wx).min(h / wz);
@@ -934,6 +984,36 @@ fn draw_geometry(rgba: &mut [u8], size: [usize; 2], geo: &massif_terrain::kernel
         line((a.0, b.1), a, plot);
     };
     match geo {
+        Geo::Points(p) if p.items.iter().any(|q| species_color(&q.kind).is_some()) => {
+            // A Forest's trees: a small disc each, of its species' colour,
+            // its crown's size where the picture is close enough.
+            let scale = fit / side;
+            for q in &p.items {
+                let (x, y) = px(q.pos[0], q.pos[2]);
+                if x < -8.0 || y < -8.0 || x >= w + 8.0 || y >= h + 8.0 {
+                    continue;
+                }
+                let tint = species_color(&q.kind).unwrap_or([color[0], color[1], color[2]]);
+                let r = (scale * 3.5 * q.scale as f64).clamp(1.1, 9.0);
+                let ri = r.ceil() as i32 + 1;
+                for dz in -ri..=ri {
+                    for dx in -ri..=ri {
+                        let d = ((dx * dx + dz * dz) as f64).sqrt();
+                        let (fx, fy) = (x + dx as f64, y + dz as f64);
+                        if fx < 0.0 || fy < 0.0 || fx >= w || fy >= h || d > r + 0.8 {
+                            continue;
+                        }
+                        // A dark rim round a disc large enough reads over any
+                        // ground; a dot is its colour alone.
+                        let (c, a) = if r >= 2.5 && d > r - 0.3 { ([12u8, 16, 12], 0.55) } else if d > r { (tint, 0.5) } else { (tint, 1.0) };
+                        let k = (fy as usize * size[0] + fx as usize) * 4;
+                        for ch in 0..3 {
+                            rgba[k + ch] = (rgba[k + ch] as f32 * (1.0 - a) + c[ch] as f32 * a) as u8;
+                        }
+                    }
+                }
+            }
+        }
         Geo::Points(p) => {
             let r = (fit / side * 3.0).clamp(1.0, 3.0);
             for q in &p.items {
@@ -968,6 +1048,109 @@ fn draw_geometry(rgba: &mut [u8], size: [usize; 2], geo: &massif_terrain::kernel
         Geo::Instances(i) => {
             for q in &i.items {
                 rect(px(q.bbox.0[0] as f64, q.bbox.0[2] as f64), px(q.bbox.1[0] as f64 + 1.0, q.bbox.1[2] as f64 + 1.0), &mut plot);
+            }
+        }
+    }
+}
+
+/// The colour a Forest's species is drawn in, by the tree generator's
+/// name of its kind; `None` for points of anything else.
+pub(crate) fn species_color(kind: &str) -> Option<[u8; 3]> {
+    Some(match kind {
+        "Oak" => [104, 178, 74],
+        "Spruce" => [38, 118, 98],
+        "Birch" => [206, 220, 120],
+        "Cherry" => [240, 150, 196],
+        "Palm" => [170, 214, 64],
+        "Willow" => [128, 196, 160],
+        "Acacia" => [218, 160, 64],
+        "Dead tree" => [150, 116, 84],
+        "Great oak" => [58, 144, 52],
+        "Giant sequoia" => [184, 92, 56],
+        _ => return None,
+    })
+}
+
+/// The first Vector output of node `n`: a wind the 2D viewer draws as
+/// arrows over whichever of the node's outputs it shows.
+fn wind_source(c: &Compiled, n: usize) -> Option<(usize, u8)> {
+    let spec = c.nodes[n].spec;
+    if spec.is_output() {
+        return None;
+    }
+    spec.outputs.iter().position(|o| o.kind == PortKind::Vector).map(|p| (n, p as u8))
+}
+
+/// Arrows along the vector field `v` (its samples `rect`) over a picture
+/// of `size` pixels showing `view` (samples from `rect`'s corner), as the
+/// relief is fitted in it: each points the way the wind blows, longer
+/// where it blows harder. Drawn once into the picture, they never move.
+fn draw_wind(rgba: &mut [u8], size: [usize; 2], v: &Grid, view: [f32; 4], rect: massif_terrain::space::Rect) {
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    let (vw, vh) = ((view[2] - view[0]).max(1e-6), (view[3] - view[1]).max(1e-6));
+    let fit = (w / vw).min(h / vh);
+    let (ox, oz) = ((w - vw * fit) / 2.0, (h - vh * fit) / 2.0);
+    let (xs, zs) = (v.plane(0), v.plane(1));
+    let top = xs.iter().zip(zs).map(|(a, b)| (a * a + b * b).sqrt()).fold(1e-6f32, f32::max);
+    let step = (w.min(h) / 20.0).clamp(22.0, 44.0);
+    let mut plot = |x: f32, y: f32, r: f32, color: [u8; 3], alpha: f32| {
+        let ri = r.ceil() as i32;
+        for dy in -ri..=ri {
+            for dx in -ri..=ri {
+                let (px, py) = (x.round() as i32 + dx, y.round() as i32 + dy);
+                let d = ((px as f32 - x).powi(2) + (py as f32 - y).powi(2)).sqrt();
+                if px < 0 || py < 0 || px >= size[0] as i32 || py >= size[1] as i32 || d > r + 0.5 {
+                    continue;
+                }
+                let a = alpha * (r + 0.5 - d).clamp(0.0, 1.0);
+                let k = (py as usize * size[0] + px as usize) * 4;
+                for ch in 0..3 {
+                    rgba[k + ch] = (rgba[k + ch] as f32 * (1.0 - a) + color[ch] as f32 * a) as u8;
+                }
+            }
+        }
+    };
+    let mut line = |a: (f32, f32), b: (f32, f32), r: f32, color: [u8; 3], alpha: f32| {
+        let n = ((b.0 - a.0).abs().max((b.1 - a.1).abs()) * 2.0).ceil().max(1.0) as usize;
+        for k in 0..=n {
+            let t = k as f32 / n as f32;
+            plot(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, r, color, alpha);
+        }
+    };
+    let (cols, rows) = ((w / step) as i32, (h / step) as i32);
+    let (x0, y0) = ((w - cols as f32 * step) / 2.0 + step / 2.0, (h - rows as f32 * step) / 2.0 + step / 2.0);
+    let mut arrows = Vec::new();
+    let (g0, g1) = (Grid { lod: v.lod, rect: v.rect, planes: 1, data: xs.to_vec() }, Grid { lod: v.lod, rect: v.rect, planes: 1, data: zs.to_vec() });
+    for j in 0..rows {
+        for i in 0..cols {
+            let (px, py) = (x0 + i as f32 * step, y0 + j as f32 * step);
+            // The sample under the arrow's middle.
+            let (u, s) = (view[0] + (px - ox) / fit, view[1] + (py - oz) / fit);
+            if u < 0.0 || s < 0.0 || u > rect.w as f32 - 1.0 || s > rect.h as f32 - 1.0 {
+                continue;
+            }
+            let (gu, gs) = (rect.x as f64 + u as f64, rect.z as f64 + s as f64);
+            arrows.push((px, py, g0.bilinear(gu, gs), g1.bilinear(gu, gs)));
+            if arrows.len() > 4000 {
+                break;
+            }
+        }
+    }
+    for (px, py, dx, dz) in arrows {
+        let l = (dx * dx + dz * dz).sqrt();
+        if l < 1e-6 {
+            continue;
+        }
+        let (ux, uz) = (dx / l, dz / l);
+        let len = step * 0.42 * (0.3 + 0.7 * (l / top).min(1.0));
+        let (a, b) = ((px - ux * len, py - uz * len), (px + ux * len, py + uz * len));
+        let head = (len * 0.5).clamp(3.0, 7.0);
+        let wings = [(b.0 - (ux * 0.87 - uz * 0.5) * head, b.1 - (uz * 0.87 + ux * 0.5) * head), (b.0 - (ux * 0.87 + uz * 0.5) * head, b.1 - (uz * 0.87 - ux * 0.5) * head)];
+        // A dark edge under a light line reads over any ground.
+        for (r, color, alpha) in [(1.6, [10u8, 12, 14], 0.55), (0.7, [250u8, 250, 248], 0.95)] {
+            line(a, b, r, color, alpha);
+            for wing in wings {
+                line(b, wing, r, color, alpha);
             }
         }
     }

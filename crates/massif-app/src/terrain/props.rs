@@ -125,9 +125,10 @@ fn graph_ui(p: &mut TerrainPanel, ui: &mut Ui) {
     ui.add_space(2.0);
     ui.label(egui::RichText::new(t!("Select a node to edit its settings. These settings are the whole graph's.")).size(11.5).color(pal.weak));
     ui.add_space(10.0);
-    let mut size = p.space.size as f64;
+    let mut size = p.graph.terrain.size;
     let mut seed = p.graph.terrain.seed as f64;
-    let mut sea = p.space.sea_level as f64;
+    let mut has_sea = p.graph.terrain.sea;
+    let mut sea = p.graph.terrain.sea_level.unwrap_or(p.world_sea) as f64;
     let mut sim = p.sim_res as f64;
     let mut changed = false;
     // Settings ▸ Experimental ▸ Larger terrain graphs: up to 131,072.
@@ -135,19 +136,38 @@ fn graph_ui(p: &mut TerrainPanel, ui: &mut Ui) {
     widgets::well(ui, |ui| {
         let top = ui.cursor().top();
         widgets::row(ui, t!("Terrain size"), |ui| {
-            changed |= ui.add(widgets::Field::new(&mut size, 512.0..=most as f64).suffix(" b").logarithmic(true).width((ui.available_width() * 0.58).min(140.0))).changed();
+            // Powers of two: the viewer's 1K, 2K… are exact samples of it.
+            let mut sizes: Vec<u32> = (9..=most.ilog2()).map(|k| 1u32 << k).collect();
+            if !sizes.contains(&size) {
+                sizes.insert(0, size);
+            }
+            let label = |s: u32| format!("{} b", crate::home::thousands(s as i32));
+            let was = size;
+            widgets::combo("terrain graph size").width((ui.available_width() * 0.58).min(140.0)).selected_text(label(size)).show_ui(ui, |ui| {
+                for s in &sizes {
+                    ui.selectable_value(&mut size, *s, label(*s));
+                }
+            });
+            changed |= size != was;
         });
-        hover_help(p, ui, top, "Side of the square of the world the graph makes, in blocks. Mountains keep their size in blocks when it changes.");
+        hover_help(p, ui, top, "The terrain's own scale: the side of its square, in blocks, what every length in the graph is measured against. The map never changes it: Apply stretches the terrain over the map (or lays it at this scale, in Apply's menu), the same relief whatever the map's size, with more or less detail a block.");
         let top = ui.cursor().top();
         widgets::row(ui, t!("Seed"), |ui| {
             changed |= widgets::seed(ui, &mut seed, 999_999.0, (ui.available_width() * 0.45).min(100.0));
         });
         hover_help(p, ui, top, "The seed all of the graph's randomness starts from.");
         let top = ui.cursor().top();
-        widgets::row(ui, t!("Sea level"), |ui| {
-            changed |= ui.add(widgets::Field::new(&mut sea, -64.0..=320.0).suffix(" b").max_decimals(0).width((ui.available_width() * 0.58).min(140.0))).changed();
+        widgets::row(ui, t!("Sea"), |ui| {
+            changed |= widgets::switch(ui, &mut has_sea).changed();
         });
-        hover_help(p, ui, top, "Where the sea's surface lies, in blocks.");
+        hover_help(p, ui, top, "Whether the graph has a sea: water up to Sea level wherever the ground lies lower. Off, the map takes no water but the Map Output's Water.");
+        if has_sea {
+            let top = ui.cursor().top();
+            widgets::row(ui, t!("Sea level"), |ui| {
+                changed |= ui.add(widgets::Field::new(&mut sea, -63.0..=320.0).suffix(" b").max_decimals(0).width((ui.available_width() * 0.58).min(140.0))).changed();
+            });
+            hover_help(p, ui, top, "Where the sea's surface lies, in blocks.");
+        }
         let top = ui.cursor().top();
         widgets::row(ui, t!("Simulation resolution"), |ui| {
             changed |= ui.add(widgets::Field::new(&mut sim, 256.0..=8192.0).suffix(" px").logarithmic(true).max_decimals(0).width((ui.available_width() * 0.58).min(140.0))).changed();
@@ -163,15 +183,17 @@ fn graph_ui(p: &mut TerrainPanel, ui: &mut Ui) {
         hover_help(p, ui, top, "How the nodes' thumbnails in the graph are drawn: in clay, or in the colours the graph gives the ground.");
     });
     if changed {
-        let size = (size.round() as u32).clamp(512, most);
         p.sim_res = (sim.round() as u32).clamp(256, 8192);
+        let world_sea = p.world_sea;
         let g = p.edit();
-        g.terrain.size = Some(size);
+        g.terrain.size = size;
         g.terrain.seed = seed.round() as u64;
         g.terrain.sea_level = Some(sea as f32);
+        g.terrain.sea = has_sea;
+        let sea = g.terrain.sea_in(world_sea);
         p.space.size = size;
         p.space.seed = seed.round() as u64;
-        p.space.sea_level = sea as f32;
+        p.space.sea_level = sea;
     }
     let s = p.status();
     if !s.diagnostics.is_empty() {
@@ -836,9 +858,10 @@ fn frame_ui(p: &mut TerrainPanel, ui: &mut Ui, id: &str) {
 /// The node's inputs: what feeds each, or what an empty one stands for.
 fn inputs_ui(p: &mut TerrainPanel, ui: &mut Ui, id: &str, shape: &NodeShape) {
     let pal = Palette::of(ui);
-    let mut names: Vec<(String, String, PortKind, String, String)> = shape.inputs.iter().map(|i| (i.name.clone(), i.label.clone(), i.kind, i.default.clone(), i.help.clone())).collect();
+    // An optional input left empty says so; only a required one is red.
+    let mut names: Vec<(String, String, PortKind, String, String, bool)> = shape.inputs.iter().map(|i| (i.name.clone(), i.label.clone(), i.kind, i.default.clone(), i.help.clone(), i.optional)).collect();
     if let Some(spec) = shape.spec() {
-        names.extend(spec.params.iter().filter(|q| q.drivable && p.graph.nodes[id].inputs.contains_key(&format!("@{}", q.name))).map(|q| (format!("@{}", q.name), super::text::name(q.label).to_string(), PortKind::Mask, String::new(), q.help.to_owned())));
+        names.extend(spec.params.iter().filter(|q| q.drivable && p.graph.nodes[id].inputs.contains_key(&format!("@{}", q.name))).map(|q| (format!("@{}", q.name), super::text::name(q.label).to_string(), PortKind::Mask, String::new(), q.help.to_owned(), true)));
     }
     if names.is_empty() {
         return;
@@ -849,7 +872,7 @@ fn inputs_ui(p: &mut TerrainPanel, ui: &mut Ui, id: &str, shape: &NodeShape) {
     let mut cut = None;
     let read_only = p.read_only();
     widgets::well(ui, |ui| {
-        for (name, label, kind, default, help) in &names {
+        for (name, label, kind, default, help, optional) in &names {
             let top = ui.cursor().top();
             let src = p.graph.nodes[id].inputs.get(name).cloned();
             widgets::row(ui, label, |ui| {
@@ -862,8 +885,9 @@ fn inputs_ui(p: &mut TerrainPanel, ui: &mut Ui, id: &str, shape: &NodeShape) {
                         ui.label(egui::RichText::new(p.display_name(from.node)).size(12.0));
                     }
                     None => {
-                        let text = if default.is_empty() { t!("required").to_owned() } else { super::text::name_owned(default) };
-                        weak_text(ui, &text, if default.is_empty() { pal.danger } else { pal.weak });
+                        let required = default.is_empty() && !optional;
+                        let text = if required { t!("required").to_owned() } else if default.is_empty() { t!("optional").to_owned() } else { super::text::name_owned(default) };
+                        weak_text(ui, &text, if required { pal.danger } else { pal.weak });
                     }
                 }
                 let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
@@ -1017,10 +1041,13 @@ fn param_row(p: &mut TerrainPanel, ui: &mut Ui, id: &str, q: &'static ParamSpec,
             };
             p.exposing = Some(Exposing { target: format!("{id}.{}", q.name), name, label: label.clone(), help: String::new(), category: section_label(q.section).to_owned(), advanced: q.section == Section::Advanced, range, error: None });
         }
-        // A seed fills the value column to the row's inset, as the Name
-        // field does: no field drives it, and its reset is the dice.
+        // A seed stands where the other rows' fields do, as wide, their
+        // diamond's and reset dot's places kept: no field drives it, and
+        // its reset is the dice.
         if let (ParamKind::Seed, Value::Seed(s)) = (q.kind, v) {
-            let width = (ui.available_width() - 70.0).clamp(90.0, 170.0) + 30.0;
+            ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            ui.allocate_exact_size(vec2(12.0, 18.0), Sense::hover());
+            let width = (ui.available_width() - 70.0).clamp(90.0, 170.0);
             let mut x = *s as f64;
             if widgets::seed(ui, &mut x, 99_999.0, width) {
                 set(p, id, q, &Value::Seed(x.max(0.0) as u32));
@@ -1077,7 +1104,8 @@ fn param_row(p: &mut TerrainPanel, ui: &mut Ui, id: &str, q: &'static ParamSpec,
                 let mut x = *x;
                 let decimals = if unit == Unit::Blocks || unit == Unit::Degrees || soft[1] - soft[0] >= 200.0 { 0 } else if soft[1] - soft[0] >= 10.0 { 1 } else { 2 };
                 let range = slider_range(q.name, unit, soft, p.space.size as f64);
-                let r = ui.add(widgets::Field::new(&mut x, range).suffix(unit.suffix()).max_decimals(decimals).clamping(egui::SliderClamping::Never).width(width));
+                let per = share(&p.graph.nodes[id].kind, q.name, unit, p.space.size as f64);
+                let r = unit_field(ui, &mut x, range, unit, per, decimals, width);
                 if r.changed() {
                     set(p, id, q, &Value::Num(x.clamp(min, typed_max(q.name, unit, max))));
                 }
@@ -1142,6 +1170,33 @@ fn param_row(p: &mut TerrainPanel, ui: &mut Ui, id: &str, q: &'static ParamSpec,
                     set(p, id, q, &Value::Color(rgb.map(|b| b as f32 / 255.0)));
                 }
                 ui.label(egui::RichText::new(color_hex(*c)).size(11.5).color(pal.weak).monospace());
+            }
+            (ParamKind::Text { .. }, Value::Text(s)) if q.picker == massif_terrain::registry::Picker::Species => {
+                if let Some(picked) = crate::species_ui::picker(ui, (id, q.name), s, width, true, false) {
+                    set(p, id, q, &Value::Text(picked));
+                }
+            }
+            (ParamKind::Text { .. }, Value::Text(s)) if q.picker == massif_terrain::registry::Picker::Plants => {
+                let mut picked = None;
+                let shown = if s.trim().is_empty() { tr!("None").to_string() } else { crate::i18n::tr_name(s).to_string() };
+                widgets::combo(format!("plants {id}.{}", q.name)).selected_text(shown).width(width).height(360.0).show_ui(ui, |ui| {
+                    if ui.selectable_label(s.trim().is_empty(), tr!("None")).clicked() {
+                        picked = Some(String::new());
+                    }
+                    for name in massif_core::populate::floor_plants() {
+                        if ui.selectable_label(s == name, crate::i18n::tr_name(name)).clicked() {
+                            picked = Some(name.to_owned());
+                        }
+                    }
+                });
+                if let Some(v) = picked.filter(|v| v != s) {
+                    set(p, id, q, &Value::Text(v));
+                }
+            }
+            (ParamKind::Text { .. }, Value::Text(s)) if q.picker == massif_terrain::registry::Picker::Blocks => {
+                if let Some(v) = blocks_list(ui, &format!("{id}.{}", q.name), s, width) {
+                    set(p, id, q, &Value::Text(v));
+                }
             }
             (ParamKind::Text { .. }, Value::Text(s)) => {
                 let mut s = s.clone();
@@ -1455,8 +1510,58 @@ pub fn gradient_editor(ui: &mut Ui, id: &str, stops: &mut Vec<(f64, [f32; 3])>) 
     changed
 }
 
-/// Points placed on the terrain, as a table: position in blocks and each
-/// value, a point added or removed.
+/// Points placed on the terrain, as a table: position in the graph's
+/// units (0 to 10 across) and each value, a point added or removed.
+/// The terrain's side in the graph's own unit: a terrain is a cube of 10
+/// a side, its heights in the same unit as its lengths.
+pub(crate) const SIDE: f64 = 10.0;
+
+/// A height range of the graph's, in its own unit (see [`SIDE`]).
+pub(crate) fn height_range(range: (f32, f32), size: u32) -> String {
+    let k = SIDE / size.max(1) as f64;
+    let (lo, hi) = (range.0 as f64 * k, range.1 as f64 * k);
+    let d = if hi - lo >= 2.0 { 1 } else if hi - lo >= 0.2 { 2 } else { 3 };
+    format!("{lo:.d$} – {hi:.d$}")
+}
+
+/// How many of the graph's units (a tenth of the terrain's side, on
+/// every axis: see [`SIDE`]) one of a setting's stored units shows as, and
+/// whether it is a height; never blocks. `None` for what stays in the
+/// world's blocks: the Map Output's, volumes', forests', structures' and
+/// villages' (map blocks), caves'.
+pub(crate) fn share(kind: &str, name: &str, unit: Unit, size: f64) -> Option<(f64, bool)> {
+    use massif_terrain::registry::Family;
+    if unit != Unit::Blocks {
+        return None;
+    }
+    let family = massif_terrain::registry::spec(kind).map(|s| s.family);
+    if matches!(family, Some(Family::Output | Family::Volume | Family::Geometry)) || kind.contains("village") || kind.contains("cave") {
+        return None;
+    }
+    Some((SIDE / size.max(1.0), !massif_terrain::registry::is_span(name, unit)))
+}
+
+/// A field for a number of `unit`, in the graph's units when [`share`]
+/// gives `per`.
+fn unit_field(ui: &mut Ui, x: &mut f64, range: std::ops::RangeInclusive<f64>, unit: Unit, per: Option<(f64, bool)>, decimals: usize, width: f32) -> egui::Response {
+    let Some((k, vertical)) = per else {
+        return ui.add(widgets::Field::new(x, range).suffix(unit.suffix()).max_decimals(decimals).clamping(egui::SliderClamping::Never).width(width));
+    };
+    let mut y = *x * k;
+    let (lo, hi) = (*range.start() * k, *range.end() * k);
+    // A height whose slider reaches the top of the range goes past it (up
+    // to twice it): the Map Output lays the range in the world. Others stop
+    // at the heights their node makes (a mesa's walls are sheer by 0.3).
+    let range_top = massif_terrain::compile::HEIGHT_RANGE as f64 * k;
+    let hi = if vertical && lo >= 0.0 && hi >= range_top * 0.99 { hi.max(2.0 * range_top) } else { hi };
+    let d = if hi - lo >= 20.0 { 1 } else if hi - lo >= 2.0 { 2 } else { 3 };
+    let r = ui.add(widgets::Field::new(&mut y, lo..=hi).max_decimals(d).clamping(egui::SliderClamping::Never).width(width));
+    if r.changed() {
+        *x = y / k;
+    }
+    r
+}
+
 pub(super) fn points_table(ui: &mut Ui, id: &str, fields: &'static [massif_terrain::registry::Field], pts: &mut Vec<Point>, max: usize, size: f64) -> bool {
     let pal = Palette::of(ui);
     let mut changed = false;
@@ -1468,12 +1573,12 @@ pub(super) fn points_table(ui: &mut Ui, id: &str, fields: &'static [massif_terra
                 // Its number in a column of its own, so that the fields of
                 // every point line up.
                 ui.add_sized(vec2(14.0, 20.0), egui::Label::new(egui::RichText::new(format!("{}", k + 1)).size(11.0).color(pal.weak)));
-                let mut x = pt.x * size;
-                let mut z = pt.z * size;
-                changed |= ui.add(widgets::Field::new(&mut x, 0.0..=size).text("x").max_decimals(0).width(92.0)).changed();
-                changed |= ui.add(widgets::Field::new(&mut z, 0.0..=size).text("z").max_decimals(0).width(92.0)).changed();
-                pt.x = x / size;
-                pt.z = z / size;
+                let mut x = pt.x * SIDE;
+                let mut z = pt.z * SIDE;
+                changed |= ui.add(widgets::Field::new(&mut x, 0.0..=SIDE).text("x").max_decimals(2).width(92.0)).changed();
+                changed |= ui.add(widgets::Field::new(&mut z, 0.0..=SIDE).text("z").max_decimals(2).width(92.0)).changed();
+                pt.x = x / SIDE;
+                pt.z = z / SIDE;
                 if widgets::remove_button(ui, t!("Remove the point")).clicked() {
                     remove = Some(k);
                 }
@@ -1485,7 +1590,8 @@ pub(super) fn points_table(ui: &mut Ui, id: &str, fields: &'static [massif_terra
                 let label = super::text::name(f.label);
                 widgets::row(ui, label, |ui| {
                     let mut v = pt.values[j];
-                    if ui.add(widgets::Field::new(&mut v, f.min..=f.max).suffix(f.unit.suffix()).width(150.0)).changed() {
+                    let per = share("", f.name, f.unit, size);
+                    if unit_field(ui, &mut v, f.min..=f.max, f.unit, per, 2, 150.0).changed() {
                         pt.values[j] = v;
                         changed = true;
                     }
@@ -1657,4 +1763,68 @@ fn palette_combo(ui: &mut Ui, id: &str, labels: &[&str], options: &[massif_terra
     let r = inner.response.rect;
     swatches(ui, current_colours, egui::pos2(r.left() + 8.0, r.center().y));
     picked
+}
+
+/// The grounds offered first in a list of blocks (a Forest's soil): every
+/// soil, then the game's usual grounds, then the mods' soils.
+fn ground_choices() -> Vec<String> {
+    const GAME: [&str; 24] = [
+        "grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium", "moss_block", "pale_moss_block", "mud", "muddy_mangrove_roots", "dirt_path", "farmland", "sand", "red_sand", "gravel", "clay", "snow_block", "stone", "andesite", "tuff", "basalt", "smooth_basalt", "blackstone", "terracotta",
+    ];
+    let mut out = vec![massif_core::soil::SOIL.to_owned()];
+    out.extend(GAME.iter().map(|b| format!("minecraft:{b}")));
+    let mut mods: Vec<String> = crate::blocks::mod_blocks().keys().filter(|b| massif_core::registry::is_soil(b)).cloned().collect();
+    mods.sort();
+    out.extend(mods);
+    out
+}
+
+/// A list of blocks written with commas, as chips with a cross to take one
+/// out, and a menu to add one (searched, or typed as an id). The new list
+/// when changed.
+fn blocks_list(ui: &mut egui::Ui, key: &str, text: &str, width: f32) -> Option<String> {
+    let pal = Palette::of(ui);
+    let list = massif_core::soil::parse_list(text);
+    let mut out = None;
+    let name = |b: &str| if b == massif_core::soil::SOIL { tr!("Every soil").to_string() } else { b.strip_prefix("minecraft:").unwrap_or(b).replace('_', " ") };
+    ui.vertical(|ui| {
+        ui.set_max_width(width);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            for (k, b) in list.iter().enumerate() {
+                let r = ui.add(egui::Button::new(egui::RichText::new(format!("{}  ×", name(b))).size(11.5)).corner_radius(crate::theme::PILL).fill(pal.header)).on_hover_text(b.as_str());
+                if r.clicked() {
+                    let mut l = list.clone();
+                    l.remove(k);
+                    out = Some(l.join(", "));
+                }
+            }
+            if list.is_empty() {
+                ui.label(egui::RichText::new(tr!("None")).size(11.5).color(pal.weak));
+            }
+        });
+        let search_id = ui.scope_id().with(("blocks search", key));
+        let mut find: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
+        widgets::combo(format!("blocks add {key}")).selected_text(tr!("Add a block…")).width(width).height(320.0).show_ui(ui, |ui| {
+            widgets::search(ui, &mut find, tr!("Search or type an id"), f32::INFINITY);
+            let f = find.trim().to_ascii_lowercase();
+            let typed = massif_core::soil::parse_list(&f);
+            if let Some(t) = typed.first().filter(|t| !list.contains(t) && !t.starts_with('#'))
+                && ui.selectable_label(false, format!("{} {t}", tr!("Add"))).clicked()
+            {
+                let mut l = list.clone();
+                l.push(t.clone());
+                out = Some(l.join(", "));
+            }
+            for b in ground_choices().into_iter().filter(|b| !list.contains(b) && (f.is_empty() || b.contains(&f) || name(b).to_lowercase().contains(&f))) {
+                if ui.selectable_label(false, name(&b)).on_hover_text(b.as_str()).clicked() {
+                    let mut l = list.clone();
+                    l.push(b);
+                    out = Some(l.join(", "));
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(search_id, find));
+    });
+    out
 }

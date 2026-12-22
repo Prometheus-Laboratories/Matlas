@@ -23,7 +23,9 @@ const GRAPH: &str = r#"{ "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "caves": "system.caves", "cave_biomes": "system.biomes", "volume.carve": "tunnel", "volume.add": "arch" } } } }"#;
 
 fn compiled(world: &World, json: &str) -> Compiled {
-    let g = Graph::from_json(json).unwrap();
+    // The terrain at the map's 1,024 blocks: a block of it a block of the map.
+    let mut g = Graph::from_json(json).unwrap();
+    g.terrain.size = 1024;
     let space = space_of(world, 0, &g);
     let (c, diags) = compile_in(&g, space, 512, Arc::new(MapEnv::new(world, 0, 1, ".")));
     assert!(diags.iter().all(|d| d.severity != Severity::Error), "{diags:#?}");

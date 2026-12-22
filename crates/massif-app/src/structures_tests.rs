@@ -404,7 +404,7 @@ fn the_building_tool_changes_one_building() {
     settle(&mut h, 120);
     assert_eq!(h.state().doc.dimension().structures.len(), 1);
     // The Building tool, from the Tools panel.
-    h.get_by_label("Building").click();
+    h.get_by_label("Pack building").click();
     h.run_steps(3);
     assert_eq!(h.state().tools.tool, Tool::Building);
     // A house of the village, clicked: selected.

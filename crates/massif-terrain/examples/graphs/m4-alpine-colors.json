@@ -9,7 +9,7 @@
     "white": { "type": "color.solid", "params": { "color": "#f4f6f8" } },
     "rocky": { "type": "color.mix", "inputs": { "a": "base", "b": "rock", "mask": "slope" } },
     "albedo": { "type": "color.mix", "inputs": { "a": "rocky", "b": "white", "mask": "snow" } },
-    "terrains": { "type": "terrain.layers", "inputs": { "mask_1": "slope", "mask_2": "worn.talus", "mask_4": "snow" }, "params": { "terrain_3": "" } },
+    "terrains": { "type": "terrain.layers", "inputs": { "mask_1": "slope", "mask_2": "worn.scree", "mask_4": "snow" }, "params": { "terrain_3": "" } },
     "out": { "type": "output.map", "inputs": { "height": "worn", "albedo": "albedo", "terrain": "terrains", "mask.snow": "snow" } }
   }
 }

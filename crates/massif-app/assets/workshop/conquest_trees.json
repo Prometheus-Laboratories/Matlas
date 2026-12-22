@@ -1,0 +1,4603 @@
+{
+ "experimental": true,
+ "facing_in": [
+  "conquest:dead_spruce_leaf_branch",
+  "conquest:larch_leaf_branch",
+  "conquest:light_spruce_leaf_branch",
+  "conquest:orange_larch_leaf_branch",
+  "conquest:spruce_leaf_branch",
+  "conquest:yellow_larch_leaf_branch"
+ ],
+ "fine": true,
+ "id": "conquest_trees",
+ "leaves": {
+  "acacia": {
+   "leaves_block": "minecraft:acacia_leaves"
+  },
+  "azalea": {
+   "leaves_block": "minecraft:azalea_leaves"
+  },
+  "birch": {
+   "dark_leaves": "minecraft:oak_leaves",
+   "leaves_block": "minecraft:birch_leaves"
+  },
+  "cherry": {
+   "leaves_block": "minecraft:cherry_leaves"
+  },
+  "conquest:aspen_leaves": {
+   "warm_leaves": "conquest:autumnal_aspen_leaves"
+  },
+  "conquest:beech_tree_leaves": {
+   "dark_leaves": "conquest:dark_beech_tree_leaves",
+   "warm_leaves": "conquest:faded_autumnal_beech_tree_leaves"
+  },
+  "conquest:cypress_leaves": {
+   "warm_leaves": "conquest:light_cypress_leaves"
+  },
+  "conquest:dark_beech_tree_leaves": {
+   "warm_leaves": "conquest:beech_tree_leaves"
+  },
+  "conquest:dark_spruce_needles": {
+   "needle_plate": "conquest:spruce_leaf_branch[toggle=1]",
+   "needle_plate_b": "conquest:spruce_leaf_branch[toggle=2]",
+   "warm_leaves": "conquest:light_spruce_needles"
+  },
+  "conquest:dead_spruce_needles": {
+   "needle_plate": "conquest:dead_spruce_leaf_branch[toggle=1]",
+   "needle_plate_b": "conquest:dead_spruce_leaf_branch[toggle=2]"
+  },
+  "conquest:horse_chestnut_leaves": {
+   "warm_leaves": "conquest:autumnal_horse_chestnut_leaves"
+  },
+  "conquest:larch_needles": {
+   "needle_plate": "conquest:larch_leaf_branch[toggle=1]",
+   "needle_plate_b": "conquest:larch_leaf_branch[toggle=2]",
+   "warm_leaves": "conquest:yellow_autumnal_larch_needles"
+  },
+  "conquest:light_cypress_leaves": {
+   "dark_leaves": "conquest:cypress_leaves"
+  },
+  "conquest:light_spruce_needles": {
+   "dark_leaves": "conquest:dark_spruce_needles",
+   "needle_plate": "conquest:light_spruce_leaf_branch[toggle=1]",
+   "needle_plate_b": "conquest:light_spruce_leaf_branch[toggle=2]"
+  },
+  "conquest:orange_autumnal_larch_needles": {
+   "needle_plate": "conquest:orange_larch_leaf_branch[toggle=1]",
+   "needle_plate_b": "conquest:orange_larch_leaf_branch[toggle=2]"
+  },
+  "conquest:pine_needles": {
+   "needle_plate": "conquest:pine_needles_edge[toggle=1]",
+   "needle_plate_b": "conquest:pine_needles_edge[toggle=2]",
+   "needle_top": "conquest:pine_needles_top[layers=8,toggle=1]",
+   "needle_top_b": "conquest:pine_needles_top[layers=8,toggle=2]"
+  },
+  "conquest:weeping_willow_leaves": {
+   "warm_leaves": "conquest:yellow_autumnal_weeping_willow_leaves"
+  },
+  "conquest:yellow_autumnal_larch_needles": {
+   "needle_plate": "conquest:yellow_larch_leaf_branch[toggle=1]",
+   "needle_plate_b": "conquest:yellow_larch_leaf_branch[toggle=2]"
+  },
+  "dark_oak": {
+   "leaves_block": "minecraft:dark_oak_leaves",
+   "warm_leaves": "minecraft:oak_leaves"
+  },
+  "flowering_azalea": {
+   "leaves_block": "minecraft:flowering_azalea_leaves"
+  },
+  "jungle": {
+   "leaves_block": "minecraft:jungle_leaves"
+  },
+  "mangrove": {
+   "leaves_block": "minecraft:mangrove_leaves"
+  },
+  "oak": {
+   "dark_leaves": "minecraft:dark_oak_leaves",
+   "leaves_block": "minecraft:oak_leaves",
+   "warm_leaves": "minecraft:birch_leaves"
+  },
+  "spruce": {
+   "leaves_block": "minecraft:spruce_leaves",
+   "needle_plate": "conquest:spruce_leaf_branch[toggle=1]",
+   "needle_plate_b": "conquest:spruce_leaf_branch[toggle=2]"
+  }
+ },
+ "name": "Conquest Trees",
+ "props": {
+  "conquest:acacia_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:acacia_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:acacia_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:acacia_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:acacia_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:acacia_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:acacia_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:alder_log": [
+   "axis"
+  ],
+  "conquest:alder_log_bark": [
+   "axis"
+  ],
+  "conquest:alder_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:alder_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:alder_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:alder_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:alder_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:alder_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:alder_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:apple_log": [
+   "axis"
+  ],
+  "conquest:apple_log_bark": [
+   "axis"
+  ],
+  "conquest:apple_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:apple_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:apple_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:apple_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:apple_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:apple_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:apple_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:apple_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:ash_log": [
+   "axis"
+  ],
+  "conquest:ash_log_bark": [
+   "axis"
+  ],
+  "conquest:ash_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:ash_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:ash_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:ash_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:ash_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:ash_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:ash_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:ash_tree_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:aspen_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:aspen_log": [
+   "axis"
+  ],
+  "conquest:aspen_log_bark": [
+   "axis"
+  ],
+  "conquest:aspen_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:aspen_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:aspen_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:aspen_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:aspen_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:aspen_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:aspen_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:autumnal_aspen_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:autumnal_beech_tree_leaves": [
+   "distance",
+   "light_pass_thru",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:autumnal_birch_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:autumnal_horse_chestnut_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:autumnal_maple_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:autumnal_oak_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:autumnal_weeping_willow_leaves": [
+   "distance",
+   "persistent",
+   "toggle",
+   "waterlogged"
+  ],
+  "conquest:banana_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:beech_log": [
+   "axis"
+  ],
+  "conquest:beech_log_bark": [
+   "axis"
+  ],
+  "conquest:beech_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:beech_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:beech_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:beech_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:beech_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:beech_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:beech_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:beech_tree_leaves": [
+   "distance",
+   "light_pass_thru",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:birch_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:birch_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:birch_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:birch_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:birch_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:birch_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:birch_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:bright_autumnal_beech_tree_leaves": [
+   "distance",
+   "light_pass_thru",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:bright_autumnal_weeping_willow_leaves": [
+   "distance",
+   "persistent",
+   "toggle",
+   "waterlogged"
+  ],
+  "conquest:burnt_log": [
+   "axis"
+  ],
+  "conquest:burnt_log_bark": [
+   "axis"
+  ],
+  "conquest:burnt_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:burnt_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:burnt_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:burnt_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:burnt_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:burnt_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:burnt_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:bushy_joshua_tree_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:cherry_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:cherry_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:cherry_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:cherry_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:cherry_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:cherry_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:cherry_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:cherry_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:cypress_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:dark_beech_tree_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:dark_deciduous_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:dark_oak_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:dark_oak_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:dark_oak_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:dark_oak_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:dark_oak_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:dark_oak_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:dark_oak_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:dark_spruce_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:dark_spruce_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:dark_spruce_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:dark_spruce_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:dark_spruce_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:dark_spruce_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:dark_spruce_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:dark_spruce_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:date_palm_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:dead_cypress_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:dead_norway_spruce_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:dead_pine_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:dead_spruce_leaf_branch": [
+   "facing",
+   "toggle"
+  ],
+  "conquest:dead_spruce_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:diseased_horse_chestnut_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:downy_willow_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:faded_autumnal_beech_tree_leaves": [
+   "distance",
+   "light_pass_thru",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:goat_sallow_log": [
+   "axis"
+  ],
+  "conquest:goat_sallow_log_bark": [
+   "axis"
+  ],
+  "conquest:goat_sallow_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:goat_sallow_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:goat_sallow_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:goat_sallow_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:goat_sallow_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:goat_sallow_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:goat_sallow_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:goat_willow_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:gorse_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:grape_vine_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:half_dead_cypress_leaves": [
+   "distance",
+   "facing",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:half_dead_light_cypress_leaves": [
+   "distance",
+   "facing",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:holly_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:horse_chestnut_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:horse_chestnut_log": [
+   "axis"
+  ],
+  "conquest:horse_chestnut_log_bark": [
+   "axis"
+  ],
+  "conquest:horse_chestnut_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:horse_chestnut_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:horse_chestnut_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:horse_chestnut_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:horse_chestnut_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:horse_chestnut_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:horse_chestnut_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:joshua_tree_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:larch_leaf_branch": [
+   "facing",
+   "toggle"
+  ],
+  "conquest:larch_log": [
+   "axis"
+  ],
+  "conquest:larch_log_bark": [
+   "axis"
+  ],
+  "conquest:larch_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:larch_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:larch_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:larch_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:larch_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:larch_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:larch_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:larch_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:lemon_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:light_cypress_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:light_pine_log": [
+   "axis"
+  ],
+  "conquest:light_pine_log_bark": [
+   "axis"
+  ],
+  "conquest:light_pine_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:light_pine_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:light_pine_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:light_pine_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:light_pine_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:light_pine_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:light_pine_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:light_spruce_leaf_branch": [
+   "facing",
+   "toggle"
+  ],
+  "conquest:light_spruce_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:mallorn_log": [
+   "axis"
+  ],
+  "conquest:mallorn_log_bark": [
+   "axis"
+  ],
+  "conquest:mallorn_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mallorn_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mallorn_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:mallorn_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:mallorn_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mallorn_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:mallorn_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:mangrove_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mangrove_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mangrove_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:mangrove_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:mangrove_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mangrove_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:mangrove_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:mossy_acacia_log": [
+   "axis"
+  ],
+  "conquest:mossy_acacia_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_acacia_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_acacia_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_acacia_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_apple_log": [
+   "axis"
+  ],
+  "conquest:mossy_apple_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_apple_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_apple_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_apple_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_ash_log": [
+   "axis"
+  ],
+  "conquest:mossy_ash_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_ash_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_ash_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_ash_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_aspen_log": [
+   "axis"
+  ],
+  "conquest:mossy_aspen_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_aspen_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_aspen_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_aspen_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_beech_log": [
+   "axis"
+  ],
+  "conquest:mossy_beech_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_beech_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_beech_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_beech_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_birch_log": [
+   "axis"
+  ],
+  "conquest:mossy_birch_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_birch_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_birch_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_birch_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_dark_oak_log": [
+   "axis"
+  ],
+  "conquest:mossy_dark_oak_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_dark_oak_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_dark_oak_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_dark_oak_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_dark_spruce_log": [
+   "axis"
+  ],
+  "conquest:mossy_dark_spruce_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_dark_spruce_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_dark_spruce_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_dark_spruce_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_goat_sallow_log": [
+   "axis"
+  ],
+  "conquest:mossy_goat_sallow_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_goat_sallow_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_goat_sallow_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_goat_sallow_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_horse_chestnut_log": [
+   "axis"
+  ],
+  "conquest:mossy_horse_chestnut_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_horse_chestnut_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_horse_chestnut_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_horse_chestnut_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_larch_log": [
+   "axis"
+  ],
+  "conquest:mossy_larch_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_larch_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_larch_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_larch_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_light_pine_log": [
+   "axis"
+  ],
+  "conquest:mossy_light_pine_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_light_pine_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_light_pine_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_light_pine_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_mallorn_log": [
+   "axis"
+  ],
+  "conquest:mossy_mallorn_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_mallorn_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_mallorn_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_mallorn_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_norway_spruce_log": [
+   "axis"
+  ],
+  "conquest:mossy_norway_spruce_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_norway_spruce_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_norway_spruce_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_norway_spruce_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_oak_log": [
+   "axis"
+  ],
+  "conquest:mossy_oak_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_oak_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_oak_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_oak_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_olive_log": [
+   "axis"
+  ],
+  "conquest:mossy_olive_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_olive_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_olive_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_olive_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_orange_pine_log": [
+   "axis"
+  ],
+  "conquest:mossy_orange_pine_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_orange_pine_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_orange_pine_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_orange_pine_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_palm_log": [
+   "axis"
+  ],
+  "conquest:mossy_palm_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_palm_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_palm_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_palm_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_pine_log": [
+   "axis"
+  ],
+  "conquest:mossy_pine_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_pine_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_pine_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_pine_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_rowan_log": [
+   "axis"
+  ],
+  "conquest:mossy_rowan_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_rowan_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_rowan_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_rowan_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_willow_log": [
+   "axis"
+  ],
+  "conquest:mossy_willow_log_bark": [
+   "axis"
+  ],
+  "conquest:mossy_willow_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_willow_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:mossy_willow_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:norway_spruce_log": [
+   "axis"
+  ],
+  "conquest:norway_spruce_log_bark": [
+   "axis"
+  ],
+  "conquest:norway_spruce_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:norway_spruce_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:norway_spruce_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:norway_spruce_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:norway_spruce_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:norway_spruce_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:norway_spruce_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:oak_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:oak_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:oak_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:oak_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:oak_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:oak_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:oak_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:olive_log": [
+   "axis"
+  ],
+  "conquest:olive_log_bark": [
+   "axis"
+  ],
+  "conquest:olive_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:olive_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:olive_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:olive_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:olive_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:olive_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:olive_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:olive_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:orange_autumnal_larch_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:orange_larch_leaf_branch": [
+   "facing",
+   "toggle"
+  ],
+  "conquest:orange_pine_log": [
+   "axis"
+  ],
+  "conquest:orange_pine_log_bark": [
+   "axis"
+  ],
+  "conquest:orange_pine_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:orange_pine_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:orange_pine_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:orange_pine_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:orange_pine_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:orange_pine_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:orange_pine_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:orange_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:palm_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:palm_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:palm_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:palm_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:palm_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:palm_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:palm_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:pear_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:pine_log": [
+   "axis"
+  ],
+  "conquest:pine_log_bark": [
+   "axis"
+  ],
+  "conquest:pine_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:pine_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:pine_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:pine_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:pine_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:pine_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:pine_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:pine_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:pine_needles_edge": [
+   "facing",
+   "toggle"
+  ],
+  "conquest:pine_needles_top": [
+   "layers",
+   "toggle",
+   "waterlogged"
+  ],
+  "conquest:plum_tree_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:quarter_dead_cypress_leaves": [
+   "distance",
+   "facing",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:quarter_dead_light_cypress_leaves": [
+   "distance",
+   "facing",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:rowan_leaves": [
+   "age",
+   "distance",
+   "persistent"
+  ],
+  "conquest:rowan_log": [
+   "axis"
+  ],
+  "conquest:rowan_log_bark": [
+   "axis"
+  ],
+  "conquest:rowan_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:rowan_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:rowan_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:rowan_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:rowan_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:rowan_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:rowan_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:spruce_leaf_branch": [
+   "facing",
+   "toggle"
+  ],
+  "conquest:weeping_willow_leaves": [
+   "distance",
+   "persistent",
+   "toggle",
+   "waterlogged"
+  ],
+  "conquest:willow_log": [
+   "axis"
+  ],
+  "conquest:willow_log_bark": [
+   "axis"
+  ],
+  "conquest:willow_log_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:willow_log_large_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:willow_log_pillar": [
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:willow_log_slab": [
+   "layer",
+   "type",
+   "waterlogged"
+  ],
+  "conquest:willow_log_small_branch": [
+   "east",
+   "north",
+   "south",
+   "up",
+   "waterlogged",
+   "west"
+  ],
+  "conquest:willow_log_stairs": [
+   "facing",
+   "half",
+   "shape",
+   "waterlogged"
+  ],
+  "conquest:willow_log_stump": [
+   "down",
+   "layer",
+   "waterlogged"
+  ],
+  "conquest:wisteria_leaves": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:yellow_autumnal_larch_needles": [
+   "distance",
+   "persistent",
+   "waterlogged"
+  ],
+  "conquest:yellow_autumnal_weeping_willow_leaves": [
+   "distance",
+   "persistent",
+   "toggle",
+   "waterlogged"
+  ],
+  "conquest:yellow_larch_leaf_branch": [
+   "facing",
+   "toggle"
+  ]
+ },
+ "requires": [
+  "conquest"
+ ],
+ "roles": {
+  "Bark": {
+   "block": "{bark}",
+   "mix": {
+    "above": 0.0,
+    "below": 0.4,
+    "block": "{lower_bark}",
+    "scale": 1.0
+   },
+   "mossy": "{mossy_bark}",
+   "shape": "Axis"
+  },
+  "Branch": {
+   "block": "{large_branch}",
+   "mossy": "{mossy_large_branch}",
+   "shape": {
+    "Connected": {
+     "sides": [
+      "east",
+      "north",
+      "south",
+      "up",
+      "west"
+     ]
+    }
+   }
+  },
+  "BranchThin": {
+   "block": "{branch}",
+   "mossy": "{mossy_branch}",
+   "shape": {
+    "Connected": {
+     "sides": [
+      "east",
+      "north",
+      "south",
+      "up",
+      "west"
+     ]
+    }
+   }
+  },
+  "Flare": {
+   "block": "{stairs}",
+   "shape": "Stair"
+  },
+  "FlareSlab": {
+   "block": "{slab}",
+   "shape": "Plain"
+  },
+  "Ground": {
+   "block": "minecraft:rooted_dirt",
+   "shape": "Plain"
+  },
+  "GroundLight": {
+   "block": "minecraft:coarse_dirt",
+   "shape": "Plain"
+  },
+  "Leaves": {
+   "block": "{leaves_block}",
+   "shape": "Leaves"
+  },
+  "Moss": {
+   "block": "minecraft:moss_carpet",
+   "shape": "Plain"
+  },
+  "Needles": {
+   "block": "{needle_plate}",
+   "mix": {
+    "above": 0.5,
+    "block": "{needle_plate_b}",
+    "scale": 0.9
+   },
+   "shape": "Facing"
+  },
+  "Root": {
+   "block": "{large_branch}",
+   "mossy": "{mossy_large_branch}",
+   "shape": {
+    "Connected": {
+     "sides": [
+      "east",
+      "north",
+      "south",
+      "up",
+      "west"
+     ]
+    }
+   }
+  },
+  "Snow": {
+   "block": "minecraft:snow",
+   "shape": "Layers"
+  },
+  "Stump": {
+   "block": "{stump}",
+   "shape": {
+    "Thickness": {
+     "prop": "layer",
+     "values": [
+      "5",
+      "1",
+      "4",
+      "2",
+      "3"
+     ]
+    }
+   }
+  },
+  "Top": {
+   "block": "{needle_top}",
+   "mix": {
+    "above": 0.5,
+    "block": "{needle_top_b}",
+    "scale": 0.9
+   },
+   "shape": "Plain"
+  },
+  "Trunk": {
+   "block": "{log}",
+   "mix": {
+    "above": 0.0,
+    "below": 0.4,
+    "block": "{lower_log}",
+    "scale": 1.0
+   },
+   "mossy": "{mossy_log}",
+   "shape": "Axis"
+  },
+  "TrunkThin": {
+   "block": "{pillar}",
+   "shape": {
+    "Thickness": {
+     "prop": "layer",
+     "values": [
+      "5",
+      "1",
+      "4",
+      "2",
+      "3"
+     ]
+    }
+   }
+  },
+  "Twig": {
+   "block": "{small_branch}",
+   "mossy": "{mossy_small_branch}",
+   "shape": {
+    "Connected": {
+     "sides": [
+      "east",
+      "north",
+      "south",
+      "up",
+      "west"
+     ]
+    }
+   }
+  },
+  "Vine": {
+   "block": "minecraft:vine",
+   "shape": "Vine"
+  }
+ },
+ "tubes": {
+  "feet": [
+   {
+    "block": "conquest:{tube_wood}_log_stump[down=false,layer=5,waterlogged=false]",
+    "half": 0.06,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_stump[down=false,layer=5,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_stump[down=false,layer=1,waterlogged=false]",
+    "half": 0.12,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_stump[down=false,layer=1,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_stump[down=false,layer=4,waterlogged=false]",
+    "half": 0.19,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_stump[down=false,layer=4,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_stump[down=false,layer=2,waterlogged=false]",
+    "half": 0.25,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_stump[down=false,layer=2,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_stump[down=false,layer=3,waterlogged=false]",
+    "half": 0.38,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_stump[down=false,layer=3,waterlogged=false]"
+   }
+  ],
+  "needles": [
+   {
+    "leaves": "conquest:pine_needles",
+    "pad": [
+     "conquest:pine_needles_clump[layers=8,toggle=1,waterlogged=false]",
+     "conquest:pine_needles_clump[layers=8,toggle=2,waterlogged=false]",
+     "conquest:pine_needles_clump[layers=8,toggle=3,waterlogged=false]"
+    ],
+    "rim": [
+     {
+      "block": "conquest:pine_needles_edge[facing=north,toggle=1]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:pine_needles_edge[facing=north,toggle=2]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:pine_needles_edge[facing=south,toggle=1]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:pine_needles_edge[facing=south,toggle=2]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:pine_needles_edge[facing=west,toggle=1]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:pine_needles_edge[facing=west,toggle=2]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:pine_needles_edge[facing=east,toggle=1]",
+      "out": [
+       1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:pine_needles_edge[facing=east,toggle=2]",
+      "out": [
+       1,
+       0
+      ]
+     }
+    ],
+    "top": [
+     "conquest:pine_needles_top[layers=8,toggle=1,waterlogged=false]",
+     "conquest:pine_needles_top[layers=8,toggle=2,waterlogged=false]",
+     "conquest:pine_needles_top[layers=8,toggle=3,waterlogged=false]"
+    ],
+    "under": [
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=north,position=1,toggle=1]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=north,position=1,toggle=2]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=north,position=1,toggle=3]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=north,position=1,toggle=4]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=south,position=1,toggle=1]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=south,position=1,toggle=2]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=south,position=1,toggle=3]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=south,position=1,toggle=4]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=west,position=1,toggle=1]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=west,position=1,toggle=2]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=west,position=1,toggle=3]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=west,position=1,toggle=4]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=east,position=1,toggle=1]",
+      "out": [
+       1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=east,position=1,toggle=2]",
+      "out": [
+       1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=east,position=1,toggle=3]",
+      "out": [
+       1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:short_orange_pine_underbranches[facing=east,position=1,toggle=4]",
+      "out": [
+       1,
+       0
+      ]
+     }
+    ],
+    "up": [
+     {
+      "block": "conquest:upward_pine_needles[facing=north,toggle=1]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:upward_pine_needles[facing=north,toggle=2]",
+      "out": [
+       0,
+       -1
+      ]
+     },
+     {
+      "block": "conquest:upward_pine_needles[facing=south,toggle=1]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:upward_pine_needles[facing=south,toggle=2]",
+      "out": [
+       0,
+       1
+      ]
+     },
+     {
+      "block": "conquest:upward_pine_needles[facing=west,toggle=1]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:upward_pine_needles[facing=west,toggle=2]",
+      "out": [
+       -1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:upward_pine_needles[facing=east,toggle=1]",
+      "out": [
+       1,
+       0
+      ]
+     },
+     {
+      "block": "conquest:upward_pine_needles[facing=east,toggle=2]",
+      "out": [
+       1,
+       0
+      ]
+     }
+    ]
+   }
+  ],
+  "pieces": [
+   {
+    "a": [
+     0.5,
+     -0.03,
+     0.55
+    ],
+    "b": [
+     0.5,
+     1.06,
+     0.11
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=north,toggle=1,type=bottom]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     0.5,
+     -0.05,
+     0.89
+    ],
+    "b": [
+     0.5,
+     1.03,
+     0.45
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=north,toggle=1,type=top]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     -0.06,
+     0.5,
+     0.11
+    ],
+    "b": [
+     1.03,
+     0.5,
+     0.55
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=east,toggle=1,type=bottom]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     -0.03,
+     0.5,
+     0.45
+    ],
+    "b": [
+     1.05,
+     0.5,
+     0.89
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=east,toggle=1,type=top]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     0.5,
+     -0.06,
+     0.11
+    ],
+    "b": [
+     0.5,
+     1.03,
+     0.55
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=south,toggle=1,type=bottom]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     0.5,
+     -0.03,
+     0.45
+    ],
+    "b": [
+     0.5,
+     1.05,
+     0.89
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=south,toggle=1,type=top]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     -0.03,
+     0.5,
+     0.55
+    ],
+    "b": [
+     1.06,
+     0.5,
+     0.11
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=west,toggle=1,type=bottom]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     -0.05,
+     0.5,
+     0.89
+    ],
+    "b": [
+     1.03,
+     0.5,
+     0.45
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22[facing=west,toggle=1,type=top]",
+    "r": 0.174
+   },
+   {
+    "a": [
+     -0.03,
+     -0.03,
+     0.57
+    ],
+    "b": [
+     1.03,
+     1.03,
+     -0.01
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=north,toggle=1,type=bottom]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.03,
+     -0.03,
+     1.07
+    ],
+    "b": [
+     1.03,
+     1.03,
+     0.49
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=north,toggle=1,type=top]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.03,
+     1.03,
+     -0.01
+    ],
+    "b": [
+     1.03,
+     -0.03,
+     0.57
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=east,toggle=1,type=bottom]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.03,
+     1.03,
+     0.49
+    ],
+    "b": [
+     1.03,
+     -0.03,
+     1.07
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=east,toggle=1,type=top]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.03,
+     -0.03,
+     -0.01
+    ],
+    "b": [
+     1.03,
+     1.03,
+     0.57
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=south,toggle=1,type=bottom]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.03,
+     -0.03,
+     0.49
+    ],
+    "b": [
+     1.03,
+     1.03,
+     1.07
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=south,toggle=1,type=top]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     1.03,
+     -0.03,
+     -0.01
+    ],
+    "b": [
+     -0.03,
+     1.03,
+     0.57
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=west,toggle=1,type=bottom]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     1.03,
+     -0.03,
+     0.49
+    ],
+    "b": [
+     -0.03,
+     1.03,
+     1.07
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_22_corner[facing=west,toggle=1,type=top]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     0.5,
+     -0.1,
+     1.1
+    ],
+    "b": [
+     0.5,
+     1.08,
+     -0.08
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45[down=false,facing=north,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.08,
+     0.5,
+     -0.08
+    ],
+    "b": [
+     1.1,
+     0.5,
+     1.1
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45[down=false,facing=east,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     0.5,
+     -0.08,
+     -0.08
+    ],
+    "b": [
+     0.5,
+     1.1,
+     1.1
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45[down=false,facing=south,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.1,
+     0.5,
+     1.1
+    ],
+    "b": [
+     1.08,
+     0.5,
+     -0.08
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45[down=false,facing=west,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.05,
+     -0.06,
+     1.08
+    ],
+    "b": [
+     1.1,
+     1.09,
+     -0.07
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45_corner[down=false,facing=north,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.09,
+     1.1,
+     -0.07
+    ],
+    "b": [
+     1.06,
+     -0.05,
+     1.08
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45_corner[down=false,facing=east,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     -0.1,
+     -0.09,
+     -0.07
+    ],
+    "b": [
+     1.05,
+     1.06,
+     1.08
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45_corner[down=false,facing=south,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     1.09,
+     -0.1,
+     -0.07
+    ],
+    "b": [
+     -0.06,
+     1.05,
+     1.08
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_45_corner[down=false,facing=west,toggle=1]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     0.5,
+     1.04,
+     -0.14
+    ],
+    "b": [
+     0.5,
+     0.39,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=north,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.5,
+     0.54,
+     -0.14
+    ],
+    "b": [
+     0.5,
+     -0.11,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=north,toggle=5]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     -0.04,
+     0.5,
+     -0.14
+    ],
+    "b": [
+     0.61,
+     0.5,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=east,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.46,
+     0.5,
+     -0.14
+    ],
+    "b": [
+     1.11,
+     0.5,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=east,toggle=5]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.5,
+     -0.04,
+     -0.14
+    ],
+    "b": [
+     0.5,
+     0.61,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=south,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.5,
+     0.46,
+     -0.14
+    ],
+    "b": [
+     0.5,
+     1.11,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=south,toggle=5]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     1.04,
+     0.5,
+     -0.14
+    ],
+    "b": [
+     0.39,
+     0.5,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=west,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.54,
+     0.5,
+     -0.14
+    ],
+    "b": [
+     -0.11,
+     0.5,
+     1.29
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67[down=false,facing=west,toggle=5]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     1.02,
+     1.02,
+     -0.04
+    ],
+    "b": [
+     0.39,
+     0.39,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=north,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.52,
+     0.52,
+     -0.04
+    ],
+    "b": [
+     -0.11,
+     -0.11,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=north,toggle=3]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     -0.02,
+     1.02,
+     -0.04
+    ],
+    "b": [
+     0.61,
+     0.39,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=east,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.48,
+     0.52,
+     -0.04
+    ],
+    "b": [
+     1.11,
+     -0.11,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=east,toggle=3]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     -0.02,
+     -0.02,
+     -0.04
+    ],
+    "b": [
+     0.61,
+     0.61,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=south,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.48,
+     0.48,
+     -0.04
+    ],
+    "b": [
+     1.11,
+     1.11,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=south,toggle=3]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     1.02,
+     -0.02,
+     -0.04
+    ],
+    "b": [
+     0.39,
+     0.61,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=west,toggle=1]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.52,
+     0.48,
+     -0.04
+    ],
+    "b": [
+     -0.11,
+     1.11,
+     1.26
+    ],
+    "block": "conquest:diagonal_{tube_wood}_branch_67_corner[down=false,facing=west,toggle=3]",
+    "r": 0.173
+   },
+   {
+    "a": [
+     0.5,
+     -0.05,
+     0.56
+    ],
+    "b": [
+     0.5,
+     1.05,
+     0.09
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=north,toggle=1,type=bottom]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     0.5,
+     -0.02,
+     0.87
+    ],
+    "b": [
+     0.5,
+     1.05,
+     0.41
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=north,toggle=1,type=top]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     -0.05,
+     0.5,
+     0.09
+    ],
+    "b": [
+     1.05,
+     0.5,
+     0.56
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=east,toggle=1,type=bottom]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     -0.05,
+     0.5,
+     0.41
+    ],
+    "b": [
+     1.02,
+     0.5,
+     0.87
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=east,toggle=1,type=top]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     0.5,
+     -0.05,
+     0.09
+    ],
+    "b": [
+     0.5,
+     1.05,
+     0.56
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=south,toggle=1,type=bottom]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     0.5,
+     -0.05,
+     0.41
+    ],
+    "b": [
+     0.5,
+     1.02,
+     0.87
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=south,toggle=1,type=top]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     -0.05,
+     0.5,
+     0.56
+    ],
+    "b": [
+     1.05,
+     0.5,
+     0.09
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=west,toggle=1,type=bottom]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     -0.02,
+     0.5,
+     0.87
+    ],
+    "b": [
+     1.05,
+     0.5,
+     0.41
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22[facing=west,toggle=1,type=top]",
+    "r": 0.262
+   },
+   {
+    "a": [
+     -0.05,
+     -0.05,
+     0.58
+    ],
+    "b": [
+     1.03,
+     1.03,
+     -0.02
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=north,toggle=1,type=bottom]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     -0.05,
+     -0.05,
+     1.08
+    ],
+    "b": [
+     1.03,
+     1.03,
+     0.48
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=north,toggle=1,type=top]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     -0.03,
+     1.03,
+     -0.02
+    ],
+    "b": [
+     1.05,
+     -0.05,
+     0.58
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=east,toggle=1,type=bottom]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     -0.03,
+     1.03,
+     0.48
+    ],
+    "b": [
+     1.05,
+     -0.05,
+     1.08
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=east,toggle=1,type=top]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     -0.03,
+     -0.03,
+     -0.02
+    ],
+    "b": [
+     1.05,
+     1.05,
+     0.58
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=south,toggle=1,type=bottom]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     -0.03,
+     -0.03,
+     0.48
+    ],
+    "b": [
+     1.05,
+     1.05,
+     1.08
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=south,toggle=1,type=top]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     1.03,
+     -0.03,
+     -0.02
+    ],
+    "b": [
+     -0.05,
+     1.05,
+     0.58
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=west,toggle=1,type=bottom]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     1.03,
+     -0.03,
+     0.48
+    ],
+    "b": [
+     -0.05,
+     1.05,
+     1.08
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_22_corner[facing=west,toggle=1,type=top]",
+    "r": 0.264
+   },
+   {
+    "a": [
+     0.5,
+     -0.05,
+     1.08
+    ],
+    "b": [
+     0.5,
+     1.13,
+     -0.1
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_45[down=false,facing=north,toggle=1]",
+    "r": 0.265
+   },
+   {
+    "a": [
+     -0.13,
+     0.5,
+     -0.1
+    ],
+    "b": [
+     1.05,
+     0.5,
+     1.08
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_45[down=false,facing=east,toggle=1]",
+    "r": 0.265
+   },
+   {
+    "a": [
+     0.5,
+     -0.13,
+     -0.1
+    ],
+    "b": [
+     0.5,
+     1.05,
+     1.08
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_45[down=false,facing=south,toggle=1]",
+    "r": 0.265
+   },
+   {
+    "a": [
+     -0.05,
+     0.5,
+     1.08
+    ],
+    "b": [
+     1.13,
+     0.5,
+     -0.1
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_45[down=false,facing=west,toggle=1]",
+    "r": 0.265
+   },
+   {
+    "a": [
+     -0.05,
+     -0.06,
+     1.08
+    ],
+    "b": [
+     1.1,
+     1.09,
+     -0.07
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_45_corner[down=false,facing=north,toggle=1]",
+    "r": 0.265
+   },
+   {
+    "a": [
+     -0.09,
+     1.1,
+     -0.07
+    ],
+    "b": [
+     1.06,
+     -0.05,
+     1.08
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_45_corner[down=false,facing=east,toggle=1]",
+    "r": 0.265
+   },
+   {
+    "a": [
+     0.5,
+     0.57,
+     -0.14
+    ],
+    "b": [
+     0.5,
+     -0.11,
+     1.32
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67[down=false,facing=north,toggle=2]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     0.43,
+     0.5,
+     -0.14
+    ],
+    "b": [
+     1.11,
+     0.5,
+     1.32
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67[down=false,facing=east,toggle=2]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     0.5,
+     0.43,
+     -0.14
+    ],
+    "b": [
+     0.5,
+     1.11,
+     1.32
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67[down=false,facing=south,toggle=2]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     0.57,
+     0.5,
+     -0.14
+    ],
+    "b": [
+     -0.11,
+     0.5,
+     1.32
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67[down=false,facing=west,toggle=2]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     1.02,
+     1.02,
+     -0.06
+    ],
+    "b": [
+     0.39,
+     0.39,
+     1.28
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67_corner[down=false,facing=north,toggle=1]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     -0.02,
+     1.02,
+     -0.06
+    ],
+    "b": [
+     0.61,
+     0.39,
+     1.28
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67_corner[down=false,facing=east,toggle=1]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     -0.02,
+     -0.02,
+     -0.06
+    ],
+    "b": [
+     0.61,
+     0.61,
+     1.28
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67_corner[down=false,facing=south,toggle=1]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     0.48,
+     0.48,
+     -0.06
+    ],
+    "b": [
+     1.11,
+     1.11,
+     1.28
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67_corner[down=false,facing=south,toggle=2]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     1.02,
+     -0.02,
+     -0.06
+    ],
+    "b": [
+     0.39,
+     0.61,
+     1.28
+    ],
+    "block": "conquest:thick_diagonal_{tube_wood}_branch_67_corner[down=false,facing=west,toggle=1]",
+    "r": 0.259
+   },
+   {
+    "a": [
+     0.5,
+     0.0,
+     0.13
+    ],
+    "b": [
+     0.5,
+     1.0,
+     0.13
+    ],
+    "block": "conquest:{tube_wood}_branch_flat[facing=north,toggle=1,type=bottom]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     0.5,
+     0.0,
+     0.88
+    ],
+    "b": [
+     0.5,
+     1.0,
+     0.88
+    ],
+    "block": "conquest:{tube_wood}_branch_flat[facing=north,toggle=1,type=top]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     0.0,
+     0.5,
+     0.13
+    ],
+    "b": [
+     1.0,
+     0.5,
+     0.13
+    ],
+    "block": "conquest:{tube_wood}_branch_flat[facing=east,toggle=1,type=bottom]",
+    "r": 0.177
+   },
+   {
+    "a": [
+     0.0,
+     0.5,
+     0.88
+    ],
+    "b": [
+     1.0,
+     0.5,
+     0.88
+    ],
+    "block": "conquest:{tube_wood}_branch_flat[facing=east,toggle=1,type=top]",
+    "r": 0.177
+   }
+  ],
+  "pillars": [
+   {
+    "block": "conquest:{tube_wood}_log_pillar[layer=5,waterlogged=false]",
+    "half": 0.06
+   },
+   {
+    "block": "conquest:{tube_wood}_log_pillar[layer=1,waterlogged=false]",
+    "half": 0.12
+   },
+   {
+    "block": "conquest:{tube_wood}_log_pillar[layer=4,waterlogged=false]",
+    "half": 0.19
+   },
+   {
+    "block": "conquest:{tube_wood}_log_pillar[layer=2,waterlogged=false]",
+    "half": 0.25
+   },
+   {
+    "block": "conquest:{tube_wood}_log_pillar[layer=3,waterlogged=false]",
+    "half": 0.38
+   }
+  ],
+  "quarters": [
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=1,waterlogged=false]",
+    "corner": [
+     1,
+     1
+    ],
+    "half": 0.12,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=1,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=2,waterlogged=false]",
+    "corner": [
+     1,
+     1
+    ],
+    "half": 0.25,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=2,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=3,waterlogged=false]",
+    "corner": [
+     1,
+     1
+    ],
+    "half": 0.5,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=3,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=4,waterlogged=false]",
+    "corner": [
+     1,
+     1
+    ],
+    "half": 0.75,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=north,layer=4,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=1,waterlogged=false]",
+    "corner": [
+     -1,
+     1
+    ],
+    "half": 0.12,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=1,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=2,waterlogged=false]",
+    "corner": [
+     -1,
+     1
+    ],
+    "half": 0.25,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=2,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=3,waterlogged=false]",
+    "corner": [
+     -1,
+     1
+    ],
+    "half": 0.5,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=3,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=4,waterlogged=false]",
+    "corner": [
+     -1,
+     1
+    ],
+    "half": 0.75,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=east,layer=4,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=1,waterlogged=false]",
+    "corner": [
+     -1,
+     -1
+    ],
+    "half": 0.12,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=1,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=2,waterlogged=false]",
+    "corner": [
+     -1,
+     -1
+    ],
+    "half": 0.25,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=2,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=3,waterlogged=false]",
+    "corner": [
+     -1,
+     -1
+    ],
+    "half": 0.5,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=3,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=4,waterlogged=false]",
+    "corner": [
+     -1,
+     -1
+    ],
+    "half": 0.75,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=south,layer=4,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=1,waterlogged=false]",
+    "corner": [
+     1,
+     -1
+    ],
+    "half": 0.12,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=1,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=2,waterlogged=false]",
+    "corner": [
+     1,
+     -1
+    ],
+    "half": 0.25,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=2,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=3,waterlogged=false]",
+    "corner": [
+     1,
+     -1
+    ],
+    "half": 0.5,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=3,waterlogged=false]"
+   },
+   {
+    "block": "conquest:{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=4,waterlogged=false]",
+    "corner": [
+     1,
+     -1
+    ],
+    "half": 0.75,
+    "mossy": "conquest:{tube_moss}{tube_wood}_log_vertical_quarter[down=false,extension_toggle=false,facing=west,layer=4,waterlogged=false]"
+   }
+  ],
+  "tips": [
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=north,toggle=1]",
+    "reach": [
+     0.22,
+     -0.31
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=north,toggle=2]",
+    "reach": [
+     0.22,
+     -0.25
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=east,toggle=1]",
+    "reach": [
+     0.31,
+     0.22
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=east,toggle=2]",
+    "reach": [
+     0.25,
+     0.22
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=south,toggle=1]",
+    "reach": [
+     -0.22,
+     0.31
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=south,toggle=2]",
+    "reach": [
+     -0.22,
+     0.25
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=west,toggle=1]",
+    "reach": [
+     -0.31,
+     -0.22
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip[down=false,facing=west,toggle=2]",
+    "reach": [
+     -0.25,
+     -0.22
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=north,toggle=1]",
+    "reach": [
+     0.38,
+     -0.28
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=north,toggle=2]",
+    "reach": [
+     0.38,
+     -0.235
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=east,toggle=1]",
+    "reach": [
+     0.28,
+     0.38
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=east,toggle=2]",
+    "reach": [
+     0.235,
+     0.38
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=south,toggle=1]",
+    "reach": [
+     -0.38,
+     0.28
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=south,toggle=2]",
+    "reach": [
+     -0.38,
+     0.235
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=west,toggle=1]",
+    "reach": [
+     -0.28,
+     -0.38
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2[facing=west,toggle=2]",
+    "reach": [
+     -0.235,
+     -0.38
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=north,toggle=1]",
+    "reach": [
+     0.275,
+     -0.13
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=north,toggle=2]",
+    "reach": [
+     0.275,
+     0.085
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=east,toggle=1]",
+    "reach": [
+     0.13,
+     0.275
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=east,toggle=2]",
+    "reach": [
+     -0.085,
+     0.275
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=south,toggle=1]",
+    "reach": [
+     -0.275,
+     0.13
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=south,toggle=2]",
+    "reach": [
+     -0.275,
+     -0.085
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=west,toggle=1]",
+    "reach": [
+     -0.13,
+     -0.275
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_45[down=false,facing=west,toggle=2]",
+    "reach": [
+     0.085,
+     -0.275
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=north,toggle=1]",
+    "reach": [
+     0.51,
+     -0.155
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=north,toggle=2]",
+    "reach": [
+     0.51,
+     0.04
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=east,toggle=1]",
+    "reach": [
+     0.155,
+     0.51
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=east,toggle=2]",
+    "reach": [
+     -0.04,
+     0.51
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=south,toggle=1]",
+    "reach": [
+     -0.51,
+     0.155
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=south,toggle=2]",
+    "reach": [
+     -0.51,
+     -0.04
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=west,toggle=1]",
+    "reach": [
+     -0.155,
+     -0.51
+    ]
+   },
+   {
+    "block": "conquest:{tube_wood}_branch_tip_2_45[facing=west,toggle=2]",
+    "reach": [
+     0.04,
+     -0.51
+    ]
+   }
+  ]
+ },
+ "vars": {
+  "bark": "conquest:{wood}_log_bark",
+  "branch": "conquest:{wood}_log_branch",
+  "large_branch": "conquest:{wood}_log_large_branch",
+  "leaves_block": "conquest:{leaves}",
+  "log": "conquest:{wood}_log",
+  "mossy_bark": "conquest:mossy_{wood}_log_bark",
+  "mossy_branch": "conquest:mossy_{wood}_log_branch",
+  "mossy_large_branch": "conquest:mossy_{wood}_log_large_branch",
+  "mossy_log": "conquest:mossy_{wood}_log",
+  "mossy_small_branch": "conquest:mossy_{wood}_log_small_branch",
+  "pillar": "conquest:{wood}_log_pillar",
+  "slab": "conquest:{wood}_log_slab",
+  "small_branch": "conquest:{wood}_log_small_branch",
+  "stairs": "conquest:{wood}_log_stairs",
+  "stump": "conquest:{wood}_log_stump",
+  "tube_moss": "",
+  "tube_wood": ""
+ },
+ "woods": {
+  "acacia": {
+   "bark": "minecraft:acacia_wood",
+   "branch": "conquest:acacia_log_branch",
+   "large_branch": "conquest:acacia_log_large_branch",
+   "log": "minecraft:acacia_log",
+   "mossy_bark": "conquest:mossy_acacia_log_bark",
+   "mossy_branch": "conquest:mossy_acacia_log_branch",
+   "mossy_large_branch": "conquest:mossy_acacia_log_large_branch",
+   "mossy_log": "conquest:mossy_acacia_log",
+   "mossy_small_branch": "conquest:mossy_acacia_log_small_branch",
+   "pillar": "conquest:acacia_log_pillar",
+   "slab": "conquest:acacia_log_slab",
+   "small_branch": "conquest:acacia_log_small_branch",
+   "stairs": "conquest:acacia_log_stairs",
+   "stump": "conquest:acacia_log_stump",
+   "tube_moss": "mossy_",
+   "tube_wood": "acacia"
+  },
+  "alder": {
+   "bark": "conquest:alder_log_bark",
+   "branch": "conquest:alder_log_branch",
+   "large_branch": "conquest:alder_log_large_branch",
+   "log": "conquest:alder_log",
+   "mossy_bark": "conquest:alder_log_bark",
+   "mossy_branch": "conquest:alder_log_branch",
+   "mossy_large_branch": "conquest:alder_log_large_branch",
+   "mossy_log": "conquest:alder_log",
+   "mossy_small_branch": "conquest:alder_log_small_branch",
+   "pillar": "conquest:alder_log_pillar",
+   "slab": "conquest:alder_log_slab",
+   "small_branch": "conquest:alder_log_small_branch",
+   "stairs": "conquest:alder_log_stairs",
+   "stump": "conquest:alder_log_stump"
+  },
+  "apple": {
+   "bark": "conquest:apple_log_bark",
+   "branch": "conquest:apple_log_branch",
+   "large_branch": "conquest:apple_log_large_branch",
+   "log": "conquest:apple_log",
+   "mossy_bark": "conquest:mossy_apple_log_bark",
+   "mossy_branch": "conquest:mossy_apple_log_branch",
+   "mossy_large_branch": "conquest:mossy_apple_log_large_branch",
+   "mossy_log": "conquest:mossy_apple_log",
+   "mossy_small_branch": "conquest:mossy_apple_log_small_branch",
+   "pillar": "conquest:apple_log_pillar",
+   "slab": "conquest:apple_log_slab",
+   "small_branch": "conquest:apple_log_small_branch",
+   "stairs": "conquest:apple_log_stairs",
+   "stump": "conquest:apple_log_stump"
+  },
+  "ash": {
+   "bark": "conquest:ash_log_bark",
+   "branch": "conquest:ash_log_branch",
+   "large_branch": "conquest:ash_log_large_branch",
+   "log": "conquest:ash_log",
+   "mossy_bark": "conquest:mossy_ash_log_bark",
+   "mossy_branch": "conquest:mossy_ash_log_branch",
+   "mossy_large_branch": "conquest:mossy_ash_log_large_branch",
+   "mossy_log": "conquest:mossy_ash_log",
+   "mossy_small_branch": "conquest:mossy_ash_log_small_branch",
+   "pillar": "conquest:ash_log_pillar",
+   "slab": "conquest:ash_log_slab",
+   "small_branch": "conquest:ash_log_small_branch",
+   "stairs": "conquest:ash_log_stairs",
+   "stump": "conquest:ash_log_stump"
+  },
+  "aspen": {
+   "bark": "conquest:aspen_log_bark",
+   "branch": "conquest:aspen_log_branch",
+   "large_branch": "conquest:aspen_log_large_branch",
+   "log": "conquest:aspen_log",
+   "mossy_bark": "conquest:mossy_aspen_log_bark",
+   "mossy_branch": "conquest:mossy_aspen_log_branch",
+   "mossy_large_branch": "conquest:mossy_aspen_log_large_branch",
+   "mossy_log": "conquest:mossy_aspen_log",
+   "mossy_small_branch": "conquest:mossy_aspen_log_small_branch",
+   "pillar": "conquest:aspen_log_pillar",
+   "slab": "conquest:aspen_log_slab",
+   "small_branch": "conquest:aspen_log_small_branch",
+   "stairs": "conquest:aspen_log_stairs",
+   "stump": "conquest:aspen_log_stump"
+  },
+  "beech": {
+   "bark": "conquest:beech_log_bark",
+   "branch": "conquest:beech_log_branch",
+   "large_branch": "conquest:beech_log_large_branch",
+   "log": "conquest:beech_log",
+   "mossy_bark": "conquest:mossy_beech_log_bark",
+   "mossy_branch": "conquest:mossy_beech_log_branch",
+   "mossy_large_branch": "conquest:mossy_beech_log_large_branch",
+   "mossy_log": "conquest:mossy_beech_log",
+   "mossy_small_branch": "conquest:mossy_beech_log_small_branch",
+   "pillar": "conquest:beech_log_pillar",
+   "slab": "conquest:beech_log_slab",
+   "small_branch": "conquest:beech_log_small_branch",
+   "stairs": "conquest:beech_log_stairs",
+   "stump": "conquest:beech_log_stump",
+   "tube_moss": "mossy_",
+   "tube_wood": "beech"
+  },
+  "birch": {
+   "bark": "minecraft:birch_wood",
+   "branch": "conquest:birch_log_branch",
+   "large_branch": "conquest:birch_log_large_branch",
+   "log": "minecraft:birch_log",
+   "mossy_bark": "conquest:mossy_birch_log_bark",
+   "mossy_branch": "conquest:mossy_birch_log_branch",
+   "mossy_large_branch": "conquest:mossy_birch_log_large_branch",
+   "mossy_log": "conquest:mossy_birch_log",
+   "mossy_small_branch": "conquest:mossy_birch_log_small_branch",
+   "pillar": "conquest:birch_log_pillar",
+   "slab": "conquest:birch_log_slab",
+   "small_branch": "conquest:birch_log_small_branch",
+   "stairs": "conquest:birch_log_stairs",
+   "stump": "conquest:birch_log_stump",
+   "tube_moss": "mossy_",
+   "tube_wood": "birch"
+  },
+  "burnt": {
+   "bark": "conquest:burnt_log_bark",
+   "branch": "conquest:burnt_log_branch",
+   "large_branch": "conquest:burnt_log_large_branch",
+   "log": "conquest:burnt_log",
+   "mossy_bark": "conquest:burnt_log_bark",
+   "mossy_branch": "conquest:burnt_log_branch",
+   "mossy_large_branch": "conquest:burnt_log_large_branch",
+   "mossy_log": "conquest:burnt_log",
+   "mossy_small_branch": "conquest:burnt_log_small_branch",
+   "pillar": "conquest:burnt_log_pillar",
+   "slab": "conquest:burnt_log_slab",
+   "small_branch": "conquest:burnt_log_small_branch",
+   "stairs": "conquest:burnt_log_stairs",
+   "stump": "conquest:burnt_log_stump"
+  },
+  "cherry": {
+   "bark": "minecraft:cherry_wood",
+   "branch": "conquest:cherry_log_branch",
+   "large_branch": "conquest:cherry_log_large_branch",
+   "log": "minecraft:cherry_log",
+   "mossy_bark": "minecraft:cherry_wood",
+   "mossy_branch": "conquest:cherry_log_branch",
+   "mossy_large_branch": "conquest:cherry_log_large_branch",
+   "mossy_log": "minecraft:cherry_log",
+   "mossy_small_branch": "conquest:cherry_log_small_branch",
+   "pillar": "conquest:cherry_log_pillar",
+   "slab": "conquest:cherry_log_slab",
+   "small_branch": "conquest:cherry_log_small_branch",
+   "stairs": "conquest:cherry_log_stairs",
+   "stump": "conquest:cherry_log_stump"
+  },
+  "dark_oak": {
+   "bark": "minecraft:dark_oak_wood",
+   "branch": "conquest:dark_oak_log_branch",
+   "large_branch": "conquest:dark_oak_log_large_branch",
+   "log": "minecraft:dark_oak_log",
+   "mossy_bark": "conquest:mossy_dark_oak_log_bark",
+   "mossy_branch": "conquest:mossy_dark_oak_log_branch",
+   "mossy_large_branch": "conquest:mossy_dark_oak_log_large_branch",
+   "mossy_log": "conquest:mossy_dark_oak_log",
+   "mossy_small_branch": "conquest:mossy_dark_oak_log_small_branch",
+   "pillar": "conquest:dark_oak_log_pillar",
+   "slab": "conquest:dark_oak_log_slab",
+   "small_branch": "conquest:dark_oak_log_small_branch",
+   "stairs": "conquest:dark_oak_log_stairs",
+   "stump": "conquest:dark_oak_log_stump"
+  },
+  "dark_spruce": {
+   "bark": "minecraft:spruce_wood",
+   "branch": "conquest:dark_spruce_log_branch",
+   "large_branch": "conquest:dark_spruce_log_large_branch",
+   "log": "minecraft:spruce_log",
+   "mossy_bark": "conquest:mossy_dark_spruce_log_bark",
+   "mossy_branch": "conquest:mossy_dark_spruce_log_branch",
+   "mossy_large_branch": "conquest:mossy_dark_spruce_log_large_branch",
+   "mossy_log": "conquest:mossy_dark_spruce_log",
+   "mossy_small_branch": "conquest:mossy_dark_spruce_log_small_branch",
+   "pillar": "conquest:dark_spruce_log_pillar",
+   "slab": "conquest:dark_spruce_log_slab",
+   "small_branch": "conquest:dark_spruce_log_small_branch",
+   "stairs": "conquest:dark_spruce_log_stairs",
+   "stump": "conquest:dark_spruce_log_stump"
+  },
+  "goat_sallow": {
+   "bark": "conquest:goat_sallow_log_bark",
+   "branch": "conquest:goat_sallow_log_branch",
+   "large_branch": "conquest:goat_sallow_log_large_branch",
+   "log": "conquest:goat_sallow_log",
+   "mossy_bark": "conquest:mossy_goat_sallow_log_bark",
+   "mossy_branch": "conquest:mossy_goat_sallow_log_branch",
+   "mossy_large_branch": "conquest:mossy_goat_sallow_log_large_branch",
+   "mossy_log": "conquest:mossy_goat_sallow_log",
+   "mossy_small_branch": "conquest:mossy_goat_sallow_log_small_branch",
+   "pillar": "conquest:goat_sallow_log_pillar",
+   "slab": "conquest:goat_sallow_log_slab",
+   "small_branch": "conquest:goat_sallow_log_small_branch",
+   "stairs": "conquest:goat_sallow_log_stairs",
+   "stump": "conquest:goat_sallow_log_stump"
+  },
+  "horse_chestnut": {
+   "bark": "conquest:horse_chestnut_log_bark",
+   "branch": "conquest:horse_chestnut_log_branch",
+   "large_branch": "conquest:horse_chestnut_log_large_branch",
+   "log": "conquest:horse_chestnut_log",
+   "mossy_bark": "conquest:mossy_horse_chestnut_log_bark",
+   "mossy_branch": "conquest:mossy_horse_chestnut_log_branch",
+   "mossy_large_branch": "conquest:mossy_horse_chestnut_log_large_branch",
+   "mossy_log": "conquest:mossy_horse_chestnut_log",
+   "mossy_small_branch": "conquest:mossy_horse_chestnut_log_small_branch",
+   "pillar": "conquest:horse_chestnut_log_pillar",
+   "slab": "conquest:horse_chestnut_log_slab",
+   "small_branch": "conquest:horse_chestnut_log_small_branch",
+   "stairs": "conquest:horse_chestnut_log_stairs",
+   "stump": "conquest:horse_chestnut_log_stump"
+  },
+  "jungle": {
+   "bark": "minecraft:jungle_wood",
+   "branch": "conquest:palm_log_branch",
+   "large_branch": "conquest:palm_log_large_branch",
+   "log": "minecraft:jungle_log",
+   "mossy_bark": "conquest:mossy_palm_log_bark",
+   "mossy_branch": "conquest:mossy_palm_log_branch",
+   "mossy_large_branch": "conquest:mossy_palm_log_large_branch",
+   "mossy_log": "conquest:mossy_palm_log",
+   "mossy_small_branch": "conquest:mossy_palm_log_small_branch",
+   "pillar": "conquest:palm_log_pillar",
+   "slab": "conquest:palm_log_slab",
+   "small_branch": "conquest:palm_log_small_branch",
+   "stairs": "conquest:palm_log_stairs",
+   "stump": "conquest:palm_log_stump"
+  },
+  "larch": {
+   "bark": "conquest:larch_log_bark",
+   "branch": "conquest:larch_log_branch",
+   "large_branch": "conquest:larch_log_large_branch",
+   "log": "conquest:larch_log",
+   "mossy_bark": "conquest:mossy_larch_log_bark",
+   "mossy_branch": "conquest:mossy_larch_log_branch",
+   "mossy_large_branch": "conquest:mossy_larch_log_large_branch",
+   "mossy_log": "conquest:mossy_larch_log",
+   "mossy_small_branch": "conquest:mossy_larch_log_small_branch",
+   "pillar": "conquest:larch_log_pillar",
+   "slab": "conquest:larch_log_slab",
+   "small_branch": "conquest:larch_log_small_branch",
+   "stairs": "conquest:larch_log_stairs",
+   "stump": "conquest:larch_log_stump"
+  },
+  "light_pine": {
+   "bark": "conquest:light_pine_log_bark",
+   "branch": "conquest:light_pine_log_branch",
+   "large_branch": "conquest:light_pine_log_large_branch",
+   "log": "conquest:light_pine_log",
+   "mossy_bark": "conquest:mossy_light_pine_log_bark",
+   "mossy_branch": "conquest:mossy_light_pine_log_branch",
+   "mossy_large_branch": "conquest:mossy_light_pine_log_large_branch",
+   "mossy_log": "conquest:mossy_light_pine_log",
+   "mossy_small_branch": "conquest:mossy_light_pine_log_small_branch",
+   "pillar": "conquest:light_pine_log_pillar",
+   "slab": "conquest:light_pine_log_slab",
+   "small_branch": "conquest:light_pine_log_small_branch",
+   "stairs": "conquest:light_pine_log_stairs",
+   "stump": "conquest:light_pine_log_stump"
+  },
+  "mallorn": {
+   "bark": "conquest:mallorn_log_bark",
+   "branch": "conquest:mallorn_log_branch",
+   "large_branch": "conquest:mallorn_log_large_branch",
+   "log": "conquest:mallorn_log",
+   "mossy_bark": "conquest:mossy_mallorn_log_bark",
+   "mossy_branch": "conquest:mossy_mallorn_log_branch",
+   "mossy_large_branch": "conquest:mossy_mallorn_log_large_branch",
+   "mossy_log": "conquest:mossy_mallorn_log",
+   "mossy_small_branch": "conquest:mossy_mallorn_log_small_branch",
+   "pillar": "conquest:mallorn_log_pillar",
+   "slab": "conquest:mallorn_log_slab",
+   "small_branch": "conquest:mallorn_log_small_branch",
+   "stairs": "conquest:mallorn_log_stairs",
+   "stump": "conquest:mallorn_log_stump"
+  },
+  "mangrove": {
+   "bark": "minecraft:mangrove_wood",
+   "branch": "conquest:mangrove_log_branch",
+   "large_branch": "conquest:mangrove_log_large_branch",
+   "log": "minecraft:mangrove_log",
+   "mossy_bark": "minecraft:mangrove_wood",
+   "mossy_branch": "conquest:mangrove_log_branch",
+   "mossy_large_branch": "conquest:mangrove_log_large_branch",
+   "mossy_log": "minecraft:mangrove_log",
+   "mossy_small_branch": "conquest:mangrove_log_small_branch",
+   "pillar": "conquest:mangrove_log_pillar",
+   "slab": "conquest:mangrove_log_slab",
+   "small_branch": "conquest:mangrove_log_small_branch",
+   "stairs": "conquest:mangrove_log_stairs",
+   "stump": "conquest:mangrove_log_stump"
+  },
+  "norway_spruce": {
+   "bark": "conquest:norway_spruce_log_bark",
+   "branch": "conquest:norway_spruce_log_branch",
+   "large_branch": "conquest:norway_spruce_log_large_branch",
+   "log": "conquest:norway_spruce_log",
+   "mossy_bark": "conquest:mossy_norway_spruce_log_bark",
+   "mossy_branch": "conquest:mossy_norway_spruce_log_branch",
+   "mossy_large_branch": "conquest:mossy_norway_spruce_log_large_branch",
+   "mossy_log": "conquest:mossy_norway_spruce_log",
+   "mossy_small_branch": "conquest:mossy_norway_spruce_log_small_branch",
+   "pillar": "conquest:norway_spruce_log_pillar",
+   "slab": "conquest:norway_spruce_log_slab",
+   "small_branch": "conquest:norway_spruce_log_small_branch",
+   "stairs": "conquest:norway_spruce_log_stairs",
+   "stump": "conquest:norway_spruce_log_stump"
+  },
+  "oak": {
+   "bark": "minecraft:oak_wood",
+   "branch": "conquest:oak_log_branch",
+   "large_branch": "conquest:oak_log_large_branch",
+   "log": "minecraft:oak_log",
+   "mossy_bark": "conquest:mossy_oak_log_bark",
+   "mossy_branch": "conquest:mossy_oak_log_branch",
+   "mossy_large_branch": "conquest:mossy_oak_log_large_branch",
+   "mossy_log": "conquest:mossy_oak_log",
+   "mossy_small_branch": "conquest:mossy_oak_log_small_branch",
+   "pillar": "conquest:oak_log_pillar",
+   "slab": "conquest:oak_log_slab",
+   "small_branch": "conquest:oak_log_small_branch",
+   "stairs": "conquest:oak_log_stairs",
+   "stump": "conquest:oak_log_stump",
+   "tube_moss": "mossy_",
+   "tube_wood": "oak"
+  },
+  "olive": {
+   "bark": "conquest:olive_log_bark",
+   "branch": "conquest:olive_log_branch",
+   "large_branch": "conquest:olive_log_large_branch",
+   "log": "conquest:olive_log",
+   "mossy_bark": "conquest:mossy_olive_log_bark",
+   "mossy_branch": "conquest:mossy_olive_log_branch",
+   "mossy_large_branch": "conquest:mossy_olive_log_large_branch",
+   "mossy_log": "conquest:mossy_olive_log",
+   "mossy_small_branch": "conquest:mossy_olive_log_small_branch",
+   "pillar": "conquest:olive_log_pillar",
+   "slab": "conquest:olive_log_slab",
+   "small_branch": "conquest:olive_log_small_branch",
+   "stairs": "conquest:olive_log_stairs",
+   "stump": "conquest:olive_log_stump"
+  },
+  "orange_pine": {
+   "bark": "conquest:orange_pine_log_bark",
+   "branch": "conquest:orange_pine_log_branch",
+   "large_branch": "conquest:orange_pine_log_large_branch",
+   "log": "conquest:orange_pine_log",
+   "lower_bark": "conquest:pine_log_bark",
+   "lower_log": "conquest:pine_log",
+   "mossy_bark": "conquest:mossy_orange_pine_log_bark",
+   "mossy_branch": "conquest:mossy_orange_pine_log_branch",
+   "mossy_large_branch": "conquest:mossy_orange_pine_log_large_branch",
+   "mossy_log": "conquest:mossy_orange_pine_log",
+   "mossy_small_branch": "conquest:mossy_orange_pine_log_small_branch",
+   "pillar": "conquest:orange_pine_log_pillar",
+   "slab": "conquest:orange_pine_log_slab",
+   "small_branch": "conquest:orange_pine_log_small_branch",
+   "stairs": "conquest:orange_pine_log_stairs",
+   "stump": "conquest:orange_pine_log_stump",
+   "tube_moss": "mossy_",
+   "tube_wood": "orange_pine"
+  },
+  "palm": {
+   "bark": "minecraft:jungle_wood",
+   "branch": "conquest:palm_log_branch",
+   "large_branch": "conquest:palm_log_large_branch",
+   "log": "minecraft:jungle_log",
+   "mossy_bark": "conquest:mossy_palm_log_bark",
+   "mossy_branch": "conquest:mossy_palm_log_branch",
+   "mossy_large_branch": "conquest:mossy_palm_log_large_branch",
+   "mossy_log": "conquest:mossy_palm_log",
+   "mossy_small_branch": "conquest:mossy_palm_log_small_branch",
+   "pillar": "conquest:palm_log_pillar",
+   "slab": "conquest:palm_log_slab",
+   "small_branch": "conquest:palm_log_small_branch",
+   "stairs": "conquest:palm_log_stairs",
+   "stump": "conquest:palm_log_stump"
+  },
+  "pine": {
+   "bark": "conquest:pine_log_bark",
+   "branch": "conquest:pine_log_branch",
+   "large_branch": "conquest:pine_log_large_branch",
+   "log": "conquest:pine_log",
+   "mossy_bark": "conquest:mossy_pine_log_bark",
+   "mossy_branch": "conquest:mossy_pine_log_branch",
+   "mossy_large_branch": "conquest:mossy_pine_log_large_branch",
+   "mossy_log": "conquest:mossy_pine_log",
+   "mossy_small_branch": "conquest:mossy_pine_log_small_branch",
+   "pillar": "conquest:pine_log_pillar",
+   "slab": "conquest:pine_log_slab",
+   "small_branch": "conquest:pine_log_small_branch",
+   "stairs": "conquest:pine_log_stairs",
+   "stump": "conquest:pine_log_stump"
+  },
+  "rowan": {
+   "bark": "conquest:rowan_log_bark",
+   "branch": "conquest:rowan_log_branch",
+   "large_branch": "conquest:rowan_log_large_branch",
+   "log": "conquest:rowan_log",
+   "mossy_bark": "conquest:mossy_rowan_log_bark",
+   "mossy_branch": "conquest:mossy_rowan_log_branch",
+   "mossy_large_branch": "conquest:mossy_rowan_log_large_branch",
+   "mossy_log": "conquest:mossy_rowan_log",
+   "mossy_small_branch": "conquest:mossy_rowan_log_small_branch",
+   "pillar": "conquest:rowan_log_pillar",
+   "slab": "conquest:rowan_log_slab",
+   "small_branch": "conquest:rowan_log_small_branch",
+   "stairs": "conquest:rowan_log_stairs",
+   "stump": "conquest:rowan_log_stump"
+  },
+  "spruce": {
+   "bark": "minecraft:spruce_wood",
+   "branch": "conquest:dark_spruce_log_branch",
+   "large_branch": "conquest:dark_spruce_log_large_branch",
+   "log": "minecraft:spruce_log",
+   "mossy_bark": "conquest:mossy_dark_spruce_log_bark",
+   "mossy_branch": "conquest:mossy_dark_spruce_log_branch",
+   "mossy_large_branch": "conquest:mossy_dark_spruce_log_large_branch",
+   "mossy_log": "conquest:mossy_dark_spruce_log",
+   "mossy_small_branch": "conquest:mossy_dark_spruce_log_small_branch",
+   "pillar": "conquest:dark_spruce_log_pillar",
+   "slab": "conquest:dark_spruce_log_slab",
+   "small_branch": "conquest:dark_spruce_log_small_branch",
+   "stairs": "conquest:dark_spruce_log_stairs",
+   "stump": "conquest:dark_spruce_log_stump"
+  },
+  "willow": {
+   "bark": "conquest:willow_log_bark",
+   "branch": "conquest:willow_log_branch",
+   "large_branch": "conquest:willow_log_large_branch",
+   "log": "conquest:willow_log",
+   "mossy_bark": "conquest:mossy_willow_log_bark",
+   "mossy_branch": "conquest:mossy_willow_log_branch",
+   "mossy_large_branch": "conquest:mossy_willow_log_large_branch",
+   "mossy_log": "conquest:mossy_willow_log",
+   "mossy_small_branch": "conquest:mossy_willow_log_small_branch",
+   "pillar": "conquest:willow_log_pillar",
+   "slab": "conquest:willow_log_slab",
+   "small_branch": "conquest:willow_log_small_branch",
+   "stairs": "conquest:willow_log_stairs",
+   "stump": "conquest:willow_log_stump"
+  }
+ }
+}

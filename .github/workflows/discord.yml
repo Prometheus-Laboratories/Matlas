@@ -1,0 +1,36 @@
+name: Discord
+
+# Posts each published release to the Discord server: the downloads to
+# #download and the notes to #changelog (tools/discord_release.py). Each
+# channel needs a webhook (channel settings ▸ Integrations ▸ Webhooks), stored
+# as the repository secrets DISCORD_WEBHOOK_DOWNLOAD and
+# DISCORD_WEBHOOK_CHANGELOG; a secret left out skips its channel.
+on:
+  # Release tags are published with GITHUB_TOKEN, which does not trigger a
+  # release event in another workflow: follow the Release workflow instead.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  # Post a release again, or one published before this workflow existed.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to post (for example v1.5.1)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Post to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
+          DISCORD_WEBHOOK_DOWNLOAD: ${{ secrets.DISCORD_WEBHOOK_DOWNLOAD }}
+          DISCORD_WEBHOOK_CHANGELOG: ${{ secrets.DISCORD_WEBHOOK_CHANGELOG }}
+        run: python3 tools/discord_release.py "$TAG"

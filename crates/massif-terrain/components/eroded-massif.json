@@ -5,7 +5,7 @@
   "outputs": [
     { "name": "height", "label": "Height", "from": "slide.height" },
     { "name": "flow", "label": "Flow", "from": "erode.flow" },
-    { "name": "gullies", "label": "Gullies", "from": "micro.wear" },
+    { "name": "gullies", "label": "Wear", "from": "micro.wear" },
     { "name": "deposition", "label": "Deposition", "from": "erode.deposition" },
     { "name": "troughs", "label": "Troughs", "from": "glacial.ice" },
     { "name": "scree", "label": "Scree", "from": "slide.scree" },

@@ -317,7 +317,8 @@ pub fn layered(size: &[[f32; 2]], edges: &[(usize, usize)], hint: &[f32]) -> (Ve
         for &v in topo.iter().rev().chain(topo.iter()) {
             let lo = pred[v].iter().map(|&u| layer[u] + 1).max().unwrap_or(0);
             let hi = succ[v].iter().map(|&w| layer[w]).min().map_or(top, |m| m.saturating_sub(1));
-            if lo >= hi {
+            // A piece wired to nothing has no neighbours to sit between.
+            if lo >= hi || (pred[v].is_empty() && succ[v].is_empty()) {
                 continue;
             }
             let mut near: Vec<usize> = pred[v].iter().chain(&succ[v]).map(|&u| layer[u]).collect();
@@ -674,5 +675,13 @@ mod tests {
         assert_eq!(at[3][0], at[2][0], "a source sits just before what it feeds");
         let nodes: Vec<([f32; 2], [f32; 2], Option<String>)> = at.iter().zip(&size).map(|(a, s)| (*a, *s, None)).collect();
         assert_eq!(measure(&nodes, &edges, &[], &BTreeMap::new()), (0, 0));
+    }
+
+    /// A node wired to nothing beside a chain is placed, not a crash.
+    #[test]
+    fn a_lone_node_beside_a_chain() {
+        let size = vec![[100.0, 60.0]; 4];
+        let (at, _, _) = layered(&size, &[(0, 1), (1, 2)], &[0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(at.len(), 4);
     }
 }

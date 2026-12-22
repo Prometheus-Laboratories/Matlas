@@ -152,6 +152,11 @@ WorldPainter palette they were sorted into, each shown or hidden on its own.
 So do the layers set not to be exported (placeholders): they become
 annotation layers of their name, never exported either. Every custom layer keeps the colour WorldPainter shows it
 in (on the map and in the Layers panel), and a ground cover its opacity.
+So does a custom terrain given a colour in WorldPainter, as if set with
+**Map colour** in its right-click menu (**Auto** gives it its blocks'
+colour); one without is shown in the mean colour of the blocks it mixes.
+The surface's **Cover steep terrain** comes on or off as it was (File ▸
+World Information… sets it).
 
 The import report lists any layer that was not carried over, and any
 overlay image not found. It is kept with the map: **File ▸ Import

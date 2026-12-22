@@ -76,6 +76,10 @@ pub struct ObjectDef {
     /// measured from its leaves (see [`ObjectDef::canopy_radius`]).
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub canopy: f32,
+    /// The species it was grown from, when it was (see
+    /// [`crate::species`]): saving the species grows it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Box<crate::species::Origin>>,
     /// Its canopy's radius as measured, once.
     #[serde(skip)]
     pub measured: Measured,
@@ -349,6 +353,7 @@ impl ObjectDef {
             tree_size: 0,
             rules: None,
             canopy: 0.0,
+            origin: None,
             measured: Measured::default(),
         };
         def.normalise();
@@ -1225,11 +1230,26 @@ pub fn tile_placements(reg: &Registry, mat: &Materializer, seed: u64, lava: bool
         painted.sort_unstable();
         painted.dedup();
     }
+    let (mut spans, mut fluids) = (Vec::new(), Vec::new());
+    // The trees of Forest nodes, where they were stood: on the ground as
+    // it is now, never in water or past the top of the world.
+    if let Some(dim) = stack.dimension() {
+        for t in dim.forest.in_tile(pos) {
+            let Some(def) = reg.objects.get(t.object as usize) else { continue };
+            let cell = local_index(t.x, t.z);
+            stack.spans(cell, &mut spans);
+            let Some(top) = spans.last().copied() else { continue };
+            stack.fluids(cell, &spans, &mut fluids);
+            if fluids.iter().any(|f| f.0 == top.y1) || top.y1 - def.anchor[1] as i32 + def.size[1] as i32 > stack.max_y {
+                continue;
+            }
+            out.push(Placement { layer: t.layer, object: t.object, x: t.x, y: top.y1, z: t.z, turn: t.turn, mirror: t.mirror, under: false });
+        }
+    }
     if painted.is_empty() {
         return out;
     }
     let (ox, oz) = pos.origin();
-    let (mut spans, mut fluids) = (Vec::new(), Vec::new());
     for (under, n) in painted {
         let Some(layer) = reg.object_layer(n) else { continue };
         let classes = layer.size_classes(reg);

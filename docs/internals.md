@@ -259,3 +259,71 @@ Left to do, in order:
   clouds' wind (their drift), exposure.
 - **Undo** of keyframe edits, and a camera path drawn in the viewport
   and on the 2D map.
+
+## The Climate hub
+
+`massif:climate` (`crates/massif-terrain/components/climate.json`) is a
+composite Massif ships, as `massif:cave-system` is: plain nodes in JSON,
+lowered into the graph like any composite, so it has no kernel, cache or
+result of its own and the editor opens it read only (Edit a copy makes a
+`project:` one). Its category, Climate, puts it in the Climate section of
+the Node Library.
+
+- **Input**: `height` only. Water, Heat and Flow stay unconnected inside
+  (the sea only, no hot ground, the flow from the relief); a map that
+  needs them edits a copy.
+- **Inside**: `wind` (`climate.wind@2`) ← height; `humidity`
+  (`climate.humidity@2`) ← height, wind; `temperature`
+  (`climate.temperature@2`) ← height, humidity; `biomes`
+  (`climate.biomes@2`) ← temperature, humidity, height. This is the wiring
+  of the example `m5-climate`; it is the one feedback the climate has, and
+  it never loops.
+- **Outputs**: `color` (colour, first: the node's picture), `wind` (vector), `temperature`, `humidity`, `rain`,
+  `trees` (masks), `biome` (biome). Speed, km/h and
+  degrees stay inside.
+- **Exposed settings**: `seed` (the three seeded nodes share it),
+  `direction` (Wind's and Humidity's, so they never disagree), `speed`,
+  `scale`; `toward`, `warm`, `cold`, `lapse`, `block_height`;
+  `moisture`, `inland`, `orographic`; `peaks`, `beach`, `wiggle`. The
+  nodes' own defaults are the hub's: nothing is set inside, so the hub with
+  its defaults and the four nodes with theirs agree.
+- **Biomes** are picked by `climate.biomes@2` itself (Whittaker's diagram,
+  `real::whittaker`, with `coast_biome` for oceans, beaches and peaks):
+  there is no second set of rules.
+
+A change to what it makes ships as `climate@2.json`, as nodes' versions
+do. `tests/climate.rs` checks that the hub gives, sample for sample, what
+the four nodes wired by hand give with the same settings, that it is
+deterministic, and that the example `climate-forest` (Height → Climate →
+Forest) builds, grows trees and makes the same graph again through
+MassifScript (`Climate(...)`).
+
+## Streams
+
+The Streams tool paints a layer, `Tile::streams` (a profile's number, 0 for
+none), and nothing else: heights, terrains and water are never changed by
+it. `massif_core::streams::bake` makes the streams of a dimension on a copy:
+for each column of a stream, its depth from a chamfer distance to its banks
+(`cut × distance`, at most `max_depth`), its water under the lowest bank
+around (whole blocks, or eighths in `fluid_eighths`), lowered until none
+stands a block over a dry column beside it, its bed's terrain, and the
+marks (`stream_marks`: `BED`, `BANK`) that have `shapes` smooth its bed and
+banks with layers, slabs or stairs whatever the map's switch. The copy
+notes how far each column was lowered (`stream_cut`) and its terrain before
+(`stream_was`), so that blocks of 4 × 4 tiles baked one after the other
+agree where they overlap; a stream reaches at most `REACH` (24) blocks from
+its banks.
+
+- The export (`massif_anvil::export`) bakes the dimension exported on a
+  copy of the world when a profile is live; the map is left as it is.
+- The views draw a tile with `baked_excerpt`: the tile and its eight
+  neighbours copied (`Dimension::excerpt`) and baked. The app keeps the
+  tiles where a stream is painted (`streams_ui::track`, from the tiles made
+  dirty) so that other tiles are not read twice. A stroke marks the tiles
+  within `2 × REACH` of it dirty; a profile changed marks those around the
+  painted tiles.
+- Maps of 1.4 and 1.5 cut their streams into the land and noted the cut on
+  the map's own tiles: `streams::migrate`, when a file is read, adds the cut
+  back to the height, puts back the terrain and takes the stream's water
+  away (a lake's stays), then clears the notes. A stream whose profile was
+  deleted stays cut, as 1.5 left it.

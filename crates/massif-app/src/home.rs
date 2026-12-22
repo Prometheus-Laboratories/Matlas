@@ -51,15 +51,11 @@ pub struct NewMap {
     pub palettes: Vec<BlockPalette>,
     /// It may be wider than 65,536 blocks (Settings ▸ Experimental).
     pub large_maps: bool,
-    preview: Option<(String, TextureHandle)>,
-    /// The preview being drawn on a thread of its own, for these settings.
-    previewing: Option<(String, Receiver<egui::ColorImage>)>,
-    /// The picture of the template, and the one being drawn.
-    template_preview: Option<(Template, TextureHandle)>,
-    drawing: Option<(Template, Receiver<egui::ColorImage>)>,
-    /// How tall the settings were last laid out: the preview beside them is
-    /// as tall.
-    rows: f32,
+    /// Its land picked when it is made, by its seed, among the landforms
+    /// and the templates ([`surprise_pool`]).
+    pub surprise: bool,
+    /// The sentence names the sea level: without it, the land's own (63).
+    pub sea: bool,
 }
 
 impl NewMap {
@@ -77,18 +73,41 @@ impl NewMap {
             registry,
             template: None,
             palettes: vec![BlockPalette::vanilla()],
-            preview: None,
-            previewing: None,
-            template_preview: None,
-            drawing: None,
-            rows: 6.0 * (ROW_H + 14.0) - 14.0,
             large_maps: false,
+            surprise: false,
+            sea: false,
         }
     }
 
     /// The settings as the generator takes them.
+    #[cfg(test)]
     pub fn params(&self) -> GenParams {
+        self.made().0
+    }
+
+    /// The land as the sentence names it.
+    fn land_label(&self) -> String {
+        if self.surprise {
+            return tr!("a surprise").to_owned();
+        }
+        crate::i18n::tr_name(self.template.map_or(self.params.landform.label(), |t| t.label())).to_owned()
+    }
+
+    /// What the map is made with: the settings as the generator takes them,
+    /// and the template its relief is made from, if any; a surprise picked
+    /// by the seed.
+    pub fn made(&self) -> (GenParams, Option<Template>) {
         let mut p = self.params.clone();
+        let mut template = self.template;
+        if self.surprise {
+            let pool = surprise_pool();
+            let k = ((parse_seed(&self.seed) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize % pool.len();
+            match pool[k] {
+                Land::Form(l) => (p.landform, template) = (l, None),
+                Land::Template(t) => template = Some(t),
+                Land::Surprise => {}
+            }
+        }
         p.seed = parse_seed(&self.seed);
         p.tiles_x = (self.width + 127) / 128;
         p.tiles_z = (self.depth + 127) / 128;
@@ -97,13 +116,28 @@ impl NewMap {
         }
         // A template makes the relief on the Terrain side: the map starts
         // flat.
-        if self.template.is_some() {
+        if template.is_some() {
             p.landform = Landform::Flat;
             p.level = None;
             p.flat_height = p.sea_level as f32 + 1.0;
         }
-        p
+        (p, template)
     }
+}
+
+/// A land the sentence offers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Land {
+    Form(Landform),
+    Template(Template),
+    Surprise,
+}
+
+/// The lands Surprise me picks among: every landform but the flat one,
+/// and the templates that make a relief of their own.
+fn surprise_pool() -> Vec<Land> {
+    let forms = Landform::ALL.into_iter().filter(|l| *l != Landform::Flat).map(Land::Form);
+    forms.chain(Template::ALL.into_iter().filter(|t| !t.reads_the_map()).map(Land::Template)).collect()
 }
 
 /// A height map picked to make a map of, and how.
@@ -186,37 +220,6 @@ pub enum HomeAction {
     Team,
 }
 
-/// The background behind the home screen: one frame of it, dithered for
-/// one size and theme, on the graphics card.
-struct Waves {
-    key: WavesKey,
-    /// The frame shown, by its number (seconds × [`backdrop::FPS`]).
-    frame: i64,
-    texture: TextureHandle,
-}
-
-/// What the ridges are drawn for.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct WavesKey {
-    cols: usize,
-    rows: usize,
-    /// Where the words are, in cells.
-    calm: [i32; 4],
-    /// Pixels a cell.
-    pitch: usize,
-    look: LookKey,
-    ridges: backdrop::Ridges,
-}
-
-/// What the ridges' colours are worked out for.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct LookKey {
-    dark: bool,
-    high: bool,
-    accent: Color32,
-    palette: backdrop::RidgesPalette,
-}
-
 /// When maps were last changed, `None` for those that are not there.
 type Ages = Vec<(PathBuf, Option<SystemTime>)>;
 
@@ -226,9 +229,11 @@ pub struct Home {
     pub heightmap: Option<HeightmapPick>,
     /// The name of the map open before, to go back to.
     pub back_to: Option<String>,
-    waves: Option<Waves>,
-    /// The ridges' colours and tables, for the theme they were made for.
-    look: Option<(LookKey, backdrop::Look)>,
+    /// The pond's frames, while it is the background.
+    pond: Option<crate::pond::View>,
+    axolotl: Option<crate::axolotl::View>,
+    /// The river's frames, while it is the background.
+    river: Option<crate::river::View>,
     /// The frame the background stands at while it does not move.
     still_frame: i64,
     /// What is behind it (the settings).
@@ -247,12 +252,16 @@ pub struct Home {
     pub in_frame: bool,
     /// Whether the ridges or the picture behind move (the settings).
     pub animate: bool,
+    /// It goes on moving while another window is in front (the settings).
+    pub animate_unfocused: bool,
     /// A newer version out, by its number: a line above Settings says so.
     pub update: Option<String>,
     logo: Option<TextureHandle>,
     /// How tall what is written in the middle was last laid out: lifted
     /// when it would not fit under the top margin.
     content_height: f32,
+    /// The picture's rect, as last laid out (the veil follows it).
+    art: Rect,
     /// The samples' pictures, and those being drawn.
     sample_pictures: HashMap<Template, TextureHandle>,
     sample_drawing: Option<Receiver<(Template, egui::ColorImage)>>,
@@ -288,8 +297,9 @@ impl Home {
             new_map: NewMap::new(registry),
             heightmap: None,
             back_to: None,
-            waves: None,
-            look: None,
+            pond: None,
+            axolotl: None,
+            river: None,
             still_frame: 0,
             background: backdrop::Background::default(),
             wave_time: None,
@@ -298,9 +308,11 @@ impl Home {
             ages_at: f64::NEG_INFINITY,
             in_frame: cfg!(test),
             animate: true,
+            animate_unfocused: true,
             update: None,
             logo: None,
             content_height: 0.0,
+            art: Rect::NOTHING,
             sample_pictures: HashMap::new(),
             sample_drawing: None,
         }
@@ -325,7 +337,7 @@ impl Home {
         }
 
         crate::startup::frame_step(ui.ctx(), "the home screen: the waves behind it");
-        self.paint_backdrop(ui, main, column_rect(main, self.content_height));
+        self.paint_backdrop(ui, main);
         ui.painter().rect_filled(sidebar, 0, sidebar_fill(&pal));
         ui.painter().vline(sidebar.max.x - 0.5, sidebar.y_range(), Stroke::new(1.0, pal.border));
 
@@ -464,27 +476,29 @@ impl Home {
 
     fn main(&mut self, ui: &mut Ui, area: Rect, action: &mut Option<HomeAction>) {
         let pal = Palette::of(ui);
-        let column = column_rect(area, self.content_height);
+        let column = column_rect(area, self.content_height, self.page == Page::NewMap);
         let width = column.width();
         let mut ui = ui.new_child(UiBuilder::new().id_salt("home column").max_rect(column).layout(egui::Layout::top_down(Align::Center)));
         let ui = &mut ui;
-        if let Some(logo) = &self.logo {
-            ui.image((logo.id(), vec2(64.0, 64.0)));
-        }
-        ui.add_space(14.0);
+        // The veil along the foot of the picture, under the words.
+        self.art = area;
+        ui.painter().add(veil(area, &Ink::of(ui.ctx(), &pal)));
         let (title, subtitle) = match self.page {
-            Page::NewMap => (tr!("What will you build?"), tr!("A new map: its size and its land, then make it.")),
-            Page::FromHeightmap => (tr!("A map from a height map"), tr!("A greyscale picture from Gaea, World Machine or an image editor.")),
+            Page::NewMap => (tr!("What will you build?"), None::<&str>),
+            Page::FromHeightmap => (tr!("A map from a height map"), Some(tr!("A greyscale picture from Gaea, World Machine or an image editor."))),
         };
-        art_label(ui, RichText::new(title).size(28.0).medium().color(pal.text));
-        ui.add_space(2.0);
-        art_label(ui, RichText::new(subtitle).size(13.0).color(art_weak(&pal)));
-        ui.add_space(22.0);
-        // Laid on the ridges themselves; on a background of colours, on a
-        // solid surface of the card's colour, so that it reads over any.
-        let surface = (self.background.style != backdrop::Style::Ridges).then(|| ui.painter().add(egui::Shape::Noop));
-        let laid = ui.allocate_ui_with_layout(vec2(width - 34.0, 0.0), egui::Layout::top_down(Align::Min), |ui| {
-            ui.set_width(width - 34.0);
+        art_label(ui, RichText::new(title).size(TITLE).color(pal.text));
+        if let Some(subtitle) = subtitle {
+            ui.add_space(2.0);
+            art_label(ui, RichText::new(subtitle).size(13.0).color(art_weak(&pal)));
+        }
+        ui.add_space(if subtitle.is_some() { 22.0 } else { 8.0 });
+        // The height map's settings, a picture and fields, on a surface of
+        // the card's colour (the new map's sentence has its words haloed).
+        let surface = (self.page == Page::FromHeightmap).then(|| ui.painter().add(egui::Shape::Noop));
+        let inner = if self.page == Page::NewMap { width } else { width - 34.0 };
+        let laid = ui.allocate_ui_with_layout(vec2(inner, 0.0), egui::Layout::top_down(Align::Min), |ui| {
+            ui.set_width(inner);
             match self.page {
                 Page::NewMap => self.new_map_card(ui, action),
                 Page::FromHeightmap => self.heightmap_card(ui, action),
@@ -513,153 +527,319 @@ impl Home {
         self.content_height = ui.min_rect().height();
     }
 
+    /// The new map, said in a short sentence set large on the picture: "A
+    /// [1024 × 1024] map of [Hills ▾] in [Vanilla ▾]", its values in the
+    /// accent, typed or picked in place. Under it Create map, then a line
+    /// of what it makes whose height, bottom and sea are set in place too.
     fn new_map_card(&mut self, ui: &mut Ui, action: &mut Option<HomeAction>) {
         let pal = Palette::of(ui);
         let nm = &mut self.new_map;
-        name_field(ui, &mut nm.params.name);
-        // The settings on the left; beside them, the preview, as tall as
-        // they are.
-        let side = picture_side(ui.available_width(), nm.rows);
-        let card = ui.available_rect_before_wrap();
-        let left = if side > 0.0 { card.width() - side - GUTTER } else { card.width() };
-        let mut rows: Option<Rect> = None;
-        ui.vertical(|ui| {
-            ui.set_width(left);
-            let third = ((left - 76.0 - 12.0) / 3.0).floor();
-            let mut row = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
-                let r = setting(ui, name, add);
-                rows = Some(rows.map_or(r, |all| all.union(r)));
-            };
-            row(ui, tr!("Size"), &mut |ui| {
-                let sides = if nm.large_maps { LARGE_MAP_SIDES } else { MAP_SIDES };
-                // The larger maps turned off again: back within the limit.
-                (nm.width, nm.depth) = (nm.width.clamp(*sides.start(), *sides.end()), nm.depth.clamp(*sides.start(), *sides.end()));
-                crate::widgets::size_pair(ui, "home size", &mut nm.width, &mut nm.depth, sides, whole_tiles, tr!("whole tiles of 128 blocks"));
-            });
-            if let Some((warning, too_much)) = size_warning(nm.width, nm.depth, crate::report::ram_bytes()) {
-                let ink = if too_much { pal.danger } else { art_weak(&pal) };
-                let g = ui.painter().layout(warning.clone(), FontId::proportional(11.5), ink, left - 76.0);
-                let (rect, response) = ui.allocate_exact_size(vec2(left, g.size().y), Sense::hover());
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &warning));
-                paint_on_art(ui.painter(), pos2(rect.left() + 76.0, rect.top()), g, &pal, too_much.then_some(pal.danger));
-                ui.add_space(8.0);
+        let sides = if nm.large_maps { LARGE_MAP_SIDES } else { MAP_SIDES };
+        // The larger maps turned off again: back within the limit.
+        (nm.width, nm.depth) = (nm.width.clamp(*sides.start(), *sides.end()), nm.depth.clamp(*sides.start(), *sides.end()));
+        let mut chunks = sentence(tr!("A {size} map of {terrain} in {blocks}"));
+        glue_leading_punctuation(&mut chunks);
+        let ids = SentenceIds::new();
+        let land = nm.land_label();
+        let blocks = if nm.params.palette.is_vanilla() { tr!("Vanilla").to_owned() } else { nm.params.palette.name.clone() };
+        // Every value as wide as it is (a name cut short past about five
+        // ems), its gaps a word's space.
+        let (width_text, depth_text) = (nm.width.to_string(), nm.depth.to_string());
+        let measure = |ui: &Ui, s: &str, font: &FontId| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), pal.text).size().x;
+        let room = ui.available_width();
+        // The parts' widths at a scale `k`.
+        let layout = |ui: &Ui, k: f32| {
+            let font = FontId::proportional(SENTENCE * k);
+            let fit = |s: &str| measure(ui, s, &font).min(5.2 * font.size);
+            let side = (measure(ui, &width_text, &font) + 2.0, measure(ui, &depth_text, &font) + 2.0);
+            let widths: Vec<Vec<f32>> = chunks
+                .iter()
+                .map(|c| {
+                    c.iter()
+                        .map(|b| match b {
+                            Bit::Word(w) => measure(ui, w, &font),
+                            Bit::Slot(Slot::Size) => side.0 + side.1 + LINK_W * k,
+                            Bit::Slot(Slot::Terrain) => fit(&land) + CHEVRON_W * k,
+                            Bit::Slot(Slot::Blocks) => fit(&blocks) + CHEVRON_W * k,
+                            Bit::Slot(_) => 0.0,
+                        })
+                        .collect()
+                })
+                .collect();
+            let space = measure(ui, "a b", &font) - measure(ui, "ab", &font);
+            (font, widths, space, side)
+        };
+        // On one line if it fits; else cut before the words that lead to
+        // the blocks ("in"), and smaller if a line is still too long.
+        let line_w = |widths: &[Vec<f32>], space: f32, r: std::ops::Range<usize>| r.clone().map(|c| widths[c].iter().sum::<f32>()).sum::<f32>() + space * r.len().saturating_sub(1) as f32;
+        let (_, widths, space, _) = layout(ui, 1.0);
+        let n = widths.len();
+        let lines: Vec<std::ops::Range<usize>> = if line_w(&widths, space, 0..n) <= room {
+            std::iter::once(0..n).collect()
+        } else {
+            let blocks_at = chunks.iter().position(|c| c.contains(&Bit::Slot(Slot::Blocks))).unwrap_or(n);
+            let cut = if blocks_at > 0 && matches!(chunks[blocks_at - 1].as_slice(), [Bit::Word(_)]) { blocks_at - 1 } else { blocks_at };
+            if cut == 0 || cut >= n { std::iter::once(0..n).collect() } else { vec![0..cut, cut..n] }
+        };
+        // Create map at the end of the line where it fits, else under it.
+        let button = primary_size(ui, tr!("Create map"), "⏎");
+        let gap = 20.0;
+        let inline = lines.len() == 1 && line_w(&widths, space, 0..n) + gap + button.x <= room;
+        let longest = lines.iter().map(|r| line_w(&widths, space, r.clone())).fold(0.0, f32::max);
+        let k = (room / longest).clamp(0.7, 1.0);
+        let (font, widths, space, side) = layout(ui, k);
+        let line_h = (font.size * 1.5).max(button.y + 4.0);
+        let ink = Ink::of(ui.ctx(), &pal);
+        let mut button_at = None;
+        for line in &lines {
+            let (row, _) = ui.allocate_exact_size(vec2(room, line_h), Sense::hover());
+            let words = line_w(&widths, space, line.clone());
+            let mut x = row.center().x - (if inline { words + gap + button.x } else { words }) / 2.0;
+            let mid = row.center().y;
+            if inline {
+                button_at = Some(Rect::from_min_size(pos2(x + words + gap, mid - button.y / 2.0), button));
             }
-            row(ui, tr!("Height"), &mut |ui| limits(ui, &mut nm.params.min_y, &mut nm.params.max_y));
-            row(ui, tr!("Land"), &mut |ui| {
-                let shown = nm.template.map_or(crate::i18n::tr_name(nm.params.landform.label()), |t| crate::i18n::tr_name(t.label()));
-                crate::widgets::combo("home landform").selected_text(shown).width(third * 1.4).height(360.0).show_ui(ui, |ui| {
-                    for l in Landform::ALL {
-                        if ui.selectable_label(nm.template.is_none() && nm.params.landform == l, crate::i18n::tr_name(l.label())).clicked() {
-                            nm.params.landform = l;
-                            nm.template = None;
+            for (c, cw) in chunks[line.clone()].iter().zip(&widths[line.clone()]) {
+                for (bit, w) in c.iter().zip(cw) {
+                    let field = Rect::from_min_size(pos2(x, mid - line_h / 2.0), vec2(*w, line_h));
+                    match bit {
+                        Bit::Word(word) => {
+                            let g = ui.painter().layout_no_wrap(word.clone(), font.clone(), pal.text);
+                            paint_on_art(ui.painter(), pos2(x, mid - g.size().y / 2.0), g, &pal, None);
                         }
-                    }
-                    ui.separator();
-                    ui.label(RichText::new(tr!("From the terrain generator")).size(11.0).color(pal.weak));
-                    for t in Template::ALL.into_iter().filter(|t| !t.reads_the_map()) {
-                        if ui.selectable_label(nm.template == Some(t), crate::i18n::tr_name(t.label())).on_hover_text(crate::i18n::tr_name(t.description())).clicked() {
-                            nm.template = Some(t);
+                        Bit::Slot(Slot::Size) => {
+                            let why = tr!("whole tiles of 128 blocks");
+                            let range = *sides.start() as i64..=*sides.end() as i64;
+                            // The chain between the sides: linked (as at first,
+                            // remembered), typing one sets the other.
+                            let key = egui::Id::unique(("home size", "linked"));
+                            let mut linked = ui.data_mut(|m| *m.get_persisted_mut_or(key, true));
+                            let was = (nm.width, nm.depth);
+                            let mut v = nm.width as i64;
+                            art_number(ui, Rect::from_min_size(field.min, vec2(side.0, line_h)), ids.width, &mut v, range.clone(), 64.0, Some((whole_tiles, why)), &font, pal.accent, &pal, Align2::RIGHT_CENTER);
+                            let w = v as i32;
+                            let chain = Rect::from_center_size(pos2(field.min.x + side.0 + LINK_W * k / 2.0, mid), vec2(LINK_W * k, line_h * 0.7));
+                            let tip = if linked { tr!("Linked: both sides stay equal") } else { tr!("Unlinked: each side set apart") };
+                            let r = ui.interact(chain, egui::Id::unique("home size link"), Sense::click()).on_hover_text(tip);
+                            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, linked, tr!("Link the sides")));
+                            if r.hovered() {
+                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                            }
+                            // A quiet chain: the accent while linked, the
+                            // words' colour apart.
+                            let icon = if linked { Icon::Link } else { Icon::Unlink };
+                            let g = ui.painter().layout_no_wrap(theme::glyph(icon).to_string(), FontId::proportional(font.size * 0.72), pal.text);
+                            let lit = if linked || r.hovered() || r.has_focus() { Some(pal.accent) } else { None };
+                            paint_on_art(ui.painter(), chain.center() - g.size() / 2.0, g, &pal, lit);
+                            if r.clicked() {
+                                linked = !linked;
+                            }
+                            let mut v = nm.depth as i64;
+                            art_number(ui, Rect::from_min_size(pos2(field.min.x + side.0 + LINK_W * k, field.min.y), vec2(side.1, line_h)), ids.depth, &mut v, range, 64.0, Some((whole_tiles, why)), &font, pal.accent, &pal, Align2::LEFT_CENTER);
+                            ui.data_mut(|m| m.insert_persisted(key, linked));
+                            (nm.width, nm.depth) = crate::widgets::link_sides(linked, was, (w, v as i32), r.clicked());
                         }
-                    }
-                });
-                let mut automatic = nm.params.surface.is_none();
-                let reg = &nm.registry;
-                let shown = match nm.params.surface {
-                    None => tr!("Automatic surface").to_owned(),
-                    Some(t) => reg.terrain(t).name.clone(),
-                };
-                let mut chosen = nm.params.surface;
-                crate::widgets::combo("home surface").selected_text(shown).width(third * 1.4).height(320.0).show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(automatic, tr!("Automatic surface"))
-                        .on_hover_text(tr!("Grass, sand, rock and snow by height and slope"))
-                        .clicked()
-                    {
-                        automatic = true;
-                        chosen = None;
-                    }
-                    for (i, t) in reg.terrains.iter().enumerate() {
-                        let id = massif_core::TerrainId(i as u16);
-                        if ui.selectable_label(chosen == Some(id), &t.name).clicked() {
-                            chosen = Some(id);
+                        Bit::Slot(Slot::Terrain) => {
+                            let mut chosen: Option<Land> = None;
+                            art_menu(ui, field, "home landform", &land, &font, pal.accent, &pal, |ui| {
+                                if ui.selectable_label(nm.surprise, theme::with_icon(Icon::Dices, tr!("Surprise me"))).on_hover_text(tr!("One of the lands below, picked by the map's seed")).clicked() {
+                                    chosen = Some(Land::Surprise);
+                                }
+                                ui.separator();
+                                for l in Landform::ALL {
+                                    if ui.selectable_label(!nm.surprise && nm.template.is_none() && nm.params.landform == l, crate::i18n::tr_name(l.label())).clicked() {
+                                        chosen = Some(Land::Form(l));
+                                    }
+                                }
+                                ui.separator();
+                                ui.label(RichText::new(tr!("From the terrain generator")).size(11.0).color(pal.weak));
+                                for t in Template::ALL.into_iter().filter(|t| !t.reads_the_map()) {
+                                    if ui.selectable_label(!nm.surprise && nm.template == Some(t), crate::i18n::tr_name(t.label())).on_hover_text(crate::i18n::tr_name(t.description())).clicked() {
+                                        chosen = Some(Land::Template(t));
+                                    }
+                                }
+                            });
+                            match chosen {
+                                Some(Land::Form(l)) => (nm.params.landform, nm.template, nm.surprise) = (l, None, false),
+                                Some(Land::Template(t)) => (nm.template, nm.surprise) = (Some(t), false),
+                                Some(Land::Surprise) => nm.surprise = true,
+                                None => {}
+                            }
                         }
+                        Bit::Slot(Slot::Blocks) => {
+                            let mut picked = None;
+                            art_menu(ui, field, "home palette", &blocks, &font, pal.accent, &pal, |ui| {
+                                for p in &nm.palettes {
+                                    let name = if p.is_vanilla() { tr!("Vanilla").to_owned() } else { p.name.clone() };
+                                    let on = p.name == nm.params.palette.name || (p.is_vanilla() && nm.params.palette.is_vanilla());
+                                    if ui.selectable_label(on, name).clicked() && *p != nm.params.palette {
+                                        picked = Some(crate::palettes::Picked::Use(p.clone()));
+                                    }
+                                }
+                                ui.separator();
+                                if ui.selectable_label(false, tr!("Edit palettes…")).clicked() {
+                                    picked = Some(crate::palettes::Picked::Edit);
+                                }
+                            });
+                            match picked {
+                                Some(crate::palettes::Picked::Use(p)) => nm.params.palette = p,
+                                Some(crate::palettes::Picked::Edit) => *action = Some(HomeAction::EditPalettes),
+                                None => {}
+                            }
+                        }
+                        Bit::Slot(_) => {}
                     }
-                });
-                nm.params.surface = chosen;
-            });
-            let hilly = nm.params.landform != Landform::Flat && nm.template.is_none();
-            let (bottom, top) = massif_core::generate::build_limits(nm.params.min_y, nm.params.max_y);
-            // Taller worlds take taller mountains.
-            let most = if top > 320 { 1500.0 } else { 400.0 };
-            row(ui, tr!("Relief"), &mut |ui| {
-                ui.add_enabled(hilly, Field::new(&mut nm.params.relief, 0.0..=most).text(tr!("Height")).suffix("%").max_decimals(0).width(third));
-                ui.add_enabled(hilly, Field::new(&mut nm.params.feature_size, 10.0..=1000.0).text(tr!("Features")).suffix("%").max_decimals(0).width(third));
-                let mut level = nm.params.level.unwrap_or(if hilly { nm.params.sea_level as f32 } else { nm.params.flat_height });
-                let free = nm.template.is_none();
-                if ui.add_enabled(free, Field::new(&mut level, (bottom + 1) as f32..=(top - 2) as f32).text(tr!("Ground")).max_decimals(0).width(third)).changed() {
-                    nm.params.level = Some(level);
-                    nm.params.flat_height = level;
+                    x += w;
                 }
-            });
-            row(ui, tr!("Water"), &mut |ui| {
-                ui.add(Field::new(&mut nm.params.sea_level, bottom + 1..=top - 2).text(tr!("Level")).width(third));
-                let lava = nm.params.lava;
-                match button_group(ui, "home fluid", &[tr!("Water"), tr!("Lava")], &[!lava, lava]) {
-                    Some(0) => nm.params.lava = false,
-                    Some(_) => nm.params.lava = true,
-                    None => {}
-                }
-                if !nm.params.lava {
-                    let beaches = nm.params.beaches && nm.params.surface.is_none();
-                    if button_group(ui, "home beaches", &[tr!("Beaches")], &[beaches]).is_some() {
-                        nm.params.beaches = !nm.params.beaches;
-                    }
-                }
-            });
-            row(ui, tr!("Blocks"), &mut |ui| match crate::palettes::choose(ui, "home palette", &nm.palettes, &nm.params.palette, third * 1.4) {
-                Some(crate::palettes::Picked::Use(p)) => nm.params.palette = p,
-                Some(crate::palettes::Picked::Edit) => *action = Some(HomeAction::EditPalettes),
-                None => {}
-            });
-            row(ui, tr!("Seed"), &mut |ui| {
-                let (_, dice) = input_group(ui, "home seed", &mut [Part::Edit(&mut nm.seed, third * 1.4), Part::Button(Icon::Dices, tr!("Another seed"))]);
-                if dice.is_some() {
-                    nm.seed = random_seed().to_string();
-                }
-            });
-        });
-        if let Some(rows) = rows {
-            nm.rows = rows.height();
-            let side = side.min(rows.height());
-            if side > 0.0 {
-                preview(ui, nm, Rect::from_min_size(pos2(card.right() - side, rows.top()), vec2(side, side)), self.in_frame);
+                x += space;
             }
         }
+        if let Some((warning, too_much)) = size_warning(nm.width, nm.depth, crate::report::ram_bytes()) {
+            ui.add_space(4.0);
+            let ink = if too_much { pal.danger } else { art_weak(&pal) };
+            let room = ui.available_width().min(520.0);
+            let mut job = egui::text::LayoutJob::simple(warning.clone(), FontId::proportional(12.0), ink, room);
+            job.halign = Align::Center;
+            let g = ui.painter().layout_job(job);
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &warning));
+            paint_on_art(ui.painter(), pos2(rect.center().x, rect.top()), g, &pal, too_much.then_some(pal.danger));
+        }
+        // Create map, the app's primary button: at the sentence's end, or
+        // under it in a narrow window.
+        let (params, template) = nm.made();
+        let create = match button_at {
+            Some(rect) => primary_in(ui, rect, tr!("Create map"), "⏎"),
+            None => {
+                ui.add_space(10.0);
+                ui.vertical_centered(|ui| primary(ui, tr!("Create map"), "⏎")).inner
+            }
+        }
+        .on_hover_text(tr!("Enter"));
+        let enter = !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if create.clicked() || enter {
+            *action = Some(HomeAction::Create(params.clone(), template));
+        }
+        // What it makes: "384 high from −64 · sea at 63 · Minecraft Java
+        // 1.18+ · about 750 KiB", the first three set in place.
         ui.add_space(4.0);
-        hairline(ui);
-        ui.add_space(10.0);
-        let params = nm.params();
-        ui.horizontal(|ui| {
-            let tiles = params.tiles_x as i64 * params.tiles_z as i64;
-            let minutes = (params.tiles_x.max(params.tiles_z) * 128) as f32 / 4.317 / 60.0;
-            let across = if minutes < 1.0 { tr!("under a minute across").to_owned() } else { tr!("{minutes:.0} min. across on foot", minutes) };
-            let (bottom, top) = massif_core::generate::build_limits(params.min_y, params.max_y);
-            let pack = if (bottom, top) != massif_core::generate::VANILLA_LIMITS { tr!(" (with a data pack)") } else { "" };
-            let game = crate::palettes::game_of(&params.palette);
-            art_label(
-                ui,
-                RichText::new(tr!("{game}  ·  Y {bottom} to {top}{pack}  ·  {across}  ·  about {size}", game, size = crate::panels::human((tiles * 12_000) as u64), bottom, top, pack, across))
-                .size(11.5)
-                .color(art_weak(&pal)),
-            );
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                let create = primary(ui, tr!("Create map"), "⏎").on_hover_text(tr!("Enter"));
-                let enter = !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if create.clicked() || enter {
-                    *action = Some(HomeAction::Create(params.clone(), nm.template));
+        let small = FontId::proportional(SUMMARY);
+        let height = nm.params.max_y - nm.params.min_y;
+        // The small line's values as wide as they are: the line is
+        // centred again as they change.
+        let height_w = measure(ui, &thousands(height), &small) + CHEVRON_W * 0.6;
+        let bottom_w = measure(ui, &nm.params.min_y.to_string(), &small) + 2.0;
+        let (sea_on, sea_off) = (tr!("sea at"), tr!("sea off"));
+        let sea_number_w = measure(ui, &nm.params.sea_level.to_string(), &small) + 2.0;
+        let sea_w = if nm.sea { measure(ui, sea_on, &small) + 4.0 + sea_number_w } else { measure(ui, sea_off, &small) };
+        let limits = sentence(tr!("{height} high from {bottom}"));
+        let tiles = params.tiles_x as i64 * params.tiles_z as i64;
+        let (bottom, top) = massif_core::generate::build_limits(params.min_y, params.max_y);
+        let pack = if (bottom, top) != massif_core::generate::VANILLA_LIMITS { tr!(" (with a data pack)") } else { "" };
+        let game = crate::palettes::game_of(&params.palette);
+        let rest = tr!("{game}{pack}  ·  about {size}", game, pack, size = crate::panels::human((tiles * TILE_BYTES as i64) as u64));
+        let dot = "  ·  ";
+        let space = measure(ui, "a b", &small) - measure(ui, "ab", &small);
+        let limits_w: f32 = limits.iter().flatten().map(|b| match b {
+            Bit::Word(w) => measure(ui, w, &small),
+            Bit::Slot(Slot::Height) => height_w,
+            Bit::Slot(Slot::Bottom) => bottom_w,
+            Bit::Slot(_) => 0.0,
+        }).sum::<f32>() + space * limits.len().saturating_sub(1) as f32;
+        let first_w = limits_w + 2.0 * measure(ui, dot, &small) + sea_w + measure(ui, &rest, &small);
+        // In a narrow window, what the game and the size are on a line of
+        // their own.
+        let one_line = first_w <= room;
+        let set_w = limits_w + measure(ui, dot, &small) + sea_w;
+        let row_h = SUMMARY * 1.6;
+        let (row, _) = ui.allocate_exact_size(vec2(room, row_h), Sense::hover());
+        let mid = row.center().y;
+        let mut x = row.center().x - (if one_line { first_w } else { set_w }) / 2.0;
+        let words = |ui: &Ui, x: &mut f32, text: &str| {
+            let g = ui.painter().layout_no_wrap(text.to_owned(), small.clone(), art_weak(&pal));
+            let w = g.size().x;
+            paint_on_art(ui.painter(), pos2(*x, mid - g.size().y / 2.0), g, &pal, None);
+            *x += w;
+        };
+        for (n, c) in limits.iter().enumerate() {
+            if n > 0 {
+                x += space;
+            }
+            for bit in c {
+                match bit {
+                    Bit::Word(w) => words(ui, &mut x, w),
+                    Bit::Slot(Slot::Height) => {
+                        let field = Rect::from_min_size(pos2(x, mid - row_h / 2.0), vec2(height_w, row_h));
+                        let mut chosen = None;
+                        art_menu(ui, field, "home height", &thousands(height), &small, ink.text, &pal, |ui| {
+                            for h in height_choices(nm.params.min_y) {
+                                let name = if h == 384 && nm.params.min_y == massif_core::generate::VANILLA_LIMITS.0 {
+                                    tr!("{blocks} blocks, as in Minecraft", blocks = thousands(h))
+                                } else if h == massif_core::generate::MAX_LIMITS.1 - nm.params.min_y {
+                                    tr!("{blocks} blocks, the most", blocks = thousands(h))
+                                } else {
+                                    tr!("{blocks} blocks", blocks = thousands(h))
+                                };
+                                if ui.selectable_label(h == height, name).clicked() {
+                                    chosen = Some(h);
+                                }
+                            }
+                        });
+                        if let Some(h) = chosen {
+                            let min_y = nm.params.min_y;
+                            set_height(&mut nm.params, min_y, h);
+                        }
+                        x += height_w;
+                    }
+                    Bit::Slot(Slot::Bottom) => {
+                        let field = Rect::from_min_size(pos2(x, mid - row_h / 2.0), vec2(bottom_w, row_h));
+                        let mut v = nm.params.min_y as i64;
+                        let range = massif_core::generate::MAX_LIMITS.0 as i64..=massif_core::generate::VANILLA_LIMITS.0 as i64;
+                        if art_number(ui, field, ids.bottom, &mut v, range, 16.0, Some((|v| (v as f64 / 16.0).round() as i32 * 16, tr!("whole sections of 16 blocks"))), &small, ink.text, &pal, Align2::LEFT_CENTER) {
+                            set_height(&mut nm.params, v as i32, height);
+                        }
+                        x += bottom_w;
+                    }
+                    Bit::Slot(_) => {}
                 }
-            });
-        });
+            }
+        }
+        words(ui, &mut x, dot);
+        // The sea: "sea off" until asked for, then "sea at [63]"; its words
+        // turn it on and off.
+        let sea_x = x;
+        let label = if nm.sea { sea_on } else { sea_off };
+        let g = ui.painter().layout_no_wrap(label.to_owned(), small.clone(), pal.text);
+        let hit = Rect::from_min_size(pos2(x, mid - row_h / 2.0), vec2(g.size().x, row_h));
+        let tip = if nm.sea { tr!("Let the land pick its sea level") } else { tr!("Choose the level of the sea") };
+        let r = ui.interact(hit, egui::Id::unique("home sea toggle"), Sense::click()).on_hover_text(tip);
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, nm.sea, tr!("Sea level")));
+        if r.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let lit = r.hovered() || r.has_focus();
+        paint_on_art(ui.painter(), pos2(x, mid - g.size().y / 2.0), g, &pal, Some(if nm.sea { art_weak(&pal) } else { ink.text }));
+        underline(ui, hit, &pal, lit, !nm.sea);
+        if nm.sea {
+            let number = Rect::from_min_size(pos2(hit.right() + 4.0, mid - row_h / 2.0), vec2(sea_number_w, row_h));
+            let (bottom, top) = massif_core::generate::build_limits(nm.params.min_y, nm.params.max_y);
+            let mut v = nm.params.sea_level as i64;
+            art_number(ui, number, ids.sea, &mut v, (bottom + 1) as i64..=(top - 2) as i64, 1.0, None, &small, ink.text, &pal, Align2::LEFT_CENTER);
+            nm.params.sea_level = v as i32;
+        }
+        if r.clicked() {
+            nm.sea = !nm.sea;
+            if !nm.sea {
+                nm.params.sea_level = GenParams::default().sea_level;
+            }
+        }
+        x = sea_x + sea_w;
+        if one_line {
+            words(ui, &mut x, dot);
+            words(ui, &mut x, &rest);
+        } else {
+            ui.vertical_centered(|ui| art_label(ui, RichText::new(rest).size(SUMMARY).color(art_weak(&pal))));
+        }
     }
 
     fn heightmap_card(&mut self, ui: &mut Ui, action: &mut Option<HomeAction>) {
@@ -764,86 +944,54 @@ impl Home {
     // ----------------------------------------------------------- backdrop --
 
     /// The background behind `rect`, on the page's colour, in the style of
-    /// the settings (see [`backdrop`]), its light held where the settings are
-    /// written (`calm`, the words' column; the smooth styles only as far down
-    /// as the words go). Drawn again for each frame of [`backdrop::FPS`]
-    /// while it moves: with the setting on, Reduce motion off and the window
-    /// in front; still otherwise, at its first frame or where it stopped.
-    fn paint_backdrop(&mut self, ui: &Ui, rect: Rect, calm: Rect) {
+    /// the settings (see [`backdrop`]), with nothing between it and the
+    /// words: each style is light under the light theme's words and dark
+    /// under the dark theme's. Drawn again for each frame of the style's
+    /// frames a second while it moves: with the setting on, Reduce motion
+    /// off and the window in front; still otherwise, at its first frame or
+    /// where it stopped.
+    fn paint_backdrop(&mut self, ui: &Ui, rect: Rect) {
         let pal = Palette::of(ui);
+        let b = self.background;
+        let ink = Ink::over(&b, &pal);
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("home ink"), ink));
+        if b.style == backdrop::Style::Solid {
+            (self.pond, self.river, self.axolotl) = (None, None, None);
+            ui.painter().rect_filled(rect, 0, b.solid.colour(&pal));
+            return;
+        }
         ui.painter().rect_filled(rect, 0, backdrop_fill(&pal));
-        let (now, focused) = ui.input(|i| (i.time, i.viewport().focused.unwrap_or(true)));
-        let moving = self.animate && !theme::reduce_motion(ui.ctx()) && self.wave_time.is_none();
-        let frame = match self.wave_time {
-            Some(t) => (t * backdrop::FPS) as i64,
-            // Where it stopped while the window was behind another.
-            None if moving && !focused => self.waves.as_ref().map_or(self.still_frame, |w| w.frame),
-            None if moving => (now * backdrop::FPS) as i64,
-            None => self.still_frame,
+        let (now, focused, hidden) = ui.input(|i| {
+            let v = i.viewport();
+            (i.time, v.focused.unwrap_or(true), v.minimized.unwrap_or(false) || v.occluded.unwrap_or(false))
+        });
+        let fps = b.style.fps();
+        let window = Window { focused, hidden };
+        let rate = backdrop_rate(self.animate, self.animate_unfocused, theme::reduce_motion(ui.ctx()), self.wave_time.is_some(), window, fps);
+        let frame = match (self.wave_time, rate) {
+            (Some(t), _) => (t * fps) as i64,
+            (None, Some(_)) => (now * fps) as i64,
+            // Where it stopped.
+            (None, None) => self.still_frame,
         };
-        if moving && focused {
+        if rate.is_some() {
             self.still_frame = frame;
         }
-        let b = self.background;
-        if b.style == backdrop::Style::Ridges {
-            self.paint_ridges(ui, rect, calm, frame);
+        if b.style == backdrop::Style::Pond {
+            (self.river, self.axolotl) = (None, None);
+            crate::pond::paint(ui, rect, backdrop_fill(&pal), frame, self.pond.get_or_insert_with(Default::default));
+        } else if b.style == backdrop::Style::Axolotl {
+            (self.pond, self.river) = (None, None);
+            crate::axolotl::paint(ui, rect, backdrop_fill(&pal), frame, self.axolotl.get_or_insert_with(Default::default));
         } else {
-            self.waves = None;
-            let column = Rect::from_min_max(calm.min, pos2(calm.max.x, (calm.min.y + self.content_height + 12.0).min(calm.max.y)));
-            let guard = backdrop::Guard::new(&pal, backdrop_fill(&pal), art_weak(&pal), Some(column), rect);
-            let t = (frame as f64 / backdrop::FPS) as f32;
-            if let Some(meshes) = backdrop::meshes(&b, &pal, backdrop_fill(&pal), &guard, rect, t) {
-                let painter = ui.painter_at(rect);
-                for mesh in meshes {
-                    painter.add(egui::Shape::mesh(mesh));
-                }
-            }
+            (self.pond, self.axolotl) = (None, None);
+            crate::river::paint(ui, rect, backdrop_fill(&pal), frame, self.river.get_or_insert_with(Default::default));
         }
-        // The next frame, only while it moves and the window is in front:
-        // coming back to it asks for a frame of its own.
-        if moving && focused {
-            let next = (frame + 1) as f64 / backdrop::FPS - now;
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(next.clamp(0.005, 1.0 / backdrop::FPS)));
-        }
-    }
-
-    /// The ridges behind `rect`, frame `frame`: dithered on the processor
-    /// into a texture of a cell every two points (see [`backdrop::frame`]),
-    /// drawn again only when the frame or what it is drawn for changes.
-    fn paint_ridges(&mut self, ui: &Ui, rect: Rect, calm: Rect, frame: i64) {
-        let pal = Palette::of(ui);
-        let ppp = ui.ctx().pixels_per_point();
-        let pitch = ((2.0 * ppp).round() as usize).max(3);
-        let cell = pitch as f32 / ppp;
-        let cols = ((rect.width() / cell).ceil() as usize).max(1);
-        let rows = ((rect.height() / cell).ceil() as usize).max(1);
-        // Anchored to the bottom left, as the land is.
-        let shown = Rect::from_min_size(pos2(rect.left(), rect.bottom() - rows as f32 * cell), vec2(cols as f32, rows as f32) * cell);
-        let in_cells = |p: egui::Pos2| [((p.x - shown.left()) / cell) as i32, ((p.y - shown.top()) / cell) as i32];
-        let ([x0, y0], [x1, y1]) = (in_cells(calm.min), in_cells(calm.max));
-        let calm = [x0, y0, x1, y1].map(|v| v.div_euclid(8) * 8);
-        let ridges = self.background.ridges;
-        let look_key = LookKey { dark: pal.dark, high: pal.high, accent: pal.accent, palette: ridges.palette };
-        let key = WavesKey { cols, rows, calm, pitch, look: look_key, ridges };
-        if self.waves.as_ref().is_none_or(|w| w.key != key || w.frame != frame) {
-            if self.look.as_ref().is_none_or(|(k, _)| *k != look_key) {
-                self.look = Some((look_key, backdrop::Look::new(&pal, backdrop_fill(&pal), art_weak(&pal), ridges.palette)));
-            }
-            let Some((_, look)) = &self.look else { return };
-            let image = backdrop::frame(look, &ridges, cols, rows, Some(calm), frame as f64 / backdrop::FPS);
-            match &mut self.waves {
-                Some(w) => {
-                    w.texture.set(image, egui::TextureOptions::NEAREST);
-                    (w.key, w.frame) = (key, frame);
-                }
-                None => {
-                    let texture = ui.ctx().load_texture("home background", image, egui::TextureOptions::NEAREST);
-                    self.waves = Some(Waves { key, frame, texture });
-                }
-            }
-        }
-        if let Some(w) = &self.waves {
-            ui.painter_at(rect).image(w.texture.id(), shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        // The next frame, only while it moves: coming back to the window
+        // asks for a frame of its own.
+        if let Some(rate) = rate {
+            let next = ((now * rate).floor() + 1.0) / rate - now;
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(next.clamp(0.005, 1.0 / rate)));
         }
     }
 
@@ -887,11 +1035,16 @@ impl Home {
     }
 }
 
-/// Where what is written in the middle of `area` goes: `content` tall (as
-/// last laid out), lifted when it would not fit under the top margin.
-fn column_rect(area: Rect, content: f32) -> Rect {
-    let width = (area.width() - 96.0).clamp(420.0, 780.0);
+/// Where what is written in `area` goes: `content` tall (as last laid
+/// out). A new map's prompt sits low, near the window's foot, wide enough
+/// for its bar, the background open above it; the height map's settings
+/// high in the middle, lifted when they would not fit under the top margin.
+fn column_rect(area: Rect, content: f32, low: bool) -> Rect {
+    let width = if low { (area.width() - 48.0).clamp(420.0, 1240.0) } else { (area.width() - 96.0).clamp(420.0, 780.0) };
     let mut top = (area.height() * 0.12).max(44.0);
+    if low && content > 0.0 {
+        top = area.height() - (area.height() * 0.08).max(32.0) - content;
+    }
     if content > 0.0 {
         top = top.min(area.height() - 16.0 - content).max(16.0);
     }
@@ -904,22 +1057,100 @@ pub(crate) fn art_weak(pal: &Palette) -> Color32 {
     if pal.high { pal.weak } else { theme::mix(pal.weak, pal.text, 0.4) }
 }
 
-/// `galley` at `at`, written straight over the waves: a halo of the page's
-/// colour around its letters, so that it reads over any part of them
-/// — in `ink`, or in its own colours.
-fn paint_on_art(painter: &egui::Painter, at: egui::Pos2, galley: Arc<egui::Galley>, pal: &Palette, ink: Option<Color32>) {
-    let halo = backdrop_fill(pal);
-    let rings: [(f32, f32); 2] = if pal.high { [(2.2, 0.55), (1.2, 0.95)] } else { [(2.0, 0.16), (1.1, 0.5)] };
-    for (r, alpha) in rings {
-        for k in 0..12 {
-            let a = k as f32 * std::f32::consts::TAU / 12.0;
-            painter.galley_with_override_text_color(at + vec2(a.cos(), a.sin()) * r, galley.clone(), halo.gamma_multiply(alpha));
+/// The ink of words written straight over the background: their colour,
+/// their muted colour, and the veil laid softly behind the block of words
+/// (see [`paint_veil`]) that keeps them apart from the picture, how much
+/// of it. Worked out for each background and theme as it is drawn (see
+/// [`Home::paint_backdrop`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Ink {
+    pub text: Color32,
+    pub weak: Color32,
+    veil: Color32,
+    strength: f32,
+}
+
+impl Ink {
+    /// The ink over `background` on the theme of `pal`: deep teal words on
+    /// a pale veil over the light theme's pond; white words on a dark one
+    /// over the forest by day; the theme's words on a veil of the page's
+    /// colour over the rest, none on a plain colour.
+    pub(crate) fn over(background: &backdrop::Background, pal: &Palette) -> Self {
+        if pal.high {
+            return Self { text: pal.text, weak: art_weak(pal), veil: backdrop_fill(pal), strength: 0.85 };
+        }
+        match background.style {
+            backdrop::Style::Pond if !pal.dark => Self { text: Color32::from_rgb(6, 30, 36), weak: Color32::from_rgb(8, 36, 42), veil: Color32::from_rgb(226, 242, 238), strength: 0.52 },
+            backdrop::Style::Axolotl if !pal.dark => Self { text: Color32::from_rgb(8, 34, 44), weak: Color32::from_rgb(10, 40, 50), veil: Color32::from_rgb(232, 248, 246), strength: 0.52 },
+            backdrop::Style::River if !pal.dark => Self { text: Color32::from_rgb(255, 255, 255), weak: Color32::from_rgb(240, 244, 236), veil: Color32::from_rgb(8, 20, 16), strength: 0.7 },
+            backdrop::Style::Solid => Self { text: pal.text, weak: art_weak(pal), veil: background.solid.colour(pal), strength: 0.0 },
+            _ => Self { text: pal.text, weak: art_weak(pal), veil: backdrop_fill(pal), strength: 0.3 },
         }
     }
-    match ink {
-        Some(ink) => painter.galley_with_override_text_color(at, galley, ink),
-        None => painter.galley(at, galley, pal.text),
+
+    /// The ink set for this frame, or the page's.
+    fn of(ctx: &egui::Context, pal: &Palette) -> Self {
+        ctx.data(|d| d.get_temp(egui::Id::unique("home ink"))).unwrap_or(Self { text: pal.text, weak: art_weak(pal), veil: backdrop_fill(pal), strength: 0.0 })
     }
+
+    /// `c`, a colour of the theme's words, in this ink.
+    fn map(&self, c: Color32, pal: &Palette) -> Color32 {
+        if c == pal.text {
+            self.text
+        } else if c == art_weak(pal) || c == theme::mix(art_weak(pal), pal.text, 0.3) {
+            self.weak
+        } else {
+            c
+        }
+    }
+}
+
+/// `galley` at `at`, written straight over the background in the ink of
+/// [`Ink`] (in `ink`, or in its own colour), a faint soft shadow under it.
+fn paint_on_art(painter: &egui::Painter, at: egui::Pos2, galley: Arc<egui::Galley>, pal: &Palette, ink: Option<Color32>) {
+    let art = Ink::of(painter.ctx(), pal);
+    let own = galley.job.sections.first().map_or(pal.text, |s| s.format.color);
+    let colour = art.map(ink.unwrap_or(own), pal);
+    if art.strength > 0.0 {
+        painter.galley_with_override_text_color(at + vec2(0.0, 1.0), galley.clone(), art.veil.gamma_multiply(0.55));
+    }
+    painter.galley_with_override_text_color(at, galley, colour);
+}
+
+/// Where the veil starts, from the top of the picture: transparent above.
+const VEIL_FROM: f32 = 0.47;
+
+/// How much of the ink's veil lies at height `y` of the picture `art`:
+/// none down to [`VEIL_FROM`] of its height, then easing in to all of it
+/// at its foot.
+fn veil_alpha(art: Rect, y: f32, ink: &Ink) -> f32 {
+    let top = art.top() + art.height() * VEIL_FROM;
+    let t = ((y - top) / (art.bottom() - top)).clamp(0.0, 1.0);
+    ink.strength * t * t * (3.0 - 2.0 * t)
+}
+
+/// The veil along the foot of the picture `art`, across its whole width:
+/// the ink's veil, from nothing at [`VEIL_FROM`] of its height to its
+/// strongest at the bottom, in fine steps that show no band.
+fn veil(art: Rect, ink: &Ink) -> egui::Shape {
+    if ink.strength <= 0.0 {
+        return egui::Shape::Noop;
+    }
+    let steps = 48;
+    let top = art.top() + art.height() * VEIL_FROM;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=steps {
+        let y = top + (art.bottom() - top) * i as f32 / steps as f32;
+        let c = ink.veil.gamma_multiply(veil_alpha(art, y, ink));
+        mesh.colored_vertex(pos2(art.left(), y), c);
+        mesh.colored_vertex(pos2(art.right(), y), c);
+        if i > 0 {
+            let k = 2 * i as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    egui::Shape::mesh(mesh)
 }
 
 /// Words written straight over the waves (see [`paint_on_art`]).
@@ -1288,13 +1519,25 @@ fn limits(ui: &mut Ui, min_y: &mut i32, max_y: &mut i32) {
 
 /// The main button: filled with the accent colour, its key after it.
 fn primary(ui: &mut Ui, text: &str, key: &str) -> Response {
+    let (rect, _) = ui.allocate_exact_size(primary_size(ui, text, key), Sense::hover());
+    primary_in(ui, rect, text, key)
+}
+
+/// The size of [`primary`]'s button.
+fn primary_size(ui: &Ui, text: &str, key: &str) -> egui::Vec2 {
+    let w = |s: &str, size: f32| ui.painter().layout_no_wrap(s.to_owned(), FontId::proportional(size), Color32::WHITE).size().x;
+    vec2(w(text, 13.5) + w(key, 12.0) + 42.0, 34.0)
+}
+
+/// [`primary`]'s button in `rect`.
+fn primary_in(ui: &mut Ui, rect: Rect, text: &str, key: &str) -> Response {
     let accent = theme::accent();
     // Dark ink on light accents, white on dark ones.
     let light = 0.2126 * accent.r() as f32 + 0.7152 * accent.g() as f32 + 0.0722 * accent.b() as f32 > 150.0;
     let ink = if light { Color32::from_rgb(18, 14, 10) } else { Color32::WHITE };
     let label = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(13.5), ink);
     let hint = ui.painter().layout_no_wrap(key.to_owned(), FontId::proportional(12.0), ink.gamma_multiply(0.6));
-    let (rect, response) = ui.allocate_exact_size(vec2(label.size().x + hint.size().x + 42.0, 34.0), Sense::click());
+    let response = ui.interact(rect, egui::Id::unique(("home primary", text)), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let fill = if response.hovered() { theme::mix(accent, Color32::WHITE, 0.12) } else { accent };
     ui.painter().rect_filled(rect, theme::PILL, fill);
@@ -1393,164 +1636,185 @@ fn dashed_rect(painter: &egui::Painter, rect: Rect, color: Color32) {
     painter.add(egui::Shape::dashed_line(&points, Stroke::new(1.3, color), 6.0, 5.0));
 }
 
-/// The preview of a new map in `rect`: its colours and relief from above,
-/// the whole map (not square ones keep their proportions), a cross at its
-/// centre. Drawn on a thread of its own (in the frame when `in_frame`): the
-/// one before stays until it comes.
-fn preview(ui: &mut Ui, nm: &mut NewMap, rect: Rect, in_frame: bool) {
-    if let Some(t) = nm.template {
-        template_preview(ui, nm, t, rect);
-        return;
-    }
-    let params = nm.params();
-    let key = format!("{params:?}");
-    if let Some((drawn, rx)) = &nm.previewing {
-        match rx.try_recv() {
-            Ok(image) => {
-                let texture = ui.ctx().load_texture("new map preview", image, egui::TextureOptions::LINEAR);
-                nm.preview = Some((drawn.clone(), texture));
-                nm.previewing = None;
-            }
-            Err(TryRecvError::Disconnected) => nm.previewing = None,
-            Err(TryRecvError::Empty) => {}
+// ----------------------------------------------------------- sentence --
+
+/// The size of the new map's sentence, of the line under it, the room of
+/// the chain between the sides and of a menu's chevron (at full size).
+const SENTENCE: f32 = 24.0;
+/// The home screen's title, a little larger than the sentence.
+const TITLE: f32 = 27.0;
+const SUMMARY: f32 = 12.5;
+const LINK_W: f32 = 32.0;
+const CHEVRON_W: f32 = 20.0;
+
+/// A field of the sentence.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Slot {
+    Size,
+    Height,
+    Bottom,
+    Terrain,
+    Blocks,
+}
+
+/// A word of the sentence, or one of its fields.
+#[derive(Debug, Clone, PartialEq)]
+enum Bit {
+    Word(String),
+    Slot(Slot),
+}
+
+/// The fields' ids, kept in memory while a number is typed.
+struct SentenceIds {
+    width: egui::Id,
+    depth: egui::Id,
+    bottom: egui::Id,
+    sea: egui::Id,
+}
+
+impl SentenceIds {
+    fn new() -> Self {
+        Self {
+            width: egui::Id::unique("home size width"),
+            depth: egui::Id::unique("home size depth"),
+            bottom: egui::Id::unique("home bottom"),
+            sea: egui::Id::unique("home sea level"),
         }
     }
-    // One at a time: while a setting is dragged, the next is drawn for it
-    // once the one on its way is done.
-    if nm.preview.as_ref().is_none_or(|(k, _)| *k != key) && nm.previewing.is_none() {
-        if in_frame {
-            let image = preview_image(&params, &nm.registry, 200);
-            nm.preview = Some((key, ui.ctx().load_texture("new map preview", image, egui::TextureOptions::LINEAR)));
+}
+
+/// A sentence of the language shown, `{name}` where a field goes, in
+/// chunks that a line does not break inside: its words, a field with the
+/// punctuation written against it ("{bottom},").
+fn sentence(text: &str) -> Vec<Vec<Bit>> {
+    text.split_whitespace()
+        .map(|word| {
+            let mut bits = Vec::new();
+            let mut rest = word;
+            while let Some(open) = rest.find('{') {
+                let Some(close) = rest[open..].find('}').map(|c| open + c) else { break };
+                if open > 0 {
+                    bits.push(Bit::Word(rest[..open].to_owned()));
+                }
+                let slot = match &rest[open + 1..close] {
+                    "size" => Some(Slot::Size),
+                    "height" => Some(Slot::Height),
+                    "bottom" => Some(Slot::Bottom),
+                    "terrain" => Some(Slot::Terrain),
+                    "blocks" => Some(Slot::Blocks),
+                    _ => None,
+                };
+                match slot {
+                    Some(s) => bits.push(Bit::Slot(s)),
+                    None => bits.push(Bit::Word(rest[open..=close].to_owned())),
+                }
+                rest = &rest[close + 1..];
+            }
+            if !rest.is_empty() {
+                bits.push(Bit::Word(rest.to_owned()));
+            }
+            bits
+        })
+        .collect()
+}
+
+/// A chunk that starts on a comma, a full stop, a colon or a semicolon
+/// written against the chunk before it, as a clause added after a field.
+fn glue_leading_punctuation(chunks: &mut Vec<Vec<Bit>>) {
+    let mut k = 1;
+    while k < chunks.len() {
+        if let Some(Bit::Word(w)) = chunks[k].first()
+            && w.starts_with([',', '.', ';', ':'])
+        {
+            let chunk = chunks.remove(k);
+            chunks[k - 1].extend(chunk);
         } else {
-            let (tx, rx) = channel();
-            let reg = nm.registry.clone();
-            let ctx = ui.ctx().clone();
-            let spawned = std::thread::Builder::new().name("massif home preview".into()).spawn(move || {
-                let _ = tx.send(crate::jobs::in_loading_pool(|| preview_image(&params, &reg, 200)));
-                ctx.request_repaint();
-            });
-            if spawned.is_ok() {
-                nm.previewing = Some((key, rx));
-            }
+            k += 1;
         }
     }
-    match &nm.preview {
-        Some((_, texture)) => {
-            let (w, d) = (nm.width as f32, nm.depth as f32);
-            let k = rect.width() / w.max(d);
-            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(w / w.max(d), d / w.max(d)));
-            picture_tile(ui, rect, texture.id(), vec2(w * k, d * k), uv);
-        }
-        None => {
-            let pal = Palette::of(ui);
-            ui.painter().rect(rect, theme::CARD_RADIUS, pal.well(), Stroke::new(1.0, pal.border), StrokeKind::Inside);
-            crate::loader::paint(ui, Rect::from_center_size(rect.center(), vec2(24.0, 24.0)), crate::loader::pattern(ui.ctx()));
-        }
-    }
-    // The centre: a cross, outlined to show on snow as on water.
-    let c = rect.center();
-    for (width, color) in [(3.0, Color32::from_black_alpha(70)), (1.2, Color32::WHITE)] {
-        ui.painter().line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], Stroke::new(width, color));
-        ui.painter().line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], Stroke::new(width, color));
-    }
-    ui.interact(rect, egui::Id::unique("home map preview"), Sense::hover()).on_hover_text(tr!("The whole map, seen from above. The cross marks its centre."));
 }
 
-/// The picture of what a template makes, drawn on another thread, in
-/// `rect`.
-fn template_preview(ui: &mut Ui, nm: &mut NewMap, t: Template, rect: Rect) {
-    let pal = Palette::of(ui);
-    if let Some((drawn, rx)) = &nm.drawing {
-        match rx.try_recv() {
-            Ok(image) => {
-                let texture = ui.ctx().load_texture("template preview", image, egui::TextureOptions::LINEAR);
-                nm.template_preview = Some((*drawn, texture));
-                nm.drawing = None;
-            }
-            Err(TryRecvError::Disconnected) => nm.drawing = None,
-            Err(TryRecvError::Empty) => {}
-        }
-    }
-    let shown = nm.template_preview.as_ref().filter(|p| p.0 == t).map(|p| p.1.id());
-    if shown.is_none() && nm.drawing.as_ref().is_none_or(|d| d.0 != t) {
-        let (tx, rx) = channel();
-        let reg = nm.registry.clone();
-        let sea = nm.params.sea_level as f32;
-        let side = nm.width.max(nm.depth) as f64;
-        let ctx = ui.ctx().clone();
-        let spawned = std::thread::Builder::new().name("massif home template".into()).spawn(move || {
-            let extent = massif_core::graph::Extent {
-                x0: -side / 2.0,
-                z0: -side / 2.0,
-                size: side,
-                n: 160,
-            };
-            if let Some(image) = crate::jobs::in_loading_pool(|| crate::graph_kit::template_picture(t, &reg, sea, &extent, None)) {
-                let _ = tx.send(image);
-                ctx.request_repaint();
-            }
-        });
-        if spawned.is_ok() {
-            nm.drawing = Some((t, rx));
-        }
-    }
-    match shown {
-        Some(id) => picture_tile(ui, rect, id, rect.size(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))),
-        None => {
-            ui.painter().rect(rect, theme::CARD_RADIUS, pal.well(), Stroke::new(1.0, pal.border), StrokeKind::Inside);
-            crate::loader::paint(ui, Rect::from_center_size(rect.center(), vec2(24.0, 24.0)), crate::loader::pattern(ui.ctx()));
-        }
-    }
-    ui.interact(rect, egui::Id::unique("home template preview"), Sense::hover()).on_hover_text(tr!("What the template's nodes make: the map is made on the Terrain side, from them."));
+/// The heights a world may have from `min_y`: the least (its top at
+/// Minecraft's own, 320), 384, 512, 1,024 and 2,048 blocks where they fit,
+/// and the most (its top at 2,032).
+fn height_choices(min_y: i32) -> Vec<i32> {
+    let (least, most) = (massif_core::generate::VANILLA_LIMITS.1 - min_y, massif_core::generate::MAX_LIMITS.1 - min_y);
+    let mut all: Vec<i32> = std::iter::once(least).chain([384, 512, 1024, 2048].into_iter().filter(|h| *h > least && *h < most)).chain(std::iter::once(most)).collect();
+    all.dedup();
+    all
 }
 
-/// What a new map will look like from above: terrain colours, water and
-/// hill shading, over the whole map.
-pub fn preview_image(params: &GenParams, reg: &massif_core::Registry, n: usize) -> egui::ColorImage {
-    // The terrains made of the blocks chosen, in their colours.
-    let mut made_of = None;
-    if !params.palette.is_vanilla() {
-        let mut r = reg.clone();
-        massif_core::materials::apply(&mut r, &params.palette);
-        made_of = Some(r);
-    }
-    let reg = made_of.as_ref().unwrap_or(reg);
-    let p = massif_core::generate::preview(params, reg, n);
-    let sea = params.sea_level as f32;
-    let fluid = if params.lava { [238.0, 112.0, 22.0] } else { [48.0, 96.0, 200.0] };
-    let s = p.spacing as f32;
-    let mut pixels = Vec::with_capacity(n * n);
-    for z in 0..n {
-        for x in 0..n {
-            let at = |x: usize, z: usize| p.heights[z.min(n - 1) * n + x.min(n - 1)];
-            let h = at(x, z);
-            let (top, _) = crate::panels::terrain_colors(reg, p.terrains[z * n + x].0);
-            let mut c = [top.r() as f32, top.g() as f32, top.b() as f32];
-            // Lit from the north-west.
-            let dx = (at(x + 1, z) - at(x.saturating_sub(1), z)) / (2.0 * s);
-            let dz = (at(x, z + 1) - at(x, z.saturating_sub(1))) / (2.0 * s);
-            let shade = (1.0 - (dx + dz) * 1.6).clamp(0.45, 1.35);
-            for v in &mut c {
-                *v *= shade;
-            }
-            if h < sea && params.lava {
-                // Lava hides what lies under it: bright, a darker crust
-                // along its shores.
-                let crust = (1.0 - (sea - h) / 2.5).clamp(0.0, 1.0);
-                let dark = [150.0, 42.0, 12.0];
-                for i in 0..3 {
-                    c[i] = fluid[i] + (dark[i] - fluid[i]) * 0.65 * crust;
-                }
-            } else if h < sea {
-                let t = 0.55 + 0.4 * ((sea - h) / 20.0).min(1.0);
-                for i in 0..3 {
-                    c[i] = c[i] * (1.0 - t) + fluid[i] * t;
-                }
-            }
-            pixels.push(Color32::from_rgb(c[0].clamp(0.0, 255.0) as u8, c[1].clamp(0.0, 255.0) as u8, c[2].clamp(0.0, 255.0) as u8));
+/// The build limits of `p` from `min_y`, `height` tall where they may be.
+fn set_height(p: &mut GenParams, min_y: i32, height: i32) {
+    let top = (min_y + height).clamp(massif_core::generate::VANILLA_LIMITS.1, massif_core::generate::MAX_LIMITS.1);
+    (p.min_y, p.max_y) = massif_core::generate::build_limits(min_y, top);
+}
+
+/// The thin accent line under a value of the sentence, across its whole
+/// field: brighter pointed at, dotted where it is a word to click.
+fn underline(ui: &Ui, field: Rect, pal: &Palette, lit: bool, dotted: bool) {
+    let y = (field.center().y + field.height() * 0.3).round() + 0.5;
+    let colour = if lit { pal.accent } else { pal.accent.gamma_multiply(0.75) };
+    let stroke = Stroke::new(if lit { 1.5 } else { 1.0 }, colour);
+    if dotted {
+        let mut x = field.left();
+        while x < field.right() {
+            ui.painter().hline(x..=(x + 2.0).min(field.right()), y, stroke);
+            x += 4.0;
         }
+    } else {
+        ui.painter().hline(field.left()..=field.right(), y, stroke);
     }
-    egui::ColorImage::new([n, n], pixels)
+}
+
+/// A number of the sentence in `field`, typed or dragged in place (see
+/// [`crate::widgets::number_in`]): written on the picture in `ink`, a soft
+/// surface under it only while typed.
+#[allow(clippy::too_many_arguments)]
+fn art_number(ui: &mut Ui, field: Rect, id: egui::Id, value: &mut i64, range: std::ops::RangeInclusive<i64>, speed: f64, snap: Option<crate::widgets::Snap<'_>>, font: &FontId, ink: Color32, pal: &Palette, align: Align2) -> bool {
+    let typing = ui.data(|d| d.get_temp::<String>(id).is_some());
+    if typing {
+        let fill = if pal.dark { theme::mix(pal.panel, Color32::WHITE, 0.04) } else { pal.panel };
+        ui.painter().rect_filled(field.shrink2(vec2(-6.0, field.height() * 0.12)), theme::MIN_RADIUS, fill);
+    }
+    let changed = crate::widgets::number_in_ink(ui, field, id, value, range, speed, snap, align, font.clone(), Some(Color32::TRANSPARENT));
+    if !ui.data(|d| d.get_temp::<String>(id).is_some()) {
+        let lit = ui.rect_contains_pointer(field);
+        let g = ui.painter().layout_no_wrap(value.to_string(), font.clone(), ink);
+        let text = align.align_size_within_rect(g.size(), field);
+        paint_on_art(ui.painter(), text.min, g, pal, Some(ink));
+        underline(ui, Rect::from_min_max(pos2(text.left() - 1.0, field.top()), pos2(text.right() + 1.0, field.bottom())), pal, lit, false);
+    }
+    changed
+}
+
+/// A value of the sentence in `field` that opens a menu: written on the
+/// picture in `ink`, cut short if too long, a chevron at its end; a select
+/// to assistive technologies, its value `label`.
+#[allow(clippy::too_many_arguments)]
+fn art_menu(ui: &mut Ui, field: Rect, id: &str, label: &str, font: &FontId, ink: Color32, pal: &Palette, menu: impl FnOnce(&mut Ui)) {
+    let response = ui.interact(field, egui::Id::unique(id), Sense::click());
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label);
+        info.current_text_value = Some(label.to_owned());
+        info
+    });
+    let lit = response.hovered() || response.has_focus() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let s = (font.size * 0.2).max(2.5);
+    let room = field.width() - 3.6 * s;
+    let text = fit_with_ellipsis(label, room, |t| ui.painter().layout_no_wrap(t.to_owned(), font.clone(), ink).size().x);
+    let g = ui.painter().layout_no_wrap(text, font.clone(), ink);
+    paint_on_art(ui.painter(), pos2(field.left(), field.center().y - g.size().y / 2.0), g, pal, Some(ink));
+    let c = pos2(field.right() - 1.5 * s, field.center().y + 0.1 * s);
+    let colour = if lit { pal.accent } else { ink.gamma_multiply(0.8) };
+    ui.painter().line(vec![c + vec2(-s, -s * 0.45), c + vec2(0.0, s * 0.55), c + vec2(s, -s * 0.45)], Stroke::new(1.5, colour));
+    underline(ui, field, pal, lit, false);
+    egui::Popup::menu(&response).style(egui::style::StyleModifier::from(crate::widgets::menu_rows)).width(field.width().max(200.0)).show(|ui| {
+        egui::ScrollArea::vertical().max_height(380.0).show(ui, menu);
+    });
 }
 
 /// A seed from the clock.
@@ -1576,9 +1840,61 @@ pub fn parse_seed(text: &str) -> i64 {
     t.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32)) as i64
 }
 
+/// What the window shows of the home screen this frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+    /// It is the window in front.
+    pub focused: bool,
+    /// Minimised, or wholly covered: nothing drawn would be seen.
+    pub hidden: bool,
+}
+
+/// How many frames a second the backdrop moves at, or `None` when it stands
+/// still: with Animate the background on and Reduce motion off, at its own
+/// `fps` while the window is in front and, with Animate in the background
+/// on, at most [`BACKGROUND_FPS`] while another window is; never while the
+/// window is minimised or covered, nor while a test sets the frame.
+pub fn backdrop_rate(animate: bool, unfocused: bool, reduced: bool, set_frame: bool, window: Window, fps: f64) -> Option<f64> {
+    if !animate || reduced || set_frame || window.hidden || fps <= 0.0 {
+        None
+    } else if window.focused {
+        Some(fps)
+    } else if unfocused {
+        Some(fps.min(BACKGROUND_FPS))
+    } else {
+        None
+    }
+}
+
+/// The most frames a second the backdrop draws while another window is in
+/// front.
+pub const BACKGROUND_FPS: f64 = 30.0;
+
 #[cfg(test)]
 mod backdrop_tests {
     use super::*;
+
+    #[test]
+    fn the_backdrop_moves_behind_another_window_only_when_asked() {
+        let front = Window { focused: true, hidden: false };
+        let behind = Window { focused: false, hidden: false };
+        let hidden = Window { focused: false, hidden: true };
+        // In front: its own frames a second, whether or not it may move behind.
+        assert_eq!(backdrop_rate(true, false, false, false, front, 30.0), Some(30.0));
+        assert_eq!(backdrop_rate(true, true, false, false, front, 12.0), Some(12.0));
+        // Behind another window: still unless Animate in the background is on, then at most 30.
+        assert_eq!(backdrop_rate(true, false, false, false, behind, 30.0), None);
+        assert_eq!(backdrop_rate(true, true, false, false, behind, 30.0), Some(30.0));
+        assert_eq!(backdrop_rate(true, true, false, false, behind, 60.0), Some(BACKGROUND_FPS));
+        assert_eq!(backdrop_rate(true, true, false, false, behind, 12.0), Some(12.0));
+        // Minimised or covered, Reduce motion, the setting off, a frame set by a test or a still style: still.
+        assert_eq!(backdrop_rate(true, true, false, false, hidden, 30.0), None);
+        assert_eq!(backdrop_rate(true, true, true, false, behind, 30.0), None);
+        assert_eq!(backdrop_rate(true, true, true, false, front, 30.0), None);
+        assert_eq!(backdrop_rate(false, true, false, false, behind, 30.0), None);
+        assert_eq!(backdrop_rate(true, true, false, true, behind, 30.0), None);
+        assert_eq!(backdrop_rate(true, true, false, false, front, 0.0), None);
+    }
 
     /// Every thread of rayon's global pool held until the guard is dropped
     /// (or, at the latest, after `most`), as a slow load in it would.
@@ -1716,12 +2032,12 @@ mod backdrop_tests {
         loop {
             h.step();
             let home = &h.state().1;
-            let done = home.waves.is_some() && home.new_map.preview.is_some() && home.ages.len() == 1;
+            let done = (home.river.is_some() || home.pond.is_some()) && home.ages.len() == 1;
             if done {
                 assert_eq!(home.ages.values().next(), Some(&None), "the map is missing");
                 break;
             }
-            assert!(std::time::Instant::now() < until, "the picture, the preview and the ages never came");
+            assert!(std::time::Instant::now() < until, "the picture and the ages never came");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
@@ -1800,7 +2116,7 @@ mod backdrop_tests {
             h.run();
             assert_eq!(h.state().2.new_map.width, expected, "{typed} became whole tiles");
             assert!(!h.state().0, "Enter ended the typing, and did not make the map");
-            assert!(h.get_all_by_role(Role::TextInput).all(|n| !n.rect().intersects(width)), "no longer typed in");
+            assert!(h.query_all_by_role(Role::TextInput).all(|n| !n.rect().intersects(width)), "no longer typed in");
             if let Some(dir) = &snapshots
                 && typed == "5000"
             {
@@ -1830,5 +2146,232 @@ mod size_tests {
         assert_eq!(thousands(262_144), "262,144");
         assert_eq!(thousands(-1_000), "-1,000");
         assert_eq!(thousands(512), "512");
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::*;
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+
+    type State = (Option<HomeAction>, bool, egui::Theme, Home);
+
+    /// The home screen in a window `size` wide and tall, its fonts as the
+    /// app has them, what it asked for kept.
+    fn harness(size: egui::Vec2, theme: egui::Theme, ppp: f32) -> egui_kittest::Harness<'static, State> {
+        let mut home = Home::new(massif_core::Registry::vanilla());
+        home.in_frame = false;
+        home.wave_time = Some(0.0);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(ppp)
+            .with_accessibility_check(false)
+            .with_max_steps(32)
+            .wgpu()
+            .build_ui_state(move |ui, (asked, shown, theme, home): &mut State| {
+                if !*shown {
+                    crate::theme::install(ui.ctx());
+                    crate::theme::set_typeface(ui.ctx(), Default::default());
+                    *shown = true;
+                }
+                ui.ctx().set_theme(*theme);
+                if let Some(a) = home.ui(ui, &[], None) {
+                    *asked = Some(a);
+                }
+            }, (None, false, theme, home));
+        h.run();
+        h
+    }
+
+    /// The settings a new map was made with before the sentence (Massif
+    /// 1.5.0's New map, untouched): its defaults as GenParams has them, the
+    /// map's name, size and seed.
+    fn made_before(nm: &NewMap) -> GenParams {
+        GenParams { name: "New World".into(), seed: parse_seed(&nm.seed), tiles_x: 8, tiles_z: 8, ..GenParams::default() }
+    }
+
+    /// Enter on the sentence as it first shows makes the map New map made
+    /// before for the same values: no template, the same settings.
+    #[test]
+    fn the_defaults_make_the_map_as_before() {
+        let mut h = harness(vec2(1280.0, 800.0), egui::Theme::Dark, 1.0);
+        h.key_press(egui::Key::Enter);
+        h.run();
+        let expected = made_before(&h.state().3.new_map);
+        match h.state().0.clone() {
+            Some(HomeAction::Create(p, template)) => {
+                assert_eq!(p, expected);
+                assert_eq!(template, None);
+            }
+            other => panic!("Enter made {other:?}"),
+        }
+    }
+
+    /// The words written over the background read on it: over the pond and
+    /// the river, by day and by night, the words' ink and the small words'
+    /// weaker one stand 4.5 times apart from the picture's worst cells (the
+    /// lightest under light words, the darkest under dark ones, a few
+    /// sparkles left out) under the veil as it is at the highest of the
+    /// small words, the line under the sentence.
+    #[test]
+    fn the_small_words_read_over_the_background() {
+        use crate::backdrop::{Background, Style, luminance, rgb_f};
+        let page = Color32::from_rgb(248, 248, 249);
+        let (cols, rows) = (1400 / 6, 1000 / 6);
+        let mut failed = Vec::new();
+        for style in [Style::Pond, Style::River, Style::Axolotl] {
+            for dark in [false, true] {
+                let pal = Palette::themed(dark, false);
+                let background = Background { style, ..Background::default() };
+                let ink = Ink::over(&background, &pal);
+                // Where the line under the sentence is, in a window of the
+                // usual size.
+                let mut h = harness(vec2(1280.0, 800.0), if dark { egui::Theme::Dark } else { egui::Theme::Light }, 1.0);
+                h.state_mut().3.background = background;
+                h.run();
+                let y = h.get_by_label("Sea level").rect().top() as f32;
+                let cover = veil_alpha(h.state().3.art, y, &ink);
+                let mut cells = Vec::new();
+                for t in [0.0, 7.3, 13.1] {
+                    let frame = match style {
+                        Style::River => crate::river::River::default().frame(&pal, page, cols, rows, t),
+                        Style::Axolotl => crate::axolotl::Pool::default().frame(&pal, page, cols, rows, t),
+                        _ => crate::pond::Pond::default().frame(&pal, page, cols, rows, t),
+                    };
+                    // The axolotl floats above the words: only the rows
+                    // under it, where the words are, count.
+                    let from = if style == Style::Axolotl { rows * 62 / 100 * cols } else { 0 };
+                    cells.extend(frame.pixels[from..].iter().map(|&c| rgb_f(c)));
+                }
+                cells.sort_by(|a, b| luminance(*a).total_cmp(&luminance(*b)));
+                let veil = rgb_f(ink.veil);
+                for (name, c) in [("text", ink.text), ("weak", ink.weak)] {
+                    let l = luminance(rgb_f(c));
+                    let light = l > 0.5;
+                    let worst = if light { cells[cells.len() * 99 / 100] } else { cells[cells.len() / 100] };
+                    let seen = luminance([0, 1, 2].map(|k| worst[k] + (veil[k] - worst[k]) * cover));
+                    let ratio = (l.max(seen) + 0.05) / (l.min(seen) + 0.05);
+                    if std::env::var_os("MASSIF_PERF").is_some() {
+                        eprintln!("{style:?} {} {name}: veil {cover:.2} there, {ratio:.2}", if dark { "dark" } else { "light" });
+                    }
+                    if ratio < 4.5 {
+                        failed.push(format!("{style:?} {} {name}: {ratio:.2}", if dark { "dark" } else { "light" }));
+                    }
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    /// The words change the map: a height, a land, a sea; Surprise me picks
+    /// the same land for the same seed.
+    #[test]
+    fn the_sentence_sets_the_map() {
+        let mut h = harness(vec2(1280.0, 800.0), egui::Theme::Light, 1.0);
+        h.get(egui_kittest::kittest::by().role(Role::ComboBox).value("Hills")).click();
+        h.run();
+        h.get_by_label("Mountains").click();
+        h.run();
+        h.get(egui_kittest::kittest::by().role(Role::ComboBox).value("384")).click();
+        h.run();
+        h.get_by_label("2,048 blocks").click();
+        h.run();
+        h.get_by_label("Sea level").click();
+        h.run();
+        let nm = &h.state().3.new_map;
+        assert!(nm.sea);
+        let p = nm.params();
+        assert_eq!((p.landform, p.min_y, p.max_y, p.sea_level), (Landform::Mountains, -64, 1984, 63));
+        // The sea's field types a level in.
+        let sea = h.get_all_by_role(Role::SpinButton).last().expect("the sea level").rect();
+        h.get_all_by_role(Role::SpinButton).last().unwrap().click();
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get_all_by_role(Role::TextInput).find(|n| n.rect().intersects(sea)).unwrap().type_text("40");
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.state().3.new_map.params().sea_level, 40);
+        assert!(h.state().0.is_none(), "Enter ended the typing only");
+        // Taken off again: the land's own level.
+        h.get_by_label("Sea level").click();
+        h.run();
+        assert_eq!(h.state().3.new_map.params().sea_level, 63);
+
+        let mut nm = NewMap::new(massif_core::Registry::vanilla());
+        nm.surprise = true;
+        let mut lands = std::collections::HashSet::new();
+        for seed in 0..40 {
+            nm.seed = seed.to_string();
+            let (a, b) = (nm.made(), nm.made());
+            assert_eq!(a, b, "the same seed, the same land");
+            lands.insert(format!("{:?} {:?}", a.0.landform, a.1));
+        }
+        assert!(lands.len() > 4, "the seeds pick lands of all sorts: {lands:?}");
+    }
+
+    /// Frames of the home screen for a video of the backgrounds' motion,
+    /// with MASSIF_VIDEO_DIR: six seconds at 30 a second of the river by
+    /// day and at dusk and of the pond by day, numbered PNGs in a folder
+    /// each (ffmpeg makes them a video).
+    #[test]
+    #[ignore]
+    fn motion_frames() {
+        use crate::backdrop::{Background, Style};
+        let Some(dir) = std::env::var_os("MASSIF_VIDEO_DIR").map(PathBuf::from) else { return };
+        for (name, style, theme) in [("river-light", Style::River, egui::Theme::Light), ("river-dark", Style::River, egui::Theme::Dark), ("pond-light", Style::Pond, egui::Theme::Light)] {
+            let out = dir.join(name);
+            std::fs::create_dir_all(&out).unwrap();
+            let mut h = harness(vec2(1280.0, 800.0), theme, 1.0);
+            h.state_mut().3.background = Background { style, ..Background::default() };
+            for f in 0..180 {
+                h.state_mut().3.wave_time = Some(f as f64 / 30.0);
+                h.run();
+                h.render().unwrap().save(out.join(format!("{f:04}.png"))).unwrap();
+            }
+        }
+    }
+
+    /// The sentence's chunks: a field with its comma, never apart; a
+    /// clause after a field sticks to it.
+    #[test]
+    fn a_sentence_breaks_between_words() {
+        let chunks = sentence("A {size} map, {height} high from {bottom}, with {terrain}");
+        assert_eq!(chunks[1], vec![Bit::Slot(Slot::Size)]);
+        assert_eq!(chunks[6], vec![Bit::Slot(Slot::Bottom), Bit::Word(",".into())]);
+        let mut more = chunks.clone();
+        more.extend(sentence(", made of {blocks}"));
+        glue_leading_punctuation(&mut more);
+        assert_eq!(more.len(), chunks.len() + 3);
+        assert_eq!(more[chunks.len() - 1], vec![Bit::Slot(Slot::Terrain), Bit::Word(",".into())]);
+        assert_eq!(height_choices(-64), vec![384, 512, 1024, 2048, 2096]);
+        assert_eq!(height_choices(-2032), vec![2352, 4064]);
+    }
+
+    /// Renders of the home screen with MASSIF_SNAPSHOT_DIR: light and dark,
+    /// a select open, a sea level, a narrow window where the sentence wraps
+    /// (MASSIF_SNAPSHOT_PPP=2 as on a Retina screen).
+    #[test]
+    fn the_sentence_renders() {
+        let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from) else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let ppp: f32 = std::env::var("MASSIF_SNAPSHOT_PPP").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        let suffix = if ppp > 1.0 { "@2x" } else { "" };
+        for (theme, name) in [(egui::Theme::Light, "light"), (egui::Theme::Dark, "dark")] {
+            let mut h = harness(vec2(1280.0, 800.0), theme, ppp);
+            h.render().unwrap().save(dir.join(format!("home-prompt-{name}{suffix}.png"))).unwrap();
+            h.get(egui_kittest::kittest::by().role(Role::ComboBox).value("Hills")).click();
+            h.run();
+            h.render().unwrap().save(dir.join(format!("home-prompt-{name}-land-open{suffix}.png"))).unwrap();
+            h.key_press(egui::Key::Escape);
+            h.run();
+            h.get_by_label("Sea level").click();
+            h.run();
+            h.render().unwrap().save(dir.join(format!("home-prompt-{name}-sea{suffix}.png"))).unwrap();
+            let mut h = harness(vec2(900.0, 700.0), theme, ppp);
+            h.get_by_label("Sea level").click();
+            h.run();
+            h.render().unwrap().save(dir.join(format!("home-prompt-{name}-narrow{suffix}.png"))).unwrap();
+        }
     }
 }

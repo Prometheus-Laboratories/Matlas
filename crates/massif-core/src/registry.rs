@@ -261,6 +261,14 @@ pub struct CoverDef {
     /// Grows under water rather than in the open air.
     #[serde(default)]
     pub underwater: bool,
+    /// Floats on the water (lily pads, duckweed): grows in the air just
+    /// over the top of still water, and nowhere on dry ground.
+    #[serde(default, skip_serializing_if = "crate::registry::is_false")]
+    pub on_water: bool,
+    /// With `underwater`: grows on dry ground too, and in water only as
+    /// shallow as it is high, rising out of it (reeds by a river).
+    #[serde(default, skip_serializing_if = "crate::registry::is_false")]
+    pub on_land: bool,
     /// Frost, as WorldPainter's: where it is painted, the top of the water
     /// turns to ice; on dry ground its plants grow as any cover's (snow).
     #[serde(default, skip_serializing_if = "crate::registry::is_false")]
@@ -454,7 +462,30 @@ impl CoverDef {
     /// of its blocks is a plant, it needs no soil, and it leaves the water
     /// as it is.
     pub fn is_laid(&self) -> bool {
-        !self.soil_only && !self.changes_water() && !self.underwater && !self.plants.is_empty() && self.plants.iter().all(|p| plant_color(&p.0).is_none())
+        !self.soil_only && !self.changes_water() && !self.underwater && !self.on_water && !self.plants.is_empty() && self.plants.iter().all(|p| plant_color(&p.0).is_none())
+    }
+
+    /// Whether it grows on dry ground: a plant of the air, or one of the
+    /// water that grows on land too.
+    pub fn on_dry_ground(&self) -> bool {
+        !self.on_water && (!self.underwater || self.on_land)
+    }
+
+    /// How many blocks high plant `g` grows: two for a tall plant.
+    pub fn plant_height(&self, g: &Growth) -> i32 {
+        if self.plants.get(g.plant).is_some_and(|p| is_tall_plant(&p.0)) { 2 } else { g.height as i32 }
+    }
+
+    /// Whether plant `g` grows on ground under water `depth` blocks deep
+    /// (0: dry ground): on land as [`Self::on_dry_ground`] says; in water
+    /// for a plant of the water, only as deep as it is high for one that
+    /// grows on land too. Lava, soil and room are for the caller.
+    pub fn grows_at(&self, g: &Growth, depth: i32) -> bool {
+        if depth <= 0 {
+            self.on_dry_ground()
+        } else {
+            self.underwater && !self.on_water && (!self.on_land || depth <= self.plant_height(g))
+        }
     }
 
     /// A cover of one block, or of the blocks given with their weights.
@@ -468,6 +499,8 @@ impl CoverDef {
             height: one_high(),
             soil_only: true,
             underwater: false,
+            on_water: false,
+            on_land: false,
             frost: false,
             lava: false,
             locked: false,
@@ -657,6 +690,15 @@ pub struct Registry {
     /// The vegetation groups the map uses (see [`crate::vegetation`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vegetation_groups: Vec<crate::vegetation::VegetationGroup>,
+    /// The map's own species of trees, and the built-in ones edited for
+    /// it (see [`crate::species`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub species: Vec<crate::species::Species>,
+    /// [`crate::species::VERSION`] in a map made since the built-in
+    /// species grow at the game's sizes, 0 in one of before (see
+    /// [`crate::species::migrate`]).
+    #[serde(default)]
+    pub species_version: u8,
 }
 
 /// A size of tree: a mask Tree sizes paints, and that each object of a
@@ -822,6 +864,8 @@ impl Registry {
             annotations: Default::default(),
             streams: Vec::new(),
             vegetation_groups: Vec::new(),
+            species: Vec::new(),
+            species_version: crate::species::VERSION,
             well_known: WellKnown {
                 stone: BlockId(0),
                 deepslate: BlockId(0),
@@ -1310,6 +1354,41 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
+    /// A cover that floats is saved as such; one that does not writes
+    /// nothing new, and a map of before reads as on the ground.
+    /// A plant of land and water grows on dry ground, and in water no
+    /// deeper than it is high; one of the water alone, at any depth.
+    #[test]
+    fn plants_of_land_and_water_keep_to_the_shallows() {
+        let mut def = super::CoverDef::new("Reeds", [0; 3], &[("conquest:reeds", 1)], 1.0);
+        def.height = [2, 2];
+        let g = def.growth(0, 0, 1).unwrap();
+        assert!(def.grows_at(&g, 0) && !def.grows_at(&g, 1));
+        def.underwater = true;
+        assert!(!def.grows_at(&g, 0) && def.grows_at(&g, 1) && def.grows_at(&g, 12));
+        def.on_land = true;
+        assert!(def.grows_at(&g, 0) && def.grows_at(&g, 1) && def.grows_at(&g, 2) && !def.grows_at(&g, 3));
+        let json = serde_json::to_string(&def).unwrap();
+        assert!(json.contains("\"on_land\":true"));
+        let old: super::CoverDef = serde_json::from_str(&json.replace(",\"on_land\":true", "")).unwrap();
+        assert!(!old.on_land && !old.grows_at(&g, 0));
+    }
+
+    #[test]
+    fn floating_covers_are_saved() {
+        let mut reg = super::Registry::vanilla();
+        assert!(!serde_json::to_string(&reg).unwrap().contains("on_water"));
+        let n = crate::packs::PLANT_PRESETS.iter().find(|p| p.name == "Lily pads").unwrap().install(&mut reg);
+        let def = reg.cover(n).unwrap();
+        assert!(def.on_water && !def.underwater && !def.soil_only && !def.is_laid());
+        let json = serde_json::to_string(def).unwrap();
+        assert!(json.contains("\"on_water\":true"));
+        let back: super::CoverDef = serde_json::from_str(&json).unwrap();
+        assert_eq!(&back, def);
+        let old: super::CoverDef = serde_json::from_str(&json.replace(",\"on_water\":true", "")).unwrap();
+        assert!(!old.on_water);
+    }
+
     /// Terrains dragged to sort: placed before or after another, into its
     /// category; a colour set, then Auto again; both in the file only once
     /// set.

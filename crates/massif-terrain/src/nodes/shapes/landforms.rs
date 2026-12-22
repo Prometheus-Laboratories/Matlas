@@ -283,7 +283,37 @@ pub static MESA: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
+/// Version 2: the scree at a wall's foot rises to the wall and stays
+/// there up to the first riser, where version 1 dropped back to the
+/// ground for the first ledge and left a lip along every foot; Height's
+/// slider stops at the height a mesa has.
+pub static MESA_2: NodeSpec = NodeSpec {
+    version: 2,
+    params: &[
+        ParamSpec::float("height", "Height", Unit::Blocks, 60.0, 0.0, 2048.0, "How high the tops stand over Base.").soft(0.0, 164.0).drivable(),
+        BASE,
+        ParamSpec::float("scale", "Scale", Unit::Blocks, 900.0, 32.0, 32000.0, "The size of the mesas.").soft(100.0, 4000.0),
+        ParamSpec::float("coverage", "Coverage", Unit::Ratio, 0.45, 0.0, 1.0, "The share of the ground left high."),
+        ParamSpec::float("cliff", "Cliff", Unit::Ratio, 0.85, 0.0, 1.0, "How sheer the walls are.").section(Section::Shape),
+        ParamSpec::int("layers", "Layers", 3, 0, 16, "How many steps the rock beds make in the walls.").section(Section::Shape),
+        ParamSpec::float("talus", "Talus", Unit::Ratio, 0.5, 0.0, 1.0, "How far scree spreads at the feet of the walls, easing down into the ground.").section(Section::Shape),
+        ParamSpec::float("dissection", "Dissection", Unit::Ratio, 0.35, 0.0, 1.0, "How much canyons cut into the tablelands.").section(Section::Shape),
+        ROUGHNESS,
+        ParamSpec::seed(),
+    ],
+    kernel: Kernel::Point { cpu: mesa2_cpu, gpu: None },
+    ..MESA
+};
+
+fn mesa2_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    mesa_of(ctx, inputs, out, true)
+}
+
 fn mesa_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    mesa_of(ctx, inputs, out, false)
+}
+
+fn mesa_of(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>], held: bool) {
     let p = ctx.params;
     let seed = ctx.seed;
     let base = p.f("base");
@@ -320,7 +350,8 @@ fn mesa_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
             e
         };
         // Scree at the feet: a concave apron below the walls.
-        let apron = talus * 0.3 * (1.0 + e / 6.0).clamp(0.0, 1.0).powf(3.0) * if e < 0.0 { 1.0 } else { 0.0 };
+        // Version 2 holds it at the wall's foot, under the first riser.
+        let apron = talus * 0.3 * (1.0 + e / 6.0).clamp(0.0, 1.0).powf(3.0) * if e < 0.0 || held { 1.0 } else { 0.0 };
         let shape = wall.max(apron);
         let detail = 1.0 + roughness * 0.15 * (relief.at(x, z) - 0.5);
         out[0][k] = base + ctx.num_at("height", k) * shape * detail;
@@ -368,7 +399,39 @@ fn stoss_lee(f: f32) -> f32 {
     s * s * (3.0 - 2.0 * s)
 }
 
+/// Version 2: each barchan fades out before the edge of its patch, where
+/// 1's met their neighbours' in a wall.
+pub static DUNES_2: NodeSpec = NodeSpec { version: 2, kernel: Kernel::Point { cpu: dunes2_cpu, gpu: None }, ..DUNES };
+
+/// Version 3: smaller dunes by default (crests 40 blocks of the terrain
+/// apart, 6 tall, where 2's were 140 and 14), so that they read as dunes
+/// on a terrain stretched over a large map (where Keep proportions
+/// stretches their spacing, not their height) as on a small one, their lee
+/// faces about at sand's angle of repose there.
+pub static DUNES_3: NodeSpec = NodeSpec {
+    version: 3,
+    params: &[
+        ParamSpec::choice("kind", "Kind", DUNE_KINDS, "transverse", "The kind of dunes."),
+        ParamSpec::float("direction", "Direction", Unit::Degrees, 20.0, -180.0, 180.0, "Where the wind blows to, in degrees from east (90: south)."),
+        ParamSpec::float("wavelength", "Wavelength", Unit::Blocks, 64.0, 8.0, 8000.0, "How far apart the crests are, in blocks.").soft(12.0, 400.0),
+        ParamSpec::float("height", "Height", Unit::Blocks, 8.0, 0.0, 512.0, "How tall the dunes stand, in blocks.").soft(0.0, 30.0).drivable(),
+        BASE,
+        ParamSpec::float("irregularity", "Irregularity", Unit::Ratio, 0.5, 0.0, 1.0, "How much the crests bend, break and vary.").section(Section::Shape),
+        ParamSpec::float("ripples", "Ripples", Unit::Ratio, 0.3, 0.0, 1.0, "How strong the wind's small waves are.").section(Section::Detail),
+        ParamSpec::seed(),
+    ],
+    ..DUNES_2
+};
+
+fn dunes2_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    dunes_of(ctx, inputs, out, true)
+}
+
 fn dunes_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    dunes_of(ctx, inputs, out, false)
+}
+
+fn dunes_of(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>], edged: bool) {
     let p = ctx.params;
     let seed = ctx.seed;
     let base = p.f("base");
@@ -426,8 +489,13 @@ fn dunes_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
             }
             "barchan" => {
                 // Crescents: crests bent downwind at their ends, in patches.
-                let (f1, _, id) = voronoi(x / (lambda * 2.5), z / (lambda * 2.5), 0.8, seed);
-                let patch = smoothstep(0.55, 0.2, f1);
+                let (f1, f2, id) = voronoi(x / (lambda * 2.5), z / (lambda * 2.5), 0.8, seed);
+                let mut patch = smoothstep(0.55, 0.2, f1);
+                if edged {
+                    // Gone before the patch's edge: each crescent its own
+                    // phase, never cut where two patches meet.
+                    patch *= smoothstep(0.0, 0.3, f2 - f1);
+                }
                 let horn = ((across / lambda).sin() as f32).powi(2);
                 let f = (along / lambda + 0.5 * horn as f64 + b) as f32 + (id & 0xff) as f32 / 255.0;
                 stoss_lee(f) * patch

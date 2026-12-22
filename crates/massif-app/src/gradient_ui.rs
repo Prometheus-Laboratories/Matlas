@@ -8,7 +8,7 @@ use crate::panels::{hint, section};
 use crate::theme::{self, Icon, Palette, RichTextExt};
 use crate::tools::ToolState;
 use egui::{Align, Color32, CursorIcon, FontId, Rect, RichText, Sense, Stroke, StrokeKind, TextureId, Ui, pos2, vec2};
-use massif_core::gradient::{self, Gradient, GradientSampler, Layout, MAX_BANDS, MAX_WIDTH, Transition, TransitionKind};
+use massif_core::gradient::{self, FlatGround, Gradient, GradientSampler, Layout, MAX_BANDS, MAX_WIDTH, SlopeLayout, Transition, TransitionKind};
 use massif_core::pack_file::{self, Content, Pack};
 use massif_core::registry::{Registry, TerrainId};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,9 @@ pub struct GradientSettings {
     /// The editor, while it is open.
     #[serde(skip)]
     pub editor: Option<Editor>,
+    /// How many columns the last fill by slope painted.
+    #[serde(skip)]
+    pub last_fill: Option<usize>,
 }
 
 impl Default for GradientSettings {
@@ -34,6 +37,7 @@ impl Default for GradientSettings {
             layout: Layout::Across,
             saved: Vec::new(),
             editor: None,
+            last_fill: None,
         }
     }
 }
@@ -55,7 +59,7 @@ impl GradientSettings {
             Some(s) => *s = g.clone(),
             None => self.saved.push(g.clone()),
         }
-        self.gradient = g;
+        self.choose(g);
     }
 
     /// Open the editor on a copy of the gradient painted (or a new one).
@@ -64,7 +68,22 @@ impl GradientSettings {
         if new {
             draft.name = tr!("New gradient").to_owned();
         }
+        // Laid by slope, it is edited with its slope settings.
+        if self.layout == Layout::Slope && draft.slope.is_none() {
+            draft.slope = Some(SlopeLayout::default());
+        }
         self.editor = Some(Editor::new(draft));
+    }
+
+    /// Paint with `g`, laid out as it is made to be: by slope when it has
+    /// slope settings, by distance otherwise.
+    pub fn choose(&mut self, g: Gradient) {
+        if g.slope.is_some() {
+            self.layout = Layout::Slope;
+        } else if self.layout == Layout::Slope {
+            self.layout = Layout::Across;
+        }
+        self.gradient = g;
     }
 }
 
@@ -204,9 +223,9 @@ pub fn tool_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document) {
         return;
     }
     ui.add_space(6.0);
-    let layouts = [Layout::Across, Layout::Radial];
+    let layouts = [Layout::Across, Layout::Radial, Layout::Slope];
     let on = layouts.map(|l| tools.gradient.layout == l);
-    if let Some(k) = crate::widgets::button_group(ui, "gradient layout", &[tr!("Across an edge"), tr!("From the centre")], &on) {
+    if let Some(k) = crate::widgets::button_group(ui, "gradient layout", &[tr!("Edge"), tr!("Centre"), tr!("Slope")], &on) {
         tools.gradient.layout = layouts[k];
     }
     ui.add_space(2.0);
@@ -215,13 +234,21 @@ pub fn tool_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document) {
         match tools.gradient.layout {
             Layout::Across => tr!("Paint over the edge between two terrains, or in a selection: from its edge in."),
             Layout::Radial => tr!("A patch: the start of the gradient at the brush's centre, its end at the rim."),
+            Layout::Slope => tr!("Flat ground takes the first band, the steepest the last: paint, or fill the selection or the whole map."),
         },
     );
     ui.add_space(4.0);
     let g = tools.gradient.gradient.clone();
+    let by_slope = tools.gradient.layout == Layout::Slope;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(&g.name).strong());
-        ui.label(RichText::new(tr!("{n} blocks", n = format!("{:.0}", g.total()))).size(11.5).color(pal.weak));
+        let what = if by_slope {
+            let s = g.slope.unwrap_or_default();
+            tr!("{min}° to {max}°", min = format!("{:.0}", s.min), max = format!("{:.0}", s.max))
+        } else {
+            tr!("{n} blocks", n = format!("{:.0}", g.total()))
+        };
+        ui.label(RichText::new(what).size(11.5).color(pal.weak));
     });
     strip(ui, &g, &doc.world.registry, vec2(ui.available_width().min(260.0), 18.0));
     ui.add_space(4.0);
@@ -235,6 +262,19 @@ pub fn tool_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document) {
     });
     if g.sampler(&doc.world.registry, 0).is_none() {
         hint(ui, tr!("None of its terrains is in this map."));
+    } else if by_slope {
+        ui.add_space(4.0);
+        let label = if doc.selection().is_some() { tr!("Fill the selection") } else { tr!("Fill the whole map") };
+        if crate::widgets::button(ui, theme::with_icon(Icon::MountainSnow, label)).clicked()
+            && let Some(changed) = fill_by_slope(doc, &g)
+        {
+            tools.gradient.keep_in(doc);
+            doc.mark_changed();
+            tools.gradient.last_fill = Some(changed);
+        }
+        if let Some(n) = tools.gradient.last_fill {
+            hint(ui, &tr!("{n} columns painted.", n = crate::select::thousands(n as u64)));
+        }
     }
 
     section(ui, Icon::Blend, tr!("Gradients"));
@@ -259,7 +299,7 @@ pub fn tool_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document) {
                 .allocate_ui(vec2(room, ui.spacing().interact_size.y), |ui| ui.add(egui::Label::new(RichText::new(&item.name).color(if chosen { pal.text } else { pal.weak }).strong()).truncate().sense(Sense::click())))
                 .inner;
             if r.clicked() || label.clicked() {
-                tools.gradient.gradient = item.clone();
+                tools.gradient.choose(item.clone());
             }
             if chosen {
                 ui.label(RichText::new(theme::glyph(Icon::Check).to_string()).color(pal.accent));
@@ -275,6 +315,19 @@ pub fn tool_settings(ui: &mut Ui, tools: &mut ToolState, doc: &mut Document) {
     if let Some(name) = remove {
         tools.gradient.saved.retain(|g| g.name != name);
     }
+}
+
+/// Lay `g` by slope over the selection, or the whole map when there is
+/// none, as one step to undo. Returns how many columns changed, `None`
+/// when none of its terrains is in the map.
+pub fn fill_by_slope(doc: &mut Document, g: &Gradient) -> Option<usize> {
+    let sampler = g.sampler(&doc.world.registry, doc.world.meta.seed)?;
+    let label = if doc.selection().is_some() { tr!("Fill the selection by slope") } else { tr!("Fill the map by slope") };
+    doc.history.begin(label, doc.dim);
+    let level = doc.active_level;
+    let changed = massif_core::ops::fill_gradient_by_slope(&mut doc.history.edit(&mut doc.world, level), &sampler);
+    doc.commit();
+    Some(changed)
 }
 
 /// The editor, while it is open: a dialog over the window.
@@ -409,6 +462,10 @@ fn pill(ui: &Ui, at: egui::Pos2, text: String) {
     ui.painter().galley(r.center() - galley.size() / 2.0, galley, pal.text);
 }
 
+fn degrees_text(v: f32) -> String {
+    format!("{v:.0}°")
+}
+
 fn blocks_text(v: f32) -> String {
     if v.fract().abs() < 0.05 { format!("{v:.0}") } else { format!("{v:.1}") }
 }
@@ -417,6 +474,9 @@ fn blocks_text(v: f32) -> String {
 fn editor_ui(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockLibrary, layout: Layout, presets: &[(Gradient, Origin)], out: &mut Outcome) {
     let pal = Palette::of(ui);
     ui.set_width(660.0);
+    if layout == Layout::Slope && ed.draft.slope.is_none() {
+        ed.draft.slope = Some(SlopeLayout::default());
+    }
     ed.draft.normalize();
     ed.selected = ed.selected.min(ed.draft.bands.len() * 2 - 2);
 
@@ -495,6 +555,9 @@ fn editor_body(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockL
         return;
     };
     let g = ed.draft.clone();
+    // Laid by slope: no edge, the bands share the slopes.
+    let by_slope = g.slope.is_some();
+    let layout = if by_slope { Layout::Slope } else { layout };
     let full = ui.available_width();
     let bar_of = Bar::of(&g, full);
     let spans = &bar_of.spans;
@@ -504,20 +567,24 @@ fn editor_body(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockL
     let (edge_row, _) = ui.allocate_exact_size(vec2(full, EDGE_H), Sense::hover());
     let left = edge_row.min.x;
     let edge_x = left + bar_of.x(&g, g.edge);
-    let edge_r = ui.interact(Rect::from_center_size(pos2(edge_x, edge_row.center().y), vec2(14.0, EDGE_H)), egui::Id::unique("gradient edge marker"), Sense::drag());
+    let edge_r = ui.interact(Rect::from_center_size(pos2(edge_x, edge_row.center().y), vec2(14.0, EDGE_H)), egui::Id::unique("gradient edge marker"), if by_slope { Sense::hover() } else { Sense::drag() });
     if edge_r.dragged()
         && let Some(at) = edge_r.interact_pointer_pos()
     {
         ed.draft.edge = (bar_of.p(&g, at.x - left) * 2.0).round() / 2.0;
     }
-    let edge_hot = edge_r.hovered() || edge_r.dragged();
+    let edge_hot = !by_slope && (edge_r.hovered() || edge_r.dragged());
     if edge_hot {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
     }
     let edge_x = left + bar_of.x(&g, ed.draft.edge);
     let tip = edge_row.max.y - 1.0;
-    ui.painter().add(egui::Shape::convex_polygon(vec![pos2(edge_x, tip), pos2(edge_x + 6.0, tip - 8.0), pos2(edge_x - 6.0, tip - 8.0)], pal.accent, Stroke::NONE));
-    let edge_r = edge_r.on_hover_text(tr!("The edge: where the boundary between the two terrains falls, painted across it"));
+    let edge_r = if by_slope {
+        edge_r
+    } else {
+        ui.painter().add(egui::Shape::convex_polygon(vec![pos2(edge_x, tip), pos2(edge_x + 6.0, tip - 8.0), pos2(edge_x - 6.0, tip - 8.0)], pal.accent, Stroke::NONE));
+        edge_r.on_hover_text(tr!("The edge: where the boundary between the two terrains falls, painted across it"))
+    };
 
     // ---- the bar --------------------------------------------------------
     let (bar, _) = ui.allocate_exact_size(vec2(full, BAR_H), Sense::hover());
@@ -555,7 +622,9 @@ fn editor_body(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockL
             ui.painter().text(c, egui::Align2::CENTER_CENTER, theme::glyph(icon), FontId::proportional(11.0), pal.text);
         }
     }
-    ui.painter().vline(edge_x, bar.y_range(), Stroke::new(if edge_hot { 2.0 } else { 1.0 }, pal.accent.gamma_multiply(if edge_hot { 1.0 } else { 0.7 })));
+    if !by_slope {
+        ui.painter().vline(edge_x, bar.y_range(), Stroke::new(if edge_hot { 2.0 } else { 1.0 }, pal.accent.gamma_multiply(if edge_hot { 1.0 } else { 0.7 })));
+    }
     ui.painter().rect_stroke(bar, theme::TILE_RADIUS / 2, Stroke::new(1.0, pal.border), StrokeKind::Inside);
     {
         let (x0, x1) = spans[ed.selected];
@@ -614,7 +683,8 @@ fn editor_body(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockL
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         if dragging {
-            reading = Some((x, blocks_text(Bar::start(&ed.draft, b))));
+            let at = Bar::start(&ed.draft, b);
+            reading = Some((x, if by_slope { degrees_text(ed.draft.slope_at(at)) } else { blocks_text(at) }));
         }
         let top = stops.min.y + 2.0;
         let fill = if hot { pal.accent } else { pal.weak };
@@ -662,7 +732,17 @@ fn editor_body(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockL
                     continue;
                 }
                 let ink = if s == ed.selected { pal.text } else { pal.weak };
-                ui.painter().text(pos2(bar.min.x + (x0 + x1) / 2.0, labels.center().y), egui::Align2::CENTER_CENTER, blocks_text(width(&g, s)), FontId::proportional(11.0), ink);
+                let text = if by_slope {
+                    // The slopes the segment takes.
+                    let a = Bar::start(&g, s);
+                    format!("{:.0}–{}", g.slope_at(a), degrees_text(g.slope_at(a + width(&g, s))))
+                } else {
+                    blocks_text(width(&g, s))
+                };
+                if by_slope && x1 - x0 < 44.0 {
+                    continue;
+                }
+                ui.painter().text(pos2(bar.min.x + (x0 + x1) / 2.0, labels.center().y), egui::Align2::CENTER_CENTER, text, FontId::proportional(11.0), ink);
             }
         }
     }
@@ -676,12 +756,31 @@ fn editor_body(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockL
             ui.add_space(8.0);
             crate::widgets::well(ui, |ui| {
                 let total = ed.draft.total();
-                crate::widgets::row(ui, tr!("Edge at"), |ui| {
-                    ui.add(crate::widgets::Field::new(&mut ed.draft.edge, 0.0..=total).suffix(tr!(" blocks")).max_decimals(1));
-                });
-                crate::widgets::row(ui, tr!("Wander"), |ui| {
-                    ui.add(percent(&mut ed.draft.wander, 0.0..=gradient::MAX_WANDER)).on_hover_text(tr!("How much the bands widen and narrow along the edge: a rim wide here and thin there"));
-                });
+                if let Some(sl) = &mut ed.draft.slope {
+                    crate::widgets::row(ui, tr!("Minimum slope"), |ui| {
+                        ui.add(crate::widgets::Field::new(&mut sl.min, 0.0..=gradient::MAX_SLOPE - 1.0).suffix("°").max_decimals(0)).on_hover_text(tr!("Ground flatter than this takes the first band, or is left as it is"));
+                    });
+                    crate::widgets::row(ui, tr!("Maximum slope"), |ui| {
+                        ui.add(crate::widgets::Field::new(&mut sl.max, 1.0..=gradient::MAX_SLOPE).suffix("°").max_decimals(0)).on_hover_text(tr!("Ground steeper than this takes the last band"));
+                    });
+                    crate::widgets::row(ui, tr!("Curve"), |ui| {
+                        ui.add(crate::widgets::Field::new(&mut sl.curve, -1.0..=1.0).max_decimals(2)).on_hover_text(tr!("Below 0 the gentle bands take more of the slopes, above 0 the steep ones"));
+                    });
+                    crate::widgets::row(ui, tr!("Flat ground"), |ui| {
+                        let kinds = [FlatGround::FirstBand, FlatGround::Untouched];
+                        let on = kinds.map(|k| sl.flat == k);
+                        if let Some(j) = crate::widgets::button_group(ui, "gradient flat ground", &[tr!("First band"), tr!("Untouched")], &on) {
+                            sl.flat = kinds[j];
+                        }
+                    });
+                } else {
+                    crate::widgets::row(ui, tr!("Edge at"), |ui| {
+                        ui.add(crate::widgets::Field::new(&mut ed.draft.edge, 0.0..=total).suffix(tr!(" blocks")).max_decimals(1));
+                    });
+                    crate::widgets::row(ui, tr!("Wander"), |ui| {
+                        ui.add(percent(&mut ed.draft.wander, 0.0..=gradient::MAX_WANDER)).on_hover_text(tr!("How much the bands widen and narrow along the edge: a rim wide here and thin there"));
+                    });
+                }
                 crate::widgets::row(ui, tr!("Seed"), |ui| {
                     if ui.small_button(theme::glyph(Icon::Dices).to_string()).on_hover_text(tr!("Another layout of the same gradient")).clicked() {
                         ed.draft.seed = ed.draft.seed.wrapping_mul(747_796_405).wrapping_add(2_891_336_453) % 100_000;
@@ -689,16 +788,25 @@ fn editor_body(ui: &mut Ui, ed: &mut Editor, doc: &Document, blocks: &mut BlockL
                     crate::widgets::drag(ui, egui::DragValue::new(&mut ed.draft.seed).range(0..=99_999));
                 });
             });
-            hint(ui, tr!("Across an edge, the bands before this point lie on the side of the first terrains."));
+            if by_slope {
+                hint(ui, tr!("Each band takes its width's share of the slopes from the minimum to the maximum."));
+            } else {
+                hint(ui, tr!("Across an edge, the bands before this point lie on the side of the first terrains."));
+            }
         });
         ui.vertical(|ui| {
-            ui.label(RichText::new(tr!("On a patch")).size(11.5).color(pal.weak));
+            ui.label(RichText::new(if by_slope { tr!("On a hill, steeper outwards") } else { tr!("On a patch") }).size(11.5).color(pal.weak));
             sample(ui, &ed.draft, reg, seed, layout, 160.0, blocks);
         });
     });
     ui.add_space(8.0);
-    ui.label(RichText::new(tr!("Along an edge: the first terrains above, the last below")).size(11.5).color(pal.weak));
-    along(ui, &ed.draft, reg, seed, full, blocks);
+    if by_slope {
+        ui.label(RichText::new(tr!("From flat ground above to the steepest below")).size(11.5).color(pal.weak));
+        slope_ramp(ui, &ed.draft, reg, seed, full, blocks);
+    } else {
+        ui.label(RichText::new(tr!("Along an edge: the first terrains above, the last below")).size(11.5).color(pal.weak));
+        along(ui, &ed.draft, reg, seed, full, blocks);
+    }
     if let Some(e) = &ed.error {
         ui.add(egui::Label::new(RichText::new(e).color(pal.danger)).wrap());
     }
@@ -740,8 +848,23 @@ fn segment_ui(ui: &mut Ui, ed: &mut Editor, reg: &Registry, blocks: &mut BlockLi
                     }
                 }
             });
-            crate::widgets::row(ui, tr!("Width"), |ui| {
-                ui.add(crate::widgets::Field::new(&mut g.bands[k].width, 1.0..=MAX_WIDTH).suffix(tr!(" blocks")).max_decimals(0).logarithmic(true));
+            if g.slope.is_some() {
+                crate::widgets::row(ui, tr!("Share"), |ui| {
+                    ui.add(crate::widgets::Field::new(&mut g.bands[k].width, 1.0..=MAX_WIDTH).max_decimals(0).logarithmic(true)).on_hover_text(tr!("Its share of the slopes, against the other bands' and transitions'"));
+                });
+            } else {
+                crate::widgets::row(ui, tr!("Width"), |ui| {
+                    ui.add(crate::widgets::Field::new(&mut g.bands[k].width, 1.0..=MAX_WIDTH).suffix(tr!(" blocks")).max_decimals(0).logarithmic(true));
+                });
+            }
+            crate::widgets::row(ui, tr!("Max height"), |ui| {
+                let mut on = g.bands[k].max_height.is_some();
+                if crate::widgets::switch(ui, &mut on).on_hover_text(tr!("Above this height the band yields to the next one; the last leaves the ground as it is")).changed() {
+                    g.bands[k].max_height = on.then_some(150);
+                }
+                if let Some(top) = &mut g.bands[k].max_height {
+                    ui.add(crate::widgets::Field::new(top, -64..=2032).text("y"));
+                }
             });
         });
         ui.add_space(4.0);
@@ -895,11 +1018,21 @@ fn sample(ui: &mut Ui, g: &Gradient, reg: &Registry, seed: i64, layout: Layout, 
     let c = cells as f32 / 2.0;
     let total = g.total().max(1.0);
     let looks = Looks::of(&sampler, reg, blocks);
-    let key = format!("{}{}", key_of(g, reg, seed, blocks), layout == Layout::Radial);
+    let key = format!("{}{:?}", key_of(g, reg, seed, blocks), layout);
     let tex = ground_picture(ui, "gradient sample", &key, &looks, (cells, cells, 2), |x, z| {
         let (dx, dz) = (x as f32 + 0.5 - c, z as f32 + 0.5 - c);
         let r = (dx * dx + dz * dz).sqrt();
         let p = match layout {
+            // A hill: flat on top, steeper and steeper outwards, past the
+            // maximum at its rim.
+            Layout::Slope => {
+                let s = g.slope.unwrap_or_default();
+                let p = g.slope_position(r / (c * 0.92) * (s.max + 5.0));
+                if p.is_nan() {
+                    return looks_none(&sampler);
+                }
+                p
+            }
             Layout::Radial => r / (c * 0.95) * total * sampler.stretch(x, z),
             Layout::Across => {
                 // A wavering patch's edge.
@@ -912,6 +1045,31 @@ fn sample(ui: &mut Ui, g: &Gradient, reg: &Registry, seed: i64, layout: Layout, 
     });
     ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     ui.painter().rect_stroke(rect, theme::TILE_RADIUS, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+}
+
+/// What a picture shows where the gradient leaves the ground as it is: its
+/// first terrain, as a hint of the ground below.
+fn looks_none(sampler: &GradientSampler) -> TerrainId {
+    sampler.terrains()[0]
+}
+
+/// The gradient laid by slope on a ramp: flat ground above, steeper and
+/// steeper down to past its maximum below, 3 points a block.
+fn slope_ramp(ui: &mut Ui, g: &Gradient, reg: &Registry, seed: i64, width: f32, blocks: &BlockLibrary) {
+    let pal = Palette::of(ui);
+    let (rows, k) = (40usize, 3usize);
+    let cols = width as usize / k;
+    let (rect, _) = ui.allocate_exact_size(vec2((cols * k) as f32, (rows * k) as f32), Sense::hover());
+    let Some(sampler) = g.sampler(reg, seed) else { return };
+    let looks = Looks::of(&sampler, reg, blocks);
+    let s = g.slope.unwrap_or_default();
+    let tex = ground_picture(ui, "gradient on a ramp", &key_of(g, reg, seed, blocks), &looks, (cols, rows, k), |x, z| {
+        let slope = (z as f32 + 0.5) / rows as f32 * (s.max + 5.0);
+        let p = g.slope_position(slope);
+        if p.is_nan() { looks_none(&sampler) } else { sampler.terrain(p, x, z) }
+    });
+    ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    ui.painter().rect_stroke(rect, theme::TILE_RADIUS / 2, Stroke::new(1.0, pal.border), StrokeKind::Inside);
 }
 
 /// The gradient along a long, gently winding edge: its first terrains
