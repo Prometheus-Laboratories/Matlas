@@ -350,7 +350,9 @@ enum PovFrom {
 #[derive(Default)]
 struct TeamUi {
     open: bool,
-    /// An invite link pasted, to join.
+    /// Put the cursor in the join field as the dialog opens.
+    focus: bool,
+    /// An invite link or a host's address typed, to join.
     link: String,
     /// The port to host on; 0 until set (then `team::PORT`).
     port: u16,
@@ -756,6 +758,9 @@ pub struct MassifApp {
     team: Option<crate::team::Team>,
     team_generation: Option<u64>,
     team_ui: TeamUi,
+    /// The Generator's graph as the session last had it (see
+    /// `team::shared_graph`), to tell a change of one's own.
+    team_graph: serde_json::Value,
     /// The others at work on the map, for the views to draw: the session's,
     /// or the linked game's server's.
     peers: std::sync::Arc<Vec<crate::team::Peer>>,
@@ -1177,6 +1182,7 @@ impl MassifApp {
             HomeAction::FromHeightmap(map, how) => self.request(ctx, Pending::FromHeightmap(map, how)),
             HomeAction::PickHeightmap => self.pick_heightmap(ctx),
             HomeAction::RealPlace => self.open_real(true),
+            HomeAction::Team => (self.team_ui.open, self.team_ui.focus) = (true, true),
             HomeAction::Open => {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_title(tr!("Open a map"))
@@ -1498,6 +1504,7 @@ impl MassifApp {
             team: None,
             team_generation: None,
             team_ui: TeamUi::default(),
+            team_graph: serde_json::Value::Null,
             peers: Default::default(),
             peers_read: None,
             game_players: None,
@@ -4097,6 +4104,12 @@ impl MassifApp {
         if !self.peers.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
+        // The Generator's graph shows their pointers, and gives one's own as
+        // drawn last frame.
+        let pointer = self.terrain_panel.as_mut().and_then(|p| {
+            p.peers = self.peers.clone();
+            p.pointer.take()
+        });
         if self.team.is_none() {
             return;
         }
@@ -4112,14 +4125,23 @@ impl MassifApp {
         let mut ended = None;
         let mut changed = false;
         let mut notes = Vec::new();
+        // Another's change to the Generator's graph, the latest.
+        let mut theirs = None;
         match team {
             Team::Host(host) => {
-                host.show(view);
+                host.show(view, pointer);
                 if !between {
                     return;
                 }
                 if self.team_generation.is_none() {
                     self.team_generation = Some(generation);
+                    self.team_graph = session_graph(&self.doc);
+                }
+                // One's own graph first: the host's order is this one.
+                let mine = session_graph(&self.doc);
+                if mine != self.team_graph {
+                    host.publish_graph(&mine);
+                    self.team_graph = mine;
                 }
                 let (_, session) = self.live.get_or_insert_with(|| (generation, massif_core::live::Session::new(&mut self.doc.world)));
                 let messages = session.send(&mut self.doc.world);
@@ -4127,11 +4149,28 @@ impl MassifApp {
                 let polled = host.poll(&mut self.doc.world, session);
                 changed = polled.changed;
                 notes = polled.notes;
+                theirs = polled.graph;
+                // Someone waits for an answer.
+                if polled.knocked {
+                    self.team_ui.open = true;
+                }
             }
             Team::Guest(guest) => {
-                guest.show(view);
+                guest.show(view, pointer);
                 if !between {
                     return;
+                }
+                // Before reading theirs, so that those one's change overtakes
+                // are passed over.
+                if guest.joined {
+                    let mine = session_graph(&self.doc);
+                    if mine != self.team_graph {
+                        // A viewer's stays their own, not sent once an editor.
+                        if guest.role == Role::Editor {
+                            guest.publish_graph(&mine);
+                        }
+                        self.team_graph = mine;
+                    }
                 }
                 for event in guest.take() {
                     match event {
@@ -4144,6 +4183,8 @@ impl MassifApp {
                             self.home = None;
                             self.rename = None;
                             guest.joined = true;
+                            self.team_graph = session_graph(&self.doc);
+                            self.team_ui.open = false;
                             let host = guest.members.iter().find(|m| m.role == Role::Owner).map(|m| m.name.clone()).unwrap_or_default();
                             let role = guest.role.label();
                             notes.push(tr!("Joined {host}'s map as {role}", host, role));
@@ -4162,6 +4203,7 @@ impl MassifApp {
                             }
                         }
                         GuestEvent::Closed(reason) => ended = Some(reason),
+                        GuestEvent::Graph { graph, .. } => theirs = Some(graph),
                         GuestEvent::Welcome { .. } | GuestEvent::Roster(_) => {}
                     }
                 }
@@ -4179,6 +4221,10 @@ impl MassifApp {
                 }
             }
         }
+        if let Some(graph) = theirs {
+            self.take_graph(graph);
+            changed = true;
+        }
         if changed {
             self.doc.mark_changed();
         }
@@ -4187,6 +4233,24 @@ impl MassifApp {
         }
         if let Some(reason) = ended {
             self.leave_team(ctx, Some(if reason.is_empty() { tr!("The session ended").into() } else { reason }));
+        }
+    }
+
+    /// Another's change to the Generator's graph, into the map and the panel,
+    /// seen from where one looks.
+    fn take_graph(&mut self, graph: serde_json::Value) {
+        // What does not read as a graph would leave the panel a new one.
+        if serde_json::from_value::<massif_terrain::model::Graph>(graph.clone()).is_err() {
+            return;
+        }
+        if let Some(p) = &mut self.terrain_panel {
+            p.keep_view(&mut self.doc);
+        }
+        let mine = self.doc.world.meta.terrain_graph.take().unwrap_or_default();
+        self.doc.world.meta.terrain_graph = Some(crate::team::own_graph(graph.clone(), &mine));
+        self.team_graph = graph;
+        if let Some(p) = &mut self.terrain_panel {
+            p.take_shared(&self.doc);
         }
     }
 
@@ -4236,83 +4300,128 @@ impl MassifApp {
         }
     }
 
-    /// File ▸ Work Together…: host the map or join one; who is in, their
-    /// role; the links to share.
+    /// File ▸ Work Together…, and the home screen's: host the map or join
+    /// one; who waits to get in, who is in and their role; the links to share.
     fn team_window(&mut self, ctx: &egui::Context) {
         use crate::team::{Role, Team};
         if !self.team_ui.open {
             return;
         }
-        let mut open = true;
         let mut action = None;
+        let mut close = false;
+        let focus = std::mem::take(&mut self.team_ui.focus);
         let multiplayer = self.linked_game().and_then(|l| l.standing()).is_some_and(|s| s.multiplayer);
         let name_hint = self.my_name();
-        egui::Window::new(tr!("Work Together")).id(Id::unique("team window")).open(&mut open).resizable(false).default_width(420.0).show(ctx, |ui| {
-            let weak = Palette::of(ui).weak;
+        let response = modal(ctx, "team window").show(ctx, |ui| {
+            ui.set_width(440.0);
+            let pal = Palette::of(ui);
+            let note = |ui: &mut Ui, text: &str| {
+                ui.add(egui::Label::new(RichText::new(text).color(pal.weak)).wrap());
+            };
+            let section = |ui: &mut Ui, title: &str| {
+                ui.add_space(12.0);
+                ui.label(RichText::new(title).medium());
+            };
+            let dot = |ui: &mut Ui, c: [u8; 3]| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 6.0, Color32::from_rgb(c[0], c[1], c[2]));
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(theme::glyph(Icon::Users).to_string()).size(17.0).color(pal.accent));
+                ui.label(RichText::new(tr!("Work Together")).bold().size(15.0));
+            });
+            note(ui, tr!("Draw on one map from several computers, each seeing where the others are."));
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.label(tr!("Your name"));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.pack_author).hint_text(name_hint.as_str()).desired_width(180.0));
+                ui.add(egui::TextEdit::singleline(&mut self.settings.pack_author).hint_text(name_hint.as_str()).desired_width(ui.available_width()));
             });
-            ui.add_space(6.0);
             match &mut self.team {
                 None => {
-                    ui.heading(tr!("Invite others"));
-                    if multiplayer {
-                        ui.label(RichText::new(tr!("This map is linked to a Minecraft server: the others join it there. Type /massif invite <player> in the game, then each turns on Live collab.")).color(weak));
-                    } else {
-                        ui.label(RichText::new(tr!("Massif opens a port on this computer and makes invite links for it. On the same network they work as they are; across the internet, forward the port on your router or use a VPN such as Tailscale, and put its address in the links.")).color(weak));
-                        if self.team_ui.port == 0 {
-                            self.team_ui.port = crate::team::PORT;
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(tr!("Port"));
-                            ui.add(egui::DragValue::new(&mut self.team_ui.port).range(1024..=65535));
-                            if ui.add_enabled(self.has_map, egui::Button::new(tr!("Start hosting"))).on_disabled_hover_text(tr!("Open a map first")).clicked() {
-                                action = Some(0);
-                            }
-                        });
-                    }
-                    ui.separator();
-                    ui.heading(tr!("Join a map"));
+                    section(ui, tr!("Join a map"));
+                    note(ui, tr!("Paste an invite link, or type the address of the computer that hosts (where your friend's Minecraft server runs, say): its owner then lets you in."));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.team_ui.link).hint_text("massif://join/…").desired_width(300.0));
-                        let invite = crate::team::Invite::parse(&self.team_ui.link);
-                        if ui.add_enabled(invite.is_some(), egui::Button::new(tr!("Join"))).clicked() {
+                        let field = ui.add(egui::TextEdit::singleline(&mut self.team_ui.link).hint_text("massif://join/…   192.168.1.20").desired_width(ui.available_width() - 90.0));
+                        if focus {
+                            field.request_focus();
+                        }
+                        let ok = crate::team::Invite::read(&self.team_ui.link).is_some();
+                        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ui.add_enabled(ok, theme::primary_button(ui, tr!("Join"))).clicked() || (ok && entered) {
                             action = Some(1);
+                        }
+                    });
+                    section(ui, tr!("Invite others"));
+                    if multiplayer {
+                        note(ui, tr!("This map is linked to a Minecraft server: its players join it there, after /massif invite <player> in the game. Or host it here: while you do, the game's live collab waits."));
+                    } else {
+                        note(ui, tr!("Massif opens a port on this computer and makes invite links for it. On the same network they work as they are; across the internet, forward the port on your router or use a VPN such as Tailscale, and put its address in the links."));
+                    }
+                    if self.team_ui.port == 0 {
+                        self.team_ui.port = crate::team::PORT;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(tr!("Port"));
+                        ui.add(egui::DragValue::new(&mut self.team_ui.port).range(1024..=65535));
+                        if ui.add_enabled(self.has_map, egui::Button::new(tr!("Start hosting"))).on_disabled_hover_text(tr!("Open a map first")).clicked() {
+                            action = Some(0);
                         }
                     });
                 }
                 Some(Team::Host(host)) => {
-                    ui.heading(tr!("Invite links"));
+                    let mut answer = None;
+                    if !host.knocks.is_empty() {
+                        section(ui, tr!("Waiting to get in"));
+                    }
+                    for k in &host.knocks {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&k.name).strong());
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(theme::primary_button(ui, tr!("Let in"))).clicked() {
+                                    answer = Some((k.id, Some(Role::Editor)));
+                                }
+                                if ui.button(tr!("As viewer")).clicked() {
+                                    answer = Some((k.id, Some(Role::Viewer)));
+                                }
+                                if ui.button(tr!("Refuse")).clicked() {
+                                    answer = Some((k.id, None));
+                                }
+                            });
+                        });
+                    }
+                    if let Some((id, role)) = answer {
+                        host.answer(id, role);
+                    }
+                    section(ui, tr!("Invite links"));
                     ui.horizontal(|ui| {
                         ui.label(tr!("Address"));
                         ui.add(egui::TextEdit::singleline(&mut host.address).desired_width(160.0)).on_hover_text(tr!("How the others reach this computer: its address on your network, a VPN's (Tailscale) or your router's public one with the port forwarded"));
-                        ui.label(RichText::new(format!(":{}", host.port)).color(weak));
+                        ui.label(RichText::new(format!(":{}", host.port)).color(pal.weak));
                     });
-                    for role in [Role::Editor, Role::Viewer] {
-                        let link = host.invite(role).link();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(role.label()).strong());
-                            if ui.button(tr!("Copy link")).on_hover_text(link.as_str()).clicked() {
+                    ui.horizontal(|ui| {
+                        for role in [Role::Editor, Role::Viewer] {
+                            let link = host.invite(role).link();
+                            let label = format!("{} — {}", tr!("Copy link"), role.label());
+                            if ui.button(label).on_hover_text(link.as_str()).clicked() {
                                 ui.ctx().copy_text(link.clone());
                                 action = Some(10 + role as u8);
                             }
-                        });
-                    }
-                    ui.label(RichText::new(tr!("Discord does not make massif:// links clickable: the others paste it in File ▸ Work Together… ▸ Join.")).color(weak).small());
-                    if ui.button(tr!("New links")).on_hover_text(tr!("The links given before no longer let anyone in; those already in stay")).clicked() {
-                        host.new_links();
-                    }
-                    ui.separator();
+                        }
+                        if ui.button(tr!("New links")).on_hover_text(tr!("The links given before no longer let anyone in; those already in stay")).clicked() {
+                            host.new_links();
+                        }
+                    });
+                    let address = if host.port == crate::team::PORT { host.address.clone() } else { format!("{}:{}", host.address, host.port) };
+                    note(ui, &tr!("The others paste a link in Work Together ▸ Join, or type {address} there and wait for you to let them in.", address));
+                    section(ui, tr!("In the session"));
                     let mut set = None;
                     let mut kick = None;
                     for m in &host.members {
                         ui.horizontal(|ui| {
-                            let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                            ui.painter().circle_filled(r.center(), 6.0, Color32::from_rgb(m.color[0], m.color[1], m.color[2]));
+                            dot(ui, m.color);
                             ui.label(&m.name);
                             if m.role == Role::Owner {
-                                ui.label(RichText::new(Role::Owner.label()).color(weak));
+                                ui.label(RichText::new(Role::Owner.label()).color(pal.weak));
                                 return;
                             }
                             let mut role = m.role;
@@ -4334,12 +4443,9 @@ impl MassifApp {
                     if let Some(id) = kick {
                         host.kick(id);
                     }
-                    ui.separator();
-                    if ui.button(tr!("Stop hosting")).clicked() {
-                        action = Some(2);
-                    }
                 }
                 Some(Team::Guest(guest)) => {
+                    section(ui, tr!("In the session"));
                     if guest.joined {
                         let role = guest.role.label();
                         ui.label(tr!("In the session as {role}", role));
@@ -4347,31 +4453,52 @@ impl MassifApp {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             let address = guest.invite.address.as_str();
-                            ui.label(tr!("Joining {address}…", address));
+                            if guest.invite.key.is_empty() && guest.you.is_none() {
+                                ui.label(tr!("Waiting for {address} to let you in…", address));
+                            } else {
+                                ui.label(tr!("Joining {address}…", address));
+                            }
                         });
                     }
                     for m in &guest.members {
                         ui.horizontal(|ui| {
-                            let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                            ui.painter().circle_filled(r.center(), 6.0, Color32::from_rgb(m.color[0], m.color[1], m.color[2]));
+                            dot(ui, m.color);
                             ui.label(&m.name);
-                            ui.label(RichText::new(m.role.label()).color(weak));
+                            ui.label(RichText::new(m.role.label()).color(pal.weak));
                         });
-                    }
-                    ui.separator();
-                    if ui.button(tr!("Leave")).clicked() {
-                        action = Some(2);
                     }
                 }
             }
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(tr!("Close")).clicked() {
+                        close = true;
+                    }
+                    let out = match &self.team {
+                        Some(Team::Host(_)) => Some(tr!("Stop hosting")),
+                        Some(Team::Guest(_)) => Some(tr!("Leave")),
+                        None => None,
+                    };
+                    if let Some(label) = out
+                        && ui.button(label).clicked()
+                    {
+                        action = Some(2);
+                    }
+                });
+            });
         });
-        self.team_ui.open = open;
+        self.team_ui.open = !(close || response.should_close());
         match action {
             Some(0) => match crate::team::Host::start(self.team_ui.port, &self.my_name()) {
                 Ok(host) => {
                     if let Some(file) = self.linked_game().and_then(|l| l.file.parent().map(|d| d.join("invite.txt"))) {
                         // For /massif invite in the game's chat.
                         let _ = std::fs::write(file, host.invite(Role::Editor).link());
+                    }
+                    // A live session with the game ends: this one numbers its own.
+                    if self.live.take().is_some() {
+                        self.doc.history.clear();
                     }
                     self.team = Some(Team::Host(host));
                     self.team_generation = None;
@@ -4382,7 +4509,7 @@ impl MassifApp {
                 }
             },
             Some(1) => {
-                if let Some(invite) = crate::team::Invite::parse(&self.team_ui.link) {
+                if let Some(invite) = crate::team::Invite::read(&self.team_ui.link) {
                     self.request(ctx, Pending::Join(invite));
                 }
             }
@@ -10111,6 +10238,11 @@ pub(crate) fn modal_room(ctx: &egui::Context) -> f32 {
     (ctx.content_rect().height() - 2.0 * 22.0 - 24.0).max(120.0)
 }
 
+/// The Generator's graph as a Work Together session shares it (null: none).
+fn session_graph(doc: &Document) -> serde_json::Value {
+    crate::team::shared_graph(doc.world.meta.terrain_graph.clone().unwrap_or_default())
+}
+
 pub(crate) fn modal(ctx: &egui::Context, id: &str) -> Modal {
     let frame = egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(22));
     Modal { modal: egui::Modal::new(Id::unique(id)).frame(frame), id: Id::unique(id) }
@@ -11653,6 +11785,84 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().dialog.is_none());
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// Work Together from the home screen: a friend who typed this computer's
+    /// address is let in from the dialog, and their change to the Generator's
+    /// graph lands in the map, seen from where one looked. Renders the dialog
+    /// with MASSIF_SNAPSHOT_DIR.
+    #[test]
+    fn a_friend_is_let_in_from_the_work_together_dialog() {
+        use crate::team::{Guest, GuestEvent, Host, Invite, Team};
+        use egui_kittest::kittest::Queryable;
+        let out = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
+        let mut h = harness(ThemeChoice::Dark);
+        h.run_steps(3);
+        h.state_mut().open_home(Page::NewMap);
+        h.run_steps(3);
+        h.get_by_label_contains("Work Together").click();
+        h.run_steps(4);
+        assert!(h.query_by_label_contains("Join a map").is_some(), "the dialog over the home screen");
+        if let Some(dir) = &out {
+            h.render().unwrap().save(dir.join("team-join.png")).unwrap();
+        }
+        // Hosting on a free port, as Start hosting does on its own.
+        let mut graph = crate::terrain::TerrainPanel::starter();
+        let mut mine = serde_json::to_value(&graph).unwrap();
+        mine["editor"] = serde_json::json!({ "view": [1.0, 2.0, 1.0] });
+        h.state_mut().doc.world.meta.terrain_graph = Some(mine);
+        let host = Host::start(0, "Owner").unwrap();
+        let address = format!("127.0.0.1:{}", host.port);
+        h.state_mut().team = Some(Team::Host(host));
+        h.state_mut().team_ui.open = false;
+        let mut friend = Guest::connect(Invite::read(&address).unwrap(), "Ann");
+        let step_until = |h: &mut egui_kittest::Harness<'static, MassifApp>, done: &mut dyn FnMut(&MassifApp) -> bool| {
+            let t = std::time::Instant::now();
+            while !done(h.state()) {
+                assert!(t.elapsed() < std::time::Duration::from_secs(20), "timed out");
+                h.run_steps(1);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        step_until(&mut h, &mut |app| app.team_ui.open);
+        h.run_steps(3);
+        if let Some(dir) = &out {
+            h.render().unwrap().save(dir.join("team-knock.png")).unwrap();
+        }
+        h.get_by_label("Let in").click();
+        let mut got = false;
+        step_until(&mut h, &mut |_| {
+            got |= friend.take().iter().any(|e| matches!(e, GuestEvent::Map(_)));
+            got
+        });
+        graph.nodes.insert("added".to_owned(), massif_terrain::model::Node::new("noise.fbm"));
+        friend.publish_graph(&serde_json::to_value(&graph).unwrap());
+        step_until(&mut h, &mut |app| app.doc.world.meta.terrain_graph.as_ref().is_some_and(|g| g["nodes"].get("added").is_some()));
+        let stored = h.state().doc.world.meta.terrain_graph.clone().unwrap();
+        assert_eq!(stored["editor"]["view"], serde_json::json!([1.0, 2.0, 1.0]), "one's own view of the canvas stays");
+        h.run_steps(3);
+        if let Some(dir) = &out {
+            h.render().unwrap().save(dir.join("team-hosting.png")).unwrap();
+        }
+        // In the editor, where Ann looks and points reaches the views.
+        h.state_mut().team_ui.open = false;
+        h.state_mut().home = None;
+        let view = crate::team::View { eye: [20.0, 200.0, 220.0], target: [200.0, 80.0, 40.0], area: Some([0.0, 0.0, 256.0, 256.0]), center: None };
+        step_until(&mut h, &mut |app| {
+            friend.take();
+            friend.show(Some(view), Some([300.0, 120.0]));
+            app.peers.iter().any(|p| p.name == "Ann" && p.graph.is_some())
+        });
+        h.run_steps(4);
+        if let Some(dir) = &out {
+            h.render().unwrap().save(dir.join("team-arrow.png")).unwrap();
+        }
+        h.state_mut().layout.switch_side(true);
+        h.run_steps(8);
+        assert!(h.state().terrain_panel.as_ref().is_some_and(|p| p.peers.iter().any(|p| p.graph == Some([300.0, 120.0]))), "the Generator has her mouse");
+        if let Some(dir) = &out {
+            h.render().unwrap().save(dir.join("team-graph.png")).unwrap();
+        }
     }
 
     /// A newer version out (GitHub replaced by a fixture): a pill in the top

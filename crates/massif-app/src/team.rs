@@ -8,8 +8,11 @@
 //! drawn (the tile changes of `massif_core::live`) to everyone in the one
 //! order all apply them in, as the Minecraft mod does for its players. Its
 //! owner gives each person a role: an **editor** draws, a **viewer** only
-//! watches. Each link carries the key of one role. Everyone sees the others'
-//! eye, name and what their view shows (see [`Peer`]).
+//! watches. Each link carries the key of one role. Who has no link, only the
+//! host's address, waits until the owner lets them in. Everyone sees the
+//! others' eye, name, pointer and what their view shows (see [`Peer`]), and
+//! shares the Generator's graph, whole: of two changes made at once, the
+//! last to reach the host is kept.
 //!
 //! On the wire, each frame is a `u32` length (little endian), a kind byte and
 //! its payload: [`Msg`] as JSON, a change (`u64` number and the message), a
@@ -20,6 +23,7 @@
 use massif_core::live::Session;
 use massif_core::world::World;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
@@ -35,6 +39,10 @@ pub const GUEST_FRAME: usize = 64 << 20;
 /// The most the host's frame may weigh: the map.
 const HOST_FRAME: usize = u32::MAX as usize;
 const SCHEME: &str = "massif://join/";
+/// The most people waiting to be let in at once.
+const KNOCKS: usize = 8;
+/// The parts of the graph editor's layout each person keeps their own.
+const OWN_LAYOUT: [&str; 5] = ["view", "viewer", "viewers", "graphs", "no_snap"];
 
 const JSON: u8 = 0;
 /// A guest's change: its number, then the message.
@@ -84,7 +92,9 @@ impl From<&crate::game_link::Pov> for View {
 pub struct Peer {
     pub name: String,
     pub color: [u8; 3],
-    pub view: View,
+    pub view: Option<View>,
+    /// Their pointer on the Generator's graph, in graph units.
+    pub graph: Option<[f32; 2]>,
 }
 
 /// A person in the session.
@@ -95,6 +105,8 @@ pub struct Member {
     pub color: [u8; 3],
     pub role: Role,
     pub view: Option<View>,
+    #[serde(default)]
+    pub graph: Option<[f32; 2]>,
 }
 
 /// The colours given out in turn, the owner's first.
@@ -104,15 +116,24 @@ const COLORS: [[u8; 3]; 8] = [[79, 163, 255], [255, 140, 66], [102, 204, 102], [
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum Msg {
-    /// A guest's first word: the key of its link, its name and Massif's
-    /// version (changes are read only by the same version).
+    /// A guest's first word: the key of its link (empty without one: it asks
+    /// to be let in), its name and Massif's version (changes are read only
+    /// by the same version).
     Hello { key: String, name: String, version: String },
     /// The host's answer; the map follows.
     Welcome { you: u32, role: Role },
     /// Everyone in the session, roles and views.
     Roster { members: Vec<Member> },
-    /// Where a guest looks now; none once it looks at nothing.
-    View { view: Option<View> },
+    /// Where a guest looks now (none once it looks at nothing), and its
+    /// pointer on the Generator's graph.
+    View {
+        view: Option<View>,
+        #[serde(default)]
+        graph: Option<[f32; 2]>,
+    },
+    /// The Generator's graph after `from`'s change (the host is 0), in the
+    /// host's order; null to `from` alone for one not taken.
+    Graph { graph: Value, from: u32 },
     /// The guest's change `seq` is in the host's order.
     Ack { seq: u64 },
     /// The session is over for this guest.
@@ -137,9 +158,68 @@ impl Invite {
         ok.then(|| Invite { address: address.to_string(), key: key.to_ascii_lowercase() })
     }
 
+    /// What the join field takes: an invite link, or only the address of the
+    /// computer that hosts (where a Minecraft server among friends runs too,
+    /// say), which asks its owner to let one in.
+    pub fn read(text: &str) -> Option<Invite> {
+        if let Some(invite) = Invite::parse(text) {
+            return Some(invite);
+        }
+        let text = text.trim();
+        let (host, port) = match text.strip_prefix('[') {
+            Some(rest) => {
+                let (host, after) = rest.split_once(']')?;
+                (host, if after.is_empty() { None } else { Some(after.strip_prefix(':')?) })
+            }
+            None if text.matches(':').count() == 1 => text.split_once(':').map(|(h, p)| (h, Some(p)))?,
+            None => (text, None),
+        };
+        if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c)) {
+            return None;
+        }
+        let port = match port {
+            Some(p) => p.parse::<u16>().ok()?,
+            None => PORT,
+        };
+        // A Minecraft server's usual port is not Massif's.
+        let port = if port == 25565 { PORT } else { port };
+        let address = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+        Some(Invite { address, key: String::new() })
+    }
+
     pub fn link(&self) -> String {
         format!("{SCHEME}{}/{}", self.address, self.key)
     }
+}
+
+/// The Generator's graph as a session shares it: without where its editor
+/// looks.
+pub fn shared_graph(mut graph: Value) -> Value {
+    if let Some(editor) = graph.get_mut("editor").and_then(Value::as_object_mut) {
+        for k in OWN_LAYOUT {
+            editor.remove(k);
+        }
+        if editor.is_empty()
+            && let Some(g) = graph.as_object_mut()
+        {
+            g.remove("editor");
+        }
+    }
+    graph
+}
+
+/// Another's graph as one takes it: theirs, seen from where one looks.
+pub fn own_graph(mut theirs: Value, mine: &Value) -> Value {
+    let Some(mine) = mine.get("editor").and_then(Value::as_object) else { return theirs };
+    for k in OWN_LAYOUT {
+        if let Some(v) = mine.get(k)
+            && let Some(g) = theirs.as_object_mut()
+            && let Some(editor) = g.entry("editor").or_insert_with(|| Value::Object(Default::default())).as_object_mut()
+        {
+            editor.insert(k.to_string(), v.clone());
+        }
+    }
+    theirs
 }
 
 pub fn write_frame(w: &mut impl Write, kind: u8, payload: &[u8]) -> std::io::Result<()> {
@@ -234,6 +314,12 @@ struct Conn {
     member: bool,
 }
 
+/// Someone with no link, waiting for the owner to let them in.
+pub struct Knock {
+    pub id: u32,
+    pub name: String,
+}
+
 /// The session as its host runs it.
 pub struct Host {
     pub port: u16,
@@ -245,6 +331,9 @@ pub struct Host {
     events: Receiver<HostEvent>,
     conns: HashMap<u32, Conn>,
     pub members: Vec<Member>,
+    pub knocks: Vec<Knock>,
+    /// What the owner answered them, for the next [`Host::poll`].
+    answers: Vec<(u32, Option<Role>)>,
     stop: Arc<AtomicBool>,
     roster_dirty: bool,
     roster_at: Instant,
@@ -257,6 +346,10 @@ pub struct Polled {
     pub changed: bool,
     /// Who came and went, and what went wrong, to say.
     pub notes: Vec<String>,
+    /// A guest's change to the Generator's graph.
+    pub graph: Option<Value>,
+    /// Someone now waits to be let in.
+    pub knocked: bool,
 }
 
 impl Host {
@@ -305,7 +398,9 @@ impl Host {
             keys: [new_key(), new_key()],
             events,
             conns: HashMap::new(),
-            members: vec![Member { id: 0, name: owner.to_string(), color: COLORS[0], role: Role::Owner, view: None }],
+            members: vec![Member { id: 0, name: owner.to_string(), color: COLORS[0], role: Role::Owner, view: None, graph: None }],
+            knocks: Vec::new(),
+            answers: Vec::new(),
             stop,
             roster_dirty: true,
             roster_at: Instant::now(),
@@ -346,12 +441,23 @@ impl Host {
         }
     }
 
-    /// Where the owner looks.
-    pub fn show(&mut self, view: Option<View>) {
-        if self.members[0].view != view {
-            self.members[0].view = view;
+    /// Where the owner looks, and points on the graph.
+    pub fn show(&mut self, view: Option<View>, graph: Option<[f32; 2]>) {
+        if (self.members[0].view, self.members[0].graph) != (view, graph) {
+            (self.members[0].view, self.members[0].graph) = (view, graph);
             self.roster_dirty = true;
         }
+    }
+
+    /// The owner's change to the Generator's graph, to everyone.
+    pub fn publish_graph(&self, graph: &Value) {
+        let (kind, payload) = json(&Msg::Graph { graph: graph.clone(), from: 0 });
+        self.broadcast(kind, &payload, None);
+    }
+
+    /// Lets someone waiting in as `role`, or not (none).
+    pub fn answer(&mut self, id: u32, role: Option<Role>) {
+        self.answers.push((id, role));
     }
 
     pub fn set_role(&mut self, id: u32, role: Role) {
@@ -370,9 +476,7 @@ impl Host {
     }
 
     fn drop_conn(&mut self, id: u32) -> Option<String> {
-        if let Some(c) = self.conns.remove(&id) {
-            let _ = c.out.send(Out::Close);
-        }
+        self.close(id);
         let at = self.members.iter().position(|m| m.id == id)?;
         self.roster_dirty = true;
         Some(self.members.remove(at).name)
@@ -395,6 +499,17 @@ impl Host {
                 HostEvent::Frame(id, kind, payload) => self.frame(id, kind, payload, world, session, &mut polled),
             }
         }
+        for (id, role) in std::mem::take(&mut self.answers) {
+            let Some(at) = self.knocks.iter().position(|k| k.id == id) else { continue };
+            let name = self.knocks.remove(at).name;
+            match role {
+                Some(role) => self.admit(id, name, role, world, &mut polled),
+                None => {
+                    self.send(id, json(&Msg::Bye { reason: tr!("The host did not let you in").into() }));
+                    self.close(id);
+                }
+            }
+        }
         if self.roster_dirty && self.roster_at.elapsed() >= Duration::from_millis(100) {
             self.roster_dirty = false;
             self.roster_at = Instant::now();
@@ -410,9 +525,11 @@ impl Host {
         match (member, kind, msg) {
             (false, JSON, Some(Msg::Hello { key, name, version })) => {
                 let role = if key == self.keys[0] {
-                    Role::Editor
+                    Some(Role::Editor)
                 } else if key == self.keys[1] {
-                    Role::Viewer
+                    Some(Role::Viewer)
+                } else if key.is_empty() {
+                    None
                 } else {
                     self.send(id, json(&Msg::Bye { reason: tr!("This invite link is no longer valid: ask for a new one").into() }));
                     return self.close(id);
@@ -424,17 +541,20 @@ impl Host {
                 }
                 let name: String = name.trim().chars().filter(|c| !c.is_control()).take(32).collect();
                 let name = if name.is_empty() { tr!("Guest {id}", id) } else { name };
-                let color = COLORS[self.members.len() % COLORS.len()];
-                self.members.push(Member { id, name: name.clone(), color, role, view: None });
-                self.roster_dirty = true;
-                if let Some(c) = self.conns.get_mut(&id) {
-                    c.member = true;
-                    let _ = c.out.send(Out::Frame(JSON, json(&Msg::Welcome { you: id, role }).1));
-                    // The map as it is: what changes from now on is sent after it.
-                    let _ = c.out.send(Out::Map(Box::new(world.snapshot())));
+                match role {
+                    // A second hello from someone already waiting.
+                    _ if self.knocks.iter().any(|k| k.id == id) => self.close(id),
+                    Some(role) => self.admit(id, name, role, world, polled),
+                    None if self.knocks.len() >= KNOCKS => {
+                        self.send(id, json(&Msg::Bye { reason: tr!("Too many people are already waiting for the host").into() }));
+                        self.close(id);
+                    }
+                    None => {
+                        polled.notes.push(tr!("{name} wants to join", name));
+                        polled.knocked = true;
+                        self.knocks.push(Knock { id, name });
+                    }
                 }
-                let role = role.label();
-                polled.notes.push(tr!("{name} joined as {role}", name, role));
             }
             (true, CHANGE, None) if payload.len() >= 8 => {
                 let seq = u64::from_le_bytes(payload[..8].try_into().unwrap_or_default());
@@ -452,12 +572,22 @@ impl Host {
                 }
                 self.send(id, json(&Msg::Ack { seq }));
             }
-            (true, JSON, Some(Msg::View { view })) => {
+            (true, JSON, Some(Msg::View { view, graph })) => {
                 if let Some(m) = self.members.iter_mut().find(|m| m.id == id)
-                    && m.view != view
+                    && (m.view, m.graph) != (view, graph)
                 {
-                    m.view = view;
+                    (m.view, m.graph) = (view, graph);
                     self.roster_dirty = true;
+                }
+            }
+            (true, JSON, Some(Msg::Graph { graph, .. })) => {
+                if graph.is_object() && self.members.iter().any(|m| m.id == id && m.role == Role::Editor) {
+                    // Back to its sender too: that tells it where its change stands.
+                    let (kind, payload) = json(&Msg::Graph { graph: graph.clone(), from: id });
+                    self.broadcast(kind, &payload, None);
+                    polled.graph = Some(graph);
+                } else {
+                    self.send(id, json(&Msg::Graph { graph: Value::Null, from: id }));
                 }
             }
             // Anything else from a guest not in: it goes.
@@ -466,7 +596,21 @@ impl Host {
         }
     }
 
+    fn admit(&mut self, id: u32, name: String, role: Role, world: &mut World, polled: &mut Polled) {
+        let Some(c) = self.conns.get_mut(&id) else { return };
+        c.member = true;
+        let _ = c.out.send(Out::Frame(JSON, json(&Msg::Welcome { you: id, role }).1));
+        // The map as it is: what changes from now on is sent after it.
+        let _ = c.out.send(Out::Map(Box::new(world.snapshot())));
+        let color = COLORS[self.members.len() % COLORS.len()];
+        self.members.push(Member { id, name: name.clone(), color, role, view: None, graph: None });
+        self.roster_dirty = true;
+        let role = role.label();
+        polled.notes.push(tr!("{name} joined as {role}", name, role));
+    }
+
     fn close(&mut self, id: u32) {
+        self.knocks.retain(|k| k.id != id);
         if let Some(c) = self.conns.remove(&id) {
             let _ = c.out.send(Out::Close);
         }
@@ -490,7 +634,7 @@ impl Drop for Host {
 }
 
 fn peers(members: &[Member], me: u32) -> Vec<Peer> {
-    members.iter().filter(|m| m.id != me).filter_map(|m| Some(Peer { name: m.name.clone(), color: m.color, view: m.view? })).collect()
+    members.iter().filter(|m| m.id != me && (m.view.is_some() || m.graph.is_some())).map(|m| Peer { name: m.name.clone(), color: m.color, view: m.view, graph: m.graph }).collect()
 }
 
 /// What a guest's connection brings.
@@ -499,6 +643,7 @@ pub enum GuestEvent {
     Map(Box<World>),
     Others(Vec<u8>),
     Ack(u64),
+    Graph { graph: Value, from: u32 },
     Roster(Vec<Member>),
     Closed(String),
 }
@@ -514,6 +659,8 @@ pub struct Guest {
     /// The map came and was opened.
     pub joined: bool,
     view_at: Option<Instant>,
+    /// One's graph changes the host has not sent back yet.
+    graph_pending: u32,
 }
 
 impl Guest {
@@ -526,8 +673,15 @@ impl Guest {
         let address = invite.address.clone();
         let _ = std::thread::Builder::new().name("massif team guest".into()).spawn(move || {
             let reason = (|| -> Result<String, String> {
-                let addr = address.to_socket_addrs().map_err(|e| tr!("{address}: {e}", address, e))?.next().ok_or_else(|| tr!("{address}: no such address", address))?;
-                let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| tr!("Could not reach the host ({address}): {e}", address, e))?;
+                let addresses = address.to_socket_addrs().map_err(|e| tr!("{address}: {e}", address, e))?;
+                // A name may give several (IPv6 first, where the host listens on IPv4).
+                let mut refused = None;
+                let stream = addresses.into_iter().find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(10)).map_err(|e| refused = Some(e)).ok());
+                let stream = match (stream, refused) {
+                    (Some(stream), _) => stream,
+                    (None, Some(e)) => return Err(tr!("Could not reach the host ({address}): {e}", address, e)),
+                    (None, None) => return Err(tr!("{address}: no such address", address)),
+                };
                 let _ = stream.set_nodelay(true);
                 let w = writer(stream.try_clone().map_err(|e| e.to_string())?);
                 let (kind, payload) = json(&hello);
@@ -541,6 +695,7 @@ impl Guest {
                             Ok(Msg::Welcome { you, role }) => GuestEvent::Welcome { you, role },
                             Ok(Msg::Roster { members }) => GuestEvent::Roster(members),
                             Ok(Msg::Ack { seq }) => GuestEvent::Ack(seq),
+                            Ok(Msg::Graph { graph, from }) => GuestEvent::Graph { graph, from },
                             Ok(Msg::Bye { reason }) => return Ok(reason),
                             _ => continue,
                         },
@@ -556,7 +711,7 @@ impl Guest {
             .unwrap_or_else(|e| e);
             let _ = tx.send(GuestEvent::Closed(reason));
         });
-        Guest { invite, out, events, you: None, role: Role::Viewer, members: Vec::new(), joined: false, view_at: None }
+        Guest { invite, out, events, you: None, role: Role::Viewer, members: Vec::new(), joined: false, view_at: None, graph_pending: 0 }
     }
 
     fn send(&self, frame: (u8, Vec<u8>)) {
@@ -572,19 +727,27 @@ impl Guest {
         }
     }
 
-    /// Where one looks, ten times a second at most.
-    pub fn show(&mut self, view: Option<View>) {
-        if self.view_at.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
+    /// One's change to the Generator's graph, for the host to put in its order.
+    pub fn publish_graph(&mut self, graph: &Value) {
+        let Some(from) = self.you else { return };
+        self.graph_pending += 1;
+        self.send(json(&Msg::Graph { graph: graph.clone(), from }));
+    }
+
+    /// Where one looks and points, ten times a second at most.
+    pub fn show(&mut self, view: Option<View>, graph: Option<[f32; 2]>) {
+        // Nothing before being let in: the host drops who talks out of turn.
+        if self.you.is_none() || self.view_at.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
             return;
         }
         self.view_at = Some(Instant::now());
-        self.send(json(&Msg::View { view }));
+        self.send(json(&Msg::View { view, graph }));
     }
 
     pub fn take(&mut self) -> Vec<GuestEvent> {
-        let events: Vec<GuestEvent> = self.events.try_iter().collect();
-        for e in &events {
-            match e {
+        let mut events = Vec::new();
+        for e in self.events.try_iter() {
+            match &e {
                 GuestEvent::Welcome { you, role } => {
                     self.you = Some(*you);
                     self.role = *role;
@@ -595,8 +758,15 @@ impl Guest {
                         self.role = me.role;
                     }
                 }
+                GuestEvent::Graph { from, .. } if Some(*from) == self.you => {
+                    self.graph_pending = self.graph_pending.saturating_sub(1);
+                    continue;
+                }
+                // Made before one's own latest reached the host, which keeps that one.
+                GuestEvent::Graph { .. } if self.graph_pending > 0 => continue,
                 _ => {}
             }
+            events.push(e);
         }
         events
     }
@@ -643,17 +813,46 @@ fn pointer(v: &View) -> Option<[f64; 3]> {
     ((v.target[0] - middle[0]).abs() > 1.5 || (v.target[2] - middle[1]).abs() > 1.5).then_some(v.target)
 }
 
+/// Their name on their colour, at `at`.
+fn tag(painter: &egui::Painter, at: egui::Pos2, anchor: egui::Align2, c: egui::Color32, name: &str) {
+    use egui::{Color32, FontId, vec2};
+    let galley = painter.layout_no_wrap(name.to_owned(), FontId::proportional(12.0), Color32::WHITE);
+    painter.rect_filled(anchor.anchor_size(at, galley.size()).expand2(vec2(4.0, 1.0)), 3.0, c.gamma_multiply(0.55));
+    painter.text(at, anchor, name, FontId::proportional(12.0), Color32::WHITE);
+}
+
+/// Their pointer on the land: an arrow with its tip at `at`, heading as they
+/// look (from their eye's side, `from`), their name behind it.
+fn arrow(painter: &egui::Painter, at: egui::Pos2, from: Option<egui::Pos2>, c: egui::Color32, name: &str) {
+    use egui::{Color32, Shape, Stroke, vec2};
+    // Seen straight from above, or with no eye on screen: as a mouse pointer leans.
+    let dir = from.map(|f| at - f).filter(|d| d.length() > 4.0).map_or(vec2(-0.5, -0.866), |d| d.normalized());
+    let side = vec2(-dir.y, dir.x);
+    let back = at - dir * 18.0;
+    let (left, right, notch) = (back + side * 9.0, back - side * 9.0, at - dir * 12.0);
+    painter.add(Shape::convex_polygon(vec![at, left, notch], c, Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![at, notch, right], c, Stroke::NONE));
+    painter.add(Shape::closed_line(vec![at, left, notch, right], Stroke::new(1.5, Color32::from_black_alpha(200))));
+    tag(painter, at - dir * 30.0, egui::Align2::CENTER_CENTER, c, name);
+}
+
+/// The others' mouse pointers on the Generator's graph.
+pub fn draw_graph(painter: &egui::Painter, peers: &[Peer], to_screen: impl Fn([f32; 2]) -> egui::Pos2) {
+    for p in peers {
+        if let Some(at) = p.graph {
+            cursor(painter, to_screen(at), egui::Color32::from_rgb(p.color[0], p.color[1], p.color[2]), &p.name);
+        }
+    }
+}
+
 /// Their mouse pointer, its tip at `at`, in their colour with their name.
 fn cursor(painter: &egui::Painter, at: egui::Pos2, c: egui::Color32, name: &str) {
-    use egui::{Align2, Color32, FontId, Shape, Stroke, vec2};
+    use egui::{Color32, Shape, Stroke, vec2};
     let p = |x: f32, y: f32| at + vec2(x, y);
     painter.add(Shape::convex_polygon(vec![p(0.0, 0.0), p(12.0, 11.0), p(0.0, 16.0)], c, Stroke::NONE));
     painter.add(Shape::convex_polygon(vec![p(3.0, 12.0), p(7.0, 11.0), p(10.0, 18.0), p(6.5, 19.5)], c, Stroke::NONE));
     painter.add(Shape::closed_line(vec![p(0.0, 0.0), p(12.0, 11.0), p(7.0, 11.5), p(10.0, 18.0), p(6.5, 19.5), p(3.5, 13.0), p(0.0, 16.0)], Stroke::new(1.5, Color32::from_black_alpha(200))));
-    let galley = painter.layout_no_wrap(name.to_owned(), FontId::proportional(12.0), Color32::WHITE);
-    let label = p(12.0, 18.0);
-    painter.rect_filled(Align2::LEFT_TOP.anchor_size(label, galley.size()).expand2(vec2(4.0, 1.0)), 3.0, c.gamma_multiply(0.55));
-    painter.text(label, Align2::LEFT_TOP, name, FontId::proportional(12.0), Color32::WHITE);
+    tag(painter, p(12.0, 18.0), egui::Align2::LEFT_TOP, c, name);
 }
 
 /// The others' eye, name and view on the 2D map: the view's outline (the
@@ -663,7 +862,7 @@ pub fn draw_2d(painter: &egui::Painter, peers: &[Peer], to_screen: impl Fn(f64, 
     use egui::{Align2, Color32, FontId, Stroke};
     for p in peers {
         let c = Color32::from_rgb(p.color[0], p.color[1], p.color[2]);
-        let v = &p.view;
+        let Some(v) = &p.view else { continue };
         let eye = to_screen(v.eye[0], v.eye[2]);
         if let Some([x0, z0, x1, z1]) = v.area {
             let r = egui::Rect::from_two_pos(to_screen(x0, z0), to_screen(x1, z1));
@@ -682,7 +881,7 @@ pub fn draw_2d(painter: &egui::Painter, peers: &[Peer], to_screen: impl Fn(f64, 
         painter.rect_filled(Align2::CENTER_TOP.anchor_size(at, galley.size()).expand2(egui::vec2(4.0, 1.0)), 3.0, Color32::from_black_alpha(150));
         painter.text(at, Align2::CENTER_TOP, &p.name, FontId::proportional(12.0), Color32::WHITE);
         if let Some(t) = pointer(v) {
-            cursor(painter, to_screen(t[0], t[2]), c, &p.name);
+            arrow(painter, to_screen(t[0], t[2]), Some(eye), c, &p.name);
         }
     }
 }
@@ -701,7 +900,7 @@ pub fn draw_3d(painter: &egui::Painter, peers: &[Peer], eye: [f64; 3], to_screen
     use egui::{Align2, Color32, FontId, Stroke};
     for p in peers {
         let c = Color32::from_rgb(p.color[0], p.color[1], p.color[2]);
-        let v = &p.view;
+        let Some(v) = &p.view else { continue };
         if let Some([x0, z0, x1, z1]) = v.area {
             let y = v.target[1];
             let corners = [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]];
@@ -714,8 +913,10 @@ pub fn draw_3d(painter: &egui::Painter, peers: &[Peer], eye: [f64; 3], to_screen
                 }
             }
         }
-        if let Some(at) = pointer(v).and_then(&to_screen) {
-            cursor(painter, at, c, &p.name);
+        if let Some((t, at)) = pointer(v).and_then(|t| Some((t, to_screen(t)?))) {
+            // A step from the tip towards their eye gives the heading, even with the eye behind the camera.
+            let from = to_screen(std::array::from_fn(|k| t[k] + (v.eye[k] - t[k]) * 0.05));
+            arrow(painter, at, from, c, &p.name);
         }
         let Some(at) = to_screen(v.eye) else { continue };
         if let Some(t) = to_screen(v.target) {
@@ -747,7 +948,7 @@ pub fn game_peers(dir: &std::path::Path) -> Vec<Peer> {
         return Vec::new();
     }
     let list: Vec<One> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    list.into_iter().map(|o| Peer { name: o.name, color: [(o.color >> 16) as u8, (o.color >> 8) as u8, o.color as u8], view: o.view }).collect()
+    list.into_iter().map(|o| Peer { name: o.name, color: [(o.color >> 16) as u8, (o.color >> 8) as u8, o.color as u8], view: Some(o.view), graph: None }).collect()
 }
 
 #[cfg(test)]
@@ -872,8 +1073,8 @@ mod tests {
         assert_eq!(height(&world, 300), 64.0);
 
         // Views go round.
-        editor.show(Some(View { eye: [1.0, 2.0, 3.0], target: [0.0; 3], area: None, center: None }));
-        host.show(Some(View { eye: [9.0, 9.0, 9.0], target: [0.0; 3], area: Some([0.0, 0.0, 8.0, 8.0]), center: None }));
+        editor.show(Some(View { eye: [1.0, 2.0, 3.0], target: [0.0; 3], area: None, center: None }), None);
+        host.show(Some(View { eye: [9.0, 9.0, 9.0], target: [0.0; 3], area: Some([0.0, 0.0, 8.0, 8.0]), center: None }), Some([5.0, 6.0]));
         wait_for(|| {
             host.poll(&mut world, &mut host_session);
             viewer.take();
@@ -881,6 +1082,41 @@ mod tests {
             names.contains(&"Ed".to_string()) && names.contains(&"Owner".to_string())
         });
         assert!(viewer.peers().iter().all(|p| p.name != "Vi"));
+        assert!(viewer.peers().iter().any(|p| p.graph == Some([5.0, 6.0])));
+
+        // The graph: the editor's change reaches the host and the viewer, not
+        // the editor back; the host's reaches both; a viewer's is not taken.
+        let graph = |n: u32| serde_json::json!({ "nodes": n });
+        editor.publish_graph(&graph(1));
+        let (mut at_host, mut at_viewer) = (None, None);
+        wait_for(|| {
+            at_host = host.poll(&mut world, &mut host_session).graph.or(at_host.take());
+            for e in viewer.take() {
+                if let GuestEvent::Graph { graph, .. } = e {
+                    at_viewer = Some(graph);
+                }
+            }
+            assert!(editor.take().iter().all(|e| !matches!(e, GuestEvent::Graph { .. })));
+            at_viewer.is_some() && editor.graph_pending == 0
+        });
+        assert_eq!((at_host, at_viewer), (Some(graph(1)), Some(graph(1))));
+        host.publish_graph(&graph(2));
+        let mut at_editor = None;
+        wait_for(|| {
+            for e in editor.take() {
+                if let GuestEvent::Graph { graph, .. } = e {
+                    at_editor = Some(graph);
+                }
+            }
+            at_editor.is_some()
+        });
+        assert_eq!(at_editor, Some(graph(2)));
+        viewer.publish_graph(&graph(3));
+        wait_for(|| {
+            assert!(host.poll(&mut world, &mut host_session).graph.is_none());
+            viewer.take();
+            viewer.graph_pending == 0
+        });
 
         // A kicked guest is told why.
         let id = viewer.you.unwrap();
@@ -895,6 +1131,64 @@ mod tests {
             closed.is_some()
         });
         assert!(closed.unwrap().contains("removed"));
+    }
+
+    #[test]
+    fn a_server_address_reads_as_a_request_to_join() {
+        let ask = |text| Invite::read(text).map(|i| (i.address, i.key));
+        let at = |a: &str| Some((a.to_string(), String::new()));
+        assert_eq!(ask(" 192.168.1.20 "), at("192.168.1.20:47150"));
+        assert_eq!(ask("play.example.net:25565"), at("play.example.net:47150"));
+        assert_eq!(ask("10.0.0.2:5000"), at("10.0.0.2:5000"));
+        assert_eq!(ask("fe80::1"), at("[fe80::1]:47150"));
+        assert_eq!(ask("[::1]:5000"), at("[::1]:5000"));
+        for bad in ["", "two words", "https://example.com", "massif://join/host:1/short", "host:port", "host:70000"] {
+            assert_eq!(ask(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_graph_is_shared_without_where_one_looks() {
+        let mine = serde_json::json!({ "nodes": 1, "editor": { "view": [1, 2, 3], "exposed": ["a"] } });
+        let theirs = serde_json::json!({ "nodes": 2, "editor": { "view": [9, 9, 9] } });
+        assert_eq!(shared_graph(theirs.clone()), serde_json::json!({ "nodes": 2 }));
+        assert_eq!(own_graph(shared_graph(theirs), &mine), serde_json::json!({ "nodes": 2, "editor": { "view": [1, 2, 3] } }));
+    }
+
+    /// Without a link: nothing comes until the owner lets one in, or not.
+    #[test]
+    fn a_guest_without_a_link_waits_for_the_owner() {
+        let mut world = map();
+        let mut host = Host::start(0, "Owner").unwrap();
+        let mut session = Session::new(&mut world);
+        let address = format!("127.0.0.1:{}", host.port);
+        let mut asked = Guest::connect(Invite::read(&address).unwrap(), "Ann");
+        let mut other = Guest::connect(Invite::read(&address).unwrap(), "Bob");
+        wait_for(|| {
+            host.poll(&mut world, &mut session);
+            host.knocks.len() == 2
+        });
+        // Looking around while waiting sends nothing.
+        asked.show(None, None);
+        assert!(asked.take().is_empty() && host.members.len() == 1);
+        let id = |host: &Host, name: &str| host.knocks.iter().find(|k| k.name == name).unwrap().id;
+        let (ann, bob) = (id(&host, "Ann"), id(&host, "Bob"));
+        host.answer(ann, Some(Role::Viewer));
+        host.answer(bob, None);
+        let (mut map, mut refused) = (false, None);
+        wait_for(|| {
+            host.poll(&mut world, &mut session);
+            map |= asked.take().iter().any(|e| matches!(e, GuestEvent::Map(_)));
+            for e in other.take() {
+                if let GuestEvent::Closed(r) = e {
+                    refused = Some(r);
+                }
+            }
+            map && refused.is_some()
+        });
+        assert_eq!(asked.role, Role::Viewer);
+        assert!(refused.unwrap().contains("did not let you in"));
+        assert!(host.knocks.is_empty());
     }
 
     #[test]

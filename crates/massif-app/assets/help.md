@@ -71,6 +71,7 @@ With Massif's mod for Fabric, NeoForge or Forge (Minecraft 26.1 to 26.4), **G** 
 - The **Versions** button at the right of the top bar names that version and opens the panel; a dot says that a contribution waits or is under review.
 
 ## Working together (beta)
+- **Live**: **File ▸ Work Together…**, or **Work Together…** on the home screen. **Start hosting** and send an invite link, or let the others type your computer's address: they wait until you click **Let in**, **As viewer** or **Refuse**. Each sees the others' eye, an arrow where their mouse is on the land, and on the Generator's graph, which is shared, their mouse.
 One person, the **owner**, keeps the map; **contributors** start from a version of it and send their changes back as a small `.massifpatch` file. Everything is in the **Versions** panel.
 - **Export my changes…** writes the tiles changed since a version, each with what it was, signed with your name and a message. **Import a contribution…** brings one in; a contribution to another map is refused, and the terrains and layers it uses are added to the map.
 - **A zone through another tool**: **Export a zone…** (File ▸ Export Region…) with **Review it when it comes back** keeps a version and writes `zone.json` beside the images. Brought back with **Import a contribution…** (or Import Mask…, **Review…**), the images are painted onto that version and compared with it; tiles only a hair off through the heightmap are left out.

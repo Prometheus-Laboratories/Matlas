@@ -182,6 +182,8 @@ pub enum HomeAction {
     Update,
     /// The block palettes window.
     EditPalettes,
+    /// Host a map or join someone's.
+    Team,
 }
 
 /// The background behind the home screen: one frame of it, dithered for
@@ -398,6 +400,9 @@ impl Home {
         }
         if nav(ui, Icon::Import, tr!("Import a Minecraft world…"), false).on_hover_text(tr!("A Minecraft Java world: its folder, or its region files (.mca)")).clicked() {
             *action = Some(HomeAction::ImportMinecraft);
+        }
+        if nav(ui, Icon::Users, tr!("Work Together…"), false).on_hover_text(tr!("Join someone's map, with their invite link or their computer's address, or host yours")).clicked() {
+            *action = Some(HomeAction::Team);
         }
         ui.add_space(20.0);
         ui.horizontal(|ui| {

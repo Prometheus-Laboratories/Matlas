@@ -592,6 +592,10 @@ pub fn ui(p: &mut TerrainPanel, ui: &mut Ui) {
     let hovered = pointer.is_some_and(|q| canvas.contains(q)) && ui.rect_contains_pointer(canvas);
     let zoom = p.view.zoom;
     let read_only = p.read_only();
+    // For the others in a session, who see the outermost graph.
+    if hovered && p.outer.is_empty() {
+        p.pointer = pointer.map(|q| to_graph(p, origin, q));
+    }
 
     // A mouse wheel or a pinch zooms around the pointer (around the view's
     // middle over the minimap); two fingers on a trackpad move the view, as
@@ -947,6 +951,9 @@ pub fn ui(p: &mut TerrainPanel, ui: &mut Ui) {
     minimap(p, ui, canvas, &pal);
     notice_ui(p, ui, canvas, now, &pal);
     search_ui(p, ui, &pal);
+    if p.outer.is_empty() {
+        crate::team::draw_graph(&painter, &p.peers, |g| to_screen(p, origin, g));
+    }
 }
 
 /// Tab over the canvas, no text typed in: the canvas's (opening and

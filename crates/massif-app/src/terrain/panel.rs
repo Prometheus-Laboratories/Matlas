@@ -409,6 +409,10 @@ pub struct TerrainPanel {
     pub frame_all_pending: bool,
     /// Where the canvas was drawn last, on screen.
     pub canvas_rect: Rect,
+    /// In a session: one's pointer on the world's graph, for the others (in
+    /// graph units, taken each frame), and theirs.
+    pub pointer: Option<[f32; 2]>,
+    pub peers: Arc<Vec<crate::team::Peer>>,
     /// While a wire is drawn: the Map Output's folded group whose header
     /// it rests on, open once it has stayed there a moment.
     pub magnet: Option<super::canvas::Spring>,
@@ -610,6 +614,8 @@ impl TerrainPanel {
             fit_pending: true,
             frame_all_pending: false,
             canvas_rect: Rect::NOTHING,
+            pointer: None,
+            peers: Arc::default(),
             magnet: None,
             group_pick: None,
             written: None,
@@ -1214,6 +1220,25 @@ impl TerrainPanel {
             let cam = ViewerCamera::of(&self.look, &self.view3d.camera);
             self.set_camera(o, cam);
         }
+    }
+
+    /// Another person's change to the world's graph, now in the document:
+    /// taken in place, so what one looks at, is inside of and has selected
+    /// stays. The undo history goes: a step back would take theirs back too.
+    pub fn take_shared(&mut self, doc: &crate::doc::Document) {
+        // An area's own graph is shown: the world's is read when back on it.
+        if self.loaded != Some(None) {
+            return;
+        }
+        let stored = &doc.world.meta.terrain_graph;
+        let Some(mut g) = stored.as_ref().and_then(|v| serde_json::from_value::<Graph>(v.clone()).ok()) else { return };
+        g.upgrade();
+        self.restore(Snap { layout: Layout::of(&g), doc: g, crumbs: self.crumbs() });
+        self.auto_place();
+        self.undo.clear();
+        self.redo.clear();
+        self.written = Some(stored.clone());
+        self.dirty = false;
     }
 
     /// Before the map is saved: the canvas's view and the viewer's camera

@@ -19,10 +19,16 @@ before Massif 1.1.
 
 ## Live, together
 
-**File ▸ Work Together…** puts several Massifs on one map at the same time,
-each person's strokes showing in the others' maps as they are made. Their
-mouse pointer shows on the land, in their colour with their name, on the map
-and in 3D, while it is off the middle of their view.
+**File ▸ Work Together…** (or **Work Together…** on the home screen) puts
+several Massifs on one map at the same time, each person's strokes showing
+in the others' maps as they are made. Where their mouse is on the land, an
+arrow in their colour points the way they look, with their name, on the map
+and in 3D, while it is off the middle of their view. The **Generator**'s
+graph is shared too (the map's graph, not an area's own): each sees the
+others' nodes move, and their mouse on it while both look at its top level.
+The graph goes whole, so of two changes made in the same instant the last to
+reach the host is kept, and another's change clears your undo history of the
+graph.
 
 - **Without a Minecraft server** (a map of your own, or a singleplayer world
   linked to the game): **Start hosting** opens a port on your computer
@@ -35,6 +41,13 @@ and in 3D, while it is off the middle of their view.
   on your router or use a VPN such as Tailscale, and type its address in
   **Address**. **New links** stops the old ones letting anyone in. In the
   game, `/massif invite` shows your link, to click and copy.
+- **Without a link**: under **Join a map**, type the address of the computer
+  that hosts instead (`192.168.1.20`; where your friend's Minecraft server
+  runs on the same computer, the server's address does, its port 25565 read
+  as Massif's). Nothing is sent to you until the host, whose Massif shows
+  your name under **Waiting to get in**, clicks **Let in**, **As viewer** or
+  **Refuse**. The host must have clicked **Start hosting**: a server rented
+  elsewhere, with no Massif running on it, cannot be joined this way.
 - **On a Minecraft server, or a world opened to LAN**, the session goes
   through the game (see [Live in Minecraft](minecraft-link.md)): an admin
   types `/massif invite <player>` (or `/massif invite <player> viewer`),
