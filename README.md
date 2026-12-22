@@ -150,6 +150,13 @@ structure files, painted as layers.
 </tr>
 </table>
 
+### Live in Minecraft
+
+Press **G** in the game and Massif opens on the land around you: what you
+change there shows in your world as you make it, in singleplayer or on a
+server, with Fabric, NeoForge or Forge (26.1 to 26.4).
+[The mod: features, install and commands](mod/README.md).
+
 ### And also
 
 - **WorldPainter import.** `.world` files are read directly, without Java: a

@@ -1,95 +1,95 @@
-# Massif pour Minecraft
+# Massif for Minecraft
 
-Le mod relie votre monde Minecraft à [Massif](../README.md), l'éditeur de cartes. Appuyez sur **G** en jeu : Massif s'ouvre sur le terrain autour de vous, et ce que vous y modifiez (relief, terrains, biomes, structures, eau) apparaît dans le jeu environ une demi-seconde après chaque coup de pinceau. Rien à exporter.
+The mod links your Minecraft world to [Massif](../README.md), the map editor. Press **G** in the game: Massif opens on the land around you, and what you change there (relief, terrains, biomes, structures, water) shows in the game about half a second after each stroke. Nothing to export.
 
-**Minecraft Java 26.1 à 26.4**, avec **Fabric** (+ Fabric API), **NeoForge** ou **Forge**. Solo et multijoueur.
+**Minecraft Java 26.1 to 26.4**, with **Fabric** (+ Fabric API), **NeoForge** or **Forge**. Singleplayer and multiplayer.
 
-## Fonctionnalités
+## Features
 
-- **Direct** : chaque changement de Massif est écrit dans le monde et encadré de votre couleur.
-- **Aperçu** : vous seul voyez les changements, jusqu'à **Valider** ou **Rejeter**.
-- **Annuler / Rétablir** : le jeu et Massif partagent le même historique.
-- **Zone ici / Monde entier** : importe les 33 × 33 chunks autour de vous, ou jusqu'à 16 384 chunks enregistrés.
-- **Synchro monde** : ce qui change en jeu (blocs posés ou cassés, explosions, autres joueurs) arrive dans Massif.
-- **Synchro météo** : les vues 3D de Massif suivent l'heure et la météo du monde.
-- **Collaboration** : plusieurs Massif dessinent le même terrain.
-- **Joueurs et caméra** : les joueurs apparaissent dans Massif avec leur skin ; en jeu, un œil montre où chacun regarde dans Massif.
-- **Téléportation** : clic droit sur la carte 2D de Massif ▸ *Teleport here in the game* (créatif, spectateur ou admin).
-- **Administration** (serveur) : choix de qui peut se lier, journal des constructions avec annulation par joueur.
+- **Live**: each change made in Massif is written into the world and outlined in your colour.
+- **Preview**: only you see the changes, until you **Apply** or **Discard** them.
+- **Undo / Redo**: the game and Massif share one history.
+- **New area here / Whole world**: imports the 33 × 33 chunks around you, or up to 16,384 saved chunks.
+- **World sync**: what changes in the game (blocks placed or broken, explosions, other players) comes into Massif.
+- **Event sync**: Massif's 3D views follow the world's time of day and weather.
+- **Live collab**: several Massifs draw on the same land.
+- **Players and camera**: players show in Massif with their skins; in the game, an eye shows where each one looks in Massif.
+- **Teleport**: right-click Massif's 2D map ▸ *Teleport here in the game* (creative, spectator or admin).
+- **Admin** (servers): who may link, and a build log with undo per change.
 
-Seul ce que Massif a modifié est écrit : les blocs que vous posez en jeu restent, sauf si Massif change le même bloc.
+Only what Massif changed is written: blocks you placed in the game stay, unless Massif changes the same block.
 
-## Installation
+## Install
 
-Il faut **le mod** et **l'application Massif**, à construire tous les deux depuis la même branche de ce dépôt.
+You need **the mod** and **the Massif app**, both built from the same branch of this repository.
 
-1. Construisez l'application (Rust, version fixée par `rust-toolchain.toml`) :
+1. Build the app (Rust, the version pinned in `rust-toolchain.toml`):
    ```bash
    cargo build --release -p massif-app
    ```
-2. Construisez le mod (JDK 25) :
+2. Build the mod (JDK 25):
    ```bash
    cd mod
-   ./gradlew build      # Windows : .\gradlew.bat build
+   ./gradlew build      # Windows: .\gradlew.bat build
    ```
-   Les jars sont dans `mod/versions/<version>-<loader>/build/libs`.
-3. Copiez le jar de votre version et de votre loader dans le dossier `mods` (avec Fabric API sur Fabric). Sur un serveur, installez-le **sur le serveur et chez chaque joueur**.
+   The jars are in `mod/versions/<version>-<loader>/build/libs`.
+3. Copy the jar for your version and loader into your `mods` folder (with Fabric API on Fabric). For a server, install it **on the server and for each player**.
 
-## Première utilisation
+## First use
 
-1. Ouvrez un monde et appuyez sur **G**.
-2. La première fois, cliquez **▼** à côté de **Lancer Massif**, indiquez le chemin de `massif.exe` (`target/release/massif.exe` ; `Massif.app` sur Mac), puis **Enregistrer**. La variable d'environnement `MASSIF_EXE` fait la même chose.
-3. Choisissez **Zone ici**. Massif s'ouvre : gardez les deux fenêtres côte à côte.
-4. Sculptez ou peignez dans Massif, le monde suit. **G** ou **Retour au jeu** ferme le menu, le lien reste actif.
+1. Open a world and press **G**.
+2. The first time, click **▼** beside **Launch Massif**, give the path to `massif.exe` (`target/release/massif.exe`; `Massif.app` on a Mac), then **Save**. The `MASSIF_EXE` environment variable does the same.
+3. Choose **New area here**. Massif opens: keep both windows side by side.
+4. Sculpt or paint in Massif and the world follows. **G** or **Back to game** closes the screen; the link stays.
 
-Astuce : en cas d'hésitation, passez en **Mode : aperçu** avant de dessiner.
+Tip: when in doubt, switch to **Mode: Preview** before drawing.
 
-## Touches
+## Keys
 
-| Touche | Action |
+| Key | Action |
 |---|---|
-| **G** | ouvre le menu Massif |
-| non assignée | importer la zone |
-| non assignée | importer le monde entier |
+| **G** | opens the Massif screen |
+| unbound | import the area |
+| unbound | import the whole world |
 
-Modifiables dans Options ▸ Contrôles ▸ Massif.
+Change them in Options ▸ Controls ▸ Key Binds ▸ Massif.
 
-## Commandes
+## Commands
 
-| Commande | Effet |
+| Command | Does |
 |---|---|
-| `/massif` | ouvre le menu |
-| `/massif mode live` · `preview` | mode direct ou aperçu |
-| `/massif apply` · `discard` | valide ou rejette l'aperçu |
-| `/massif undo` · `redo` | annule ou rétablit vos changements |
-| `/massif area` · `whole` | importe les environs ou le monde entier |
-| `/massif sync on\|off` | synchro monde |
-| `/massif events on\|off` | synchro météo |
-| `/massif collab on\|off` | collaboration |
-| `/massif launch` | ouvre Massif |
-| `/massif rejoin` | recharge le monde pour prendre la nouvelle hauteur |
-| `/massif color 4fa3ff` | change votre couleur |
-| `/massif option open on\|off` | ouvrir Massif avec le menu |
-| `/massif option import on\|off` | importer à chaque ouverture |
-| `/massif path <chemin>` | indique où est Massif |
-| `/massif invite` | affiche le lien d'invitation, si Massif héberge la carte (Fichier ▸ Travailler ensemble) |
+| `/massif` | opens the screen |
+| `/massif mode live` · `preview` | live or preview mode |
+| `/massif apply` · `discard` | applies or discards the preview |
+| `/massif undo` · `redo` | undoes or redoes your changes |
+| `/massif area` · `whole` | imports the land around you, or the whole world |
+| `/massif sync on\|off` | World sync |
+| `/massif events on\|off` | Event sync |
+| `/massif collab on\|off` | Live collab |
+| `/massif launch` | opens Massif |
+| `/massif rejoin` | rejoins the world to take its new height |
+| `/massif color 4fa3ff` | your colour |
+| `/massif option open on\|off` | open Massif with the screen |
+| `/massif option import on\|off` | import at each opening |
+| `/massif path <path>` | where Massif is |
+| `/massif invite` | the invite link, when Massif hosts the map (File ▸ Work Together) |
 
 ### Admins
 
-Les opérateurs (niveau 2 et plus) et l'hôte d'un monde solo ou LAN.
+Operators (level 2 and above) and the host of a singleplayer or LAN world.
 
-| Commande | Effet |
+| Command | Does |
 |---|---|
-| `/massif admin` | écran d'administration (journal, joueurs) |
-| `/massif admin allow` · `deny` · `default <joueur>` | qui peut se lier |
-| `/massif admin viewer <joueur>` | autorise à regarder seulement |
-| `/massif admin newcomers allow` · `deny` | règle pour les joueurs non décidés |
-| `/massif invite <joueur>` (`editor` ou `viewer`) | autorise un joueur et l'invite dans son chat |
+| `/massif admin` | the admin screen (build log, players) |
+| `/massif admin allow` · `deny` · `default <player>` | who may link |
+| `/massif admin viewer <player>` | lets a player in to watch only |
+| `/massif admin newcomers allow` · `deny` | the players not decided for |
+| `/massif invite <player>` (`editor` or `viewer`) | lets a player in and invites them in their chat |
 
-## Limites
+## Limits
 
-- Les coffres, panneaux et autres blocs à données arrivent vides.
-- En aperçu, les biomes n'apparaissent qu'après **Valider**.
-- L'eau n'est pas stabilisée comme à l'export : exportez la carte depuis Massif pour cela.
+- Chests, signs and other blocks holding data come in empty.
+- In Preview, biomes only show after **Apply**.
+- Water is not settled as on export: export the map from Massif for that.
 
-Détails techniques : [Live in Minecraft](../docs/minecraft-link.md).
+Technical details: [Live in Minecraft](../docs/minecraft-link.md).
