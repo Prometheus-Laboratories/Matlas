@@ -1411,7 +1411,7 @@ impl<'a> Ctx<'a> {
             {
                 let top = y1.min(floor);
                 for y in y0..top {
-                    let b = if self.mat.substrate(x, y, z) == self.bedrock { self.bedrock } else { crate::compose::stratum_block(s, x, y, z, self.seed) };
+                    let b = if self.mat.floor_shows(span, x, y, z) { self.bedrock } else { crate::compose::stratum_block(s, x, y, z, self.seed) };
                     self.add(t, b, y, y + 1);
                 }
                 y0 = top;
