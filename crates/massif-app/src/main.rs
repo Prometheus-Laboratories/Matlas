@@ -128,6 +128,8 @@ mod versions;
 mod view3d;
 mod screens;
 mod view_image;
+#[cfg(windows)]
+mod whole_rows;
 mod widgets;
 
 use std::path::PathBuf;

@@ -873,6 +873,10 @@ pub fn graphics_ready(render: &egui_wgpu::RenderState, window: &dyn wgpu::rwh::H
         }
         RECONFIGURE.store(true, Ordering::SeqCst);
     }));
+    #[cfg(windows)]
+    if crate::whole_rows::start(info.vendor, render.available_adapters.iter().map(|a| a.get_info()).filter(|i| i.device_type != wgpu::DeviceType::Cpu).map(|i| i.vendor)) {
+        write("an NVIDIA card beside another maker's: the windows' drawing areas keep a multiple of 4 pixels high");
+    }
     let _ = GRAPHICS.set(Graphics { api: info.backend, card });
     MARKED.store(Stage::Graphics as u8, Ordering::SeqCst);
     mark(Stage::Graphics);
