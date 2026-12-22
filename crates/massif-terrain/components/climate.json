@@ -1,0 +1,46 @@
+{
+  "label": "Climate",
+  "category": "Climate",
+  "summary": "The whole climate of a relief in one node: the wind it bends, the humidity and rain that wind carries, the temperature, and the biomes, trees and colours they make.",
+  "inputs": [
+    { "name": "height", "label": "Height", "type": "height", "help": "The relief: under the sea level is sea." }
+  ],
+  "outputs": [
+    { "name": "color", "label": "Colour", "from": "biomes.color" },
+    { "name": "wind", "label": "Wind", "from": "wind.wind" },
+    { "name": "temperature", "label": "Temperature", "from": "temperature.temperature" },
+    { "name": "humidity", "label": "Humidity", "from": "humidity.humidity" },
+    { "name": "rain", "label": "Rain", "from": "humidity.rain" },
+    { "name": "biome", "label": "Biome", "from": "biomes.biome" },
+    { "name": "trees", "label": "Trees", "from": "biomes.trees" }
+  ],
+  "exposed": [
+    { "name": "seed", "label": "Seed", "help": "Another seed gives other patches of warmth and damp, and other borders between biomes.", "targets": ["temperature.seed", "humidity.seed", "biomes.seed"] },
+    { "name": "direction", "label": "Wind direction", "help": "Where the prevailing wind blows to, in degrees (0 east, 90 south).", "targets": ["wind.direction", "humidity.direction"], "category": "Wind" },
+    { "name": "speed", "label": "Wind speed", "help": "How fast it blows over open flat land, in km/h.", "targets": ["wind.speed"], "category": "Wind" },
+    { "name": "scale", "label": "Wind scale", "help": "The size of the relief that steers the wind, in blocks.", "targets": ["wind.scale"], "category": "Wind", "advanced": true },
+    { "name": "toward", "label": "Warm side", "help": "The warm side of the terrain, in degrees (0 east, 90 south).", "targets": ["temperature.toward"], "category": "Temperature" },
+    { "name": "warm", "label": "Warm", "help": "The temperature at the warm edge, at the sea's level, in °C.", "targets": ["temperature.warm"], "category": "Temperature" },
+    { "name": "cold", "label": "Cold", "help": "The temperature at the cold edge, at the sea's level, in °C.", "targets": ["temperature.cold"], "category": "Temperature" },
+    { "name": "lapse", "label": "Lapse", "help": "How many degrees colder for every kilometre over the sea.", "targets": ["temperature.lapse"], "category": "Temperature", "advanced": true },
+    { "name": "block_height", "label": "Block height", "help": "How many metres a block of height stands for.", "targets": ["temperature.block_height"], "category": "Temperature", "advanced": true },
+    { "name": "moisture", "label": "Moisture", "help": "How wet the air comes in from the terrain's edges.", "targets": ["humidity.moisture"], "category": "Humidity" },
+    { "name": "inland", "label": "Inland", "help": "How far over flat land the air carries its moisture, in blocks.", "targets": ["humidity.inland"], "category": "Humidity" },
+    { "name": "orographic", "label": "Orographic", "help": "How much rising air sheds as rain.", "targets": ["humidity.orographic"], "category": "Humidity", "advanced": true },
+    { "name": "peaks", "label": "Peaks", "help": "How high over the sea the peaks begin, in blocks.", "targets": ["biomes.peaks"], "category": "Biomes" },
+    { "name": "beach", "label": "Beach", "help": "How high over the sea beaches reach, in blocks.", "targets": ["biomes.beach"], "category": "Biomes" },
+    { "name": "wiggle", "label": "Wiggle", "help": "How much the borders between biomes wander.", "targets": ["biomes.wiggle"], "category": "Biomes", "advanced": true }
+  ],
+  "nodes": {
+    "wind": { "type": "climate.wind@2", "inputs": { "height": "in.height" } },
+    "humidity": { "type": "climate.humidity@2", "inputs": { "height": "in.height", "wind": "wind.wind" } },
+    "temperature": { "type": "climate.temperature@2", "inputs": { "height": "in.height", "humidity": "humidity.humidity" } },
+    "biomes": { "type": "climate.biomes@2", "inputs": { "temperature": "temperature.temperature", "humidity": "humidity.humidity", "height": "in.height" } }
+  },
+  "ui": {
+    "wind": { "pos": [0, 0] },
+    "humidity": { "pos": [260, 0] },
+    "temperature": { "pos": [520, 220] },
+    "biomes": { "pos": [780, 60] }
+  }
+}

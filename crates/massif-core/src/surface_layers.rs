@@ -116,7 +116,7 @@ pub fn surface_covers(reg: &Registry, known: &Known) -> Vec<SurfaceCover> {
     let known = Known { vanilla: known.vanilla, mods: merged.as_ref().unwrap_or(known.mods), families: known.families };
     let mut out = Vec::new();
     for (k, def) in reg.covers.iter().enumerate() {
-        if def.removed || def.changes_water() || def.underwater || def.plants.is_empty() {
+        if def.removed || def.changes_water() || def.underwater || def.on_water || def.plants.is_empty() {
             continue;
         }
         let plants: Vec<Option<(String, u8)>> = def.plants.iter().map(|(s, _)| full_block_of(s, &known)).collect();

@@ -518,7 +518,7 @@ fn tidy(v: &mut Value) {
 /// `old` as a terrain graph, and what could not be carried over as it was.
 pub fn from_v1(old: &v1::Graph, world: &World) -> (Graph, Vec<Diagnostic>) {
     let mut m = Mig { w: world, g: Graph::default(), diags: Vec::new(), outs: HashMap::new(), ins: HashMap::new(), out: Node::new("output.map"), terrain_slots: HashMap::new(), layers: 0, palette: None };
-    m.g.terrain.size = old.size;
+    m.g.terrain.size = old.size.unwrap_or(world.side);
     // The terrain outputs, six to a Terrain layers node, each laid over
     // the one before (the first over the map's terrains), later winning.
     let terrains: Vec<&v1::Node> = old.nodes.iter().filter(|n| matches!(n.kind, NodeKind::TerrainOutput { .. })).collect();

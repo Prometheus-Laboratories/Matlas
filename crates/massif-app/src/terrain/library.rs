@@ -120,6 +120,7 @@ pub fn quick_starts() -> Vec<Example> {
         example!("coastal-continent", tn!("Coastal continent"), tn!("Coasts and seas"), tn!("Coastline, a range added where Levels and Blur soften the land mask, then Erosion and Rivers.")),
         example!("volcanic-island", tn!("Volcanic island"), tn!("Coasts and seas"), tn!("An Island with a Volcano on it, its gullies deepened, ash above and green below.")),
         example!("tropical-archipelago", tn!("Tropical archipelago"), tn!("Coasts and seas"), tn!("Archipelago along a drawn arc, islands placed by hand, a warm climate for jungles and beaches.")),
+        example!("climate-forest", tn!("Climate and forest"), tn!("Climate"), tn!("A relief through one Climate node to a Forest: wind, temperature, humidity and biomes made inside, trees where they grow.")),
         example!("river-valley", tn!("River valley"), tn!("Rivers"), tn!("Hills tilted one way, worn by Erosion, then Rivers and lakes wired to the map's Water.")),
         example!("showcase-a-z", tn!("Showcase A–Z"), tn!("Journeys"), tn!("A map of 2048 × 12288 from sand to snow: every zone blended into the next through frayed seams.")),
     ]
@@ -360,21 +361,11 @@ pub fn sections(all: &[Entry]) -> Vec<(&'static str, Family, Vec<Entry>)> {
 
 /// Replaces the graph with an example, as one step that can be undone.
 pub fn load_example(p: &mut TerrainPanel, g: Graph) {
-    let keep_size = p.space.size;
     p.close_to(0);
     *p.edit() = g;
-    // Over a map, an example covers the whole of it: its size is the one
-    // it was drawn at, which would leave the rest of a larger map as it
-    // was. Its mountains keep their size in blocks.
-    if p.map_side.is_some() {
-        p.edit().terrain.size = None;
-    }
     p.end_edit();
-    if let Some(size) = p.graph.terrain.size {
-        p.space.size = size;
-    } else {
-        p.space.size = p.map_side.unwrap_or(keep_size);
-    }
+    // At the size it was drawn at: Apply stretches it over the map.
+    p.space.size = p.graph.terrain.size;
     p.space.seed = p.graph.terrain.seed;
     p.layout = Default::default();
     p.outer.clear();

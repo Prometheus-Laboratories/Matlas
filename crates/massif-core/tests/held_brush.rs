@@ -78,7 +78,7 @@ fn a_held_brush_edits_every_tile_alike() {
     };
     let slopes = Brush { filter: Some(Arc::new(Filter { slope_above: true, slope: 20.0, ..Filter::default() })), ..sine.clone() };
     let hollows = Brush { filter: Some(Arc::new(Filter { hollows: true, depth: 2.0, radius: 8, ..Filter::default() })), ..sine.clone() };
-    let above = Brush { filter: Some(Arc::new(Filter { above: Some(90), fade: true, ..Filter::default() })), ..sine.clone() };
+    let above = Brush { filter: Some(Arc::new(Filter { above: Some(90.0), fade: true, ..Filter::default() })), ..sine.clone() };
     let tools: Vec<(&str, Brush, Box<Dab>)> = vec![
         ("raise", sine.clone(), Box::new(|e, b, x, z| ops::raise(e, b, x, z, 0.4, Surface::Top))),
         ("lower", sine.clone(), Box::new(|e, b, x, z| ops::raise(e, b, x, z, -0.4, Surface::Top))),

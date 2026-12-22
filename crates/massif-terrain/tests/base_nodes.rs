@@ -111,3 +111,40 @@ fn oblique(h: &[f32], n: usize, rgb: &[[u8; 3]], spacing: f32, w: usize, ht: usi
     }
     out
 }
+
+/// What each Shapes node and Massif composite makes fresh, at its
+/// defaults, on a terrain of MASSIF_BASE_SIZE (4,096): its heights and how
+/// much of the terrain its relief covers (ignored by default).
+#[test]
+#[ignore]
+fn footprints() {
+    let size: u32 = std::env::var("MASSIF_BASE_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(4096);
+    let e = Engine::new(Settings { cache_mb: 1024 });
+    let mut kinds: Vec<String> = massif_terrain::registry::all().iter().filter(|s| s.family == massif_terrain::registry::Family::Shape && massif_terrain::registry::latest(s.id).map(|l| l.version) == Some(s.version)).map(|s| s.type_name()).collect();
+    kinds.extend(["massif:mountain", "massif:alpine-range", "massif:canyon-lands", "massif:eroded-massif"].map(|k| format!("{k}@{}", massif_terrain::components::latest(k).unwrap().0)));
+    for kind in kinds {
+        let text = format!(r#"{{ "terrain": {{ "size": {size}, "seed": 1 }}, "nodes": {{ "shape": {{ "type": "{kind}" }}, "out": {{ "type": "output.map", "inputs": {{ "height": "shape" }} }} }} }}"#);
+        let Ok(g) = Graph::from_json(&text) else { println!("{kind}: does not read"); continue };
+        let (c, diags) = compile(&g, Space::new(size), 1024);
+        if diags.iter().any(|d| d.severity == massif_terrain::compile::Severity::Error) {
+            println!("{kind}: {:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+            continue;
+        }
+        let lod = c.space.lod_for(512);
+        let Ok(h) = e.region(&c, c.source("out", None).unwrap(), lod, c.space.whole(lod), &never) else { println!("{kind}: fails"); continue };
+        let (lo, hi) = h.range();
+        let n = h.rect.w as usize;
+        let cut = lo + 0.15 * (hi - lo);
+        let (mut count, mut x0, mut x1, mut z0, mut z1) = (0usize, n, 0, n, 0);
+        for z in 0..n {
+            for x in 0..n {
+                if h.data[z * n + x] > cut {
+                    count += 1;
+                    (x0, x1, z0, z1) = (x0.min(x), x1.max(x), z0.min(z), z1.max(z));
+                }
+            }
+        }
+        let extent = if count == 0 { 0.0 } else { (x1 - x0 + 1).max(z1 - z0 + 1) as f32 / n as f32 };
+        println!("{kind:32} {lo:6.0}–{hi:4.0}  covers {:4.0} %  spans {:4.0} %", 100.0 * count as f32 / (n * n) as f32, 100.0 * extent);
+    }
+}

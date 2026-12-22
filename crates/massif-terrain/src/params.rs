@@ -78,6 +78,15 @@ pub struct Params {
 }
 
 impl Params {
+    /// These settings with points setting `name` given `points`.
+    pub(crate) fn with_points(&self, name: &str, points: Vec<Point>) -> Params {
+        let mut p = self.clone();
+        if let Some((k, _)) = self.spec.param(name) {
+            p.values[k] = Value::Points(points);
+        }
+        p
+    }
+
     /// The defaults of `spec` for the node named `id` (whose name makes
     /// its default seed).
     pub fn defaults(spec: &'static NodeSpec, id: &str) -> Self {

@@ -28,7 +28,9 @@ use super::common::{DIST, NB, NONE, coarser, down_avg, ease, neighbour, rand01, 
 use super::flow;
 use super::stream::{refs, soft_mask};
 use super::{Strata, thermal_pass};
-use crate::kernel::{Ctx, Grid};
+use crate::kernel::{Ctx, GlobalFn, Grid};
+use crate::params::Params;
+use crate::space::Rect;
 use rayon::prelude::*;
 
 /// The samples sorted by `h`, lowest first (ties by index, so that the
@@ -46,10 +48,22 @@ fn on_edge(k: usize, n: usize) -> bool {
     x == 0 || z == 0 || x == n - 1 || z == n - 1
 }
 
+/// What [`flow::jitter`] varies sample `k` by: its index, or (`at` the
+/// grid's corner on the terrain, from version 3 of Micro erosion and Rock
+/// slide on) its place on the terrain, so that the windows and the whole
+/// run over a place vary it alike.
+#[inline]
+fn key(k: usize, n: usize, at: Option<(i32, i32)>) -> usize {
+    match at {
+        None => k,
+        Some((ox, oz)) => ((((oz + (k / n) as i32) as u32) << 16) ^ (ox + (k % n) as i32) as u32) as usize,
+    }
+}
+
 /// Each sample's steepest way down, its slope varied by `seed` (the water
 /// does not always take the very steepest): [`NONE`] on the edge (the
 /// water leaves) and at the bottom of a hollow (it stops).
-fn downhill(h: &[f32], n: usize, seed: u32) -> Vec<u32> {
+fn downhill(h: &[f32], n: usize, seed: u32, at: Option<(i32, i32)>) -> Vec<u32> {
     (0..n * n)
         .into_par_iter()
         .map(|k| {
@@ -60,7 +74,7 @@ fn downhill(h: &[f32], n: usize, seed: u32) -> Vec<u32> {
             let (mut best, mut s) = (NONE, 0.0f32);
             for (d, dist) in DIST.iter().enumerate() {
                 let j = (z as i32 + NB[d].1) as usize * n + (x as i32 + NB[d].0) as usize;
-                let t = (h[k] - h[j]) / dist * flow::jitter(k, d, seed);
+                let t = (h[k] - h[j]) / dist * flow::jitter(key(k, n, at), d, seed);
                 if t > s {
                     (s, best) = (t, j as u32);
                 }
@@ -74,7 +88,7 @@ fn downhill(h: &[f32], n: usize, seed: u32) -> Vec<u32> {
 /// hollows gather the water): of the neighbours lower in `h`, the one
 /// steepest down `guide`, its slope varied by `seed`; the steepest down
 /// `h` when `guide` rises everywhere below.
-fn guided(h: &[f32], guide: &[f32], n: usize, seed: u32) -> Vec<u32> {
+fn guided(h: &[f32], guide: &[f32], n: usize, seed: u32, at: Option<(i32, i32)>) -> Vec<u32> {
     (0..n * n)
         .into_par_iter()
         .map(|k| {
@@ -93,7 +107,7 @@ fn guided(h: &[f32], guide: &[f32], n: usize, seed: u32) -> Vec<u32> {
                 if dh > ls {
                     (ls, low) = (dh, j as u32);
                 }
-                let t = (guide[k] - guide[j]) / dist * flow::jitter(k, d, seed);
+                let t = (guide[k] - guide[j]) / dist * flow::jitter(key(k, n, at), d, seed);
                 if t > 0.0 && t > s {
                     (s, best) = (t, j as u32);
                 }
@@ -190,6 +204,10 @@ pub(super) fn micro_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() 
     // Micro erosion 2 spreads each step's debris rather than leaving it
     // in beads down the gullies' beds.
     let spread_debris = ctx.params.spec().version >= 2;
+    // Micro erosion 3 draws its noise and varies its ways down by the
+    // samples' places on the terrain rather than in the grid.
+    let at = (ctx.params.spec().version >= 3).then_some((ctx.rect.x, ctx.rect.z));
+    let (ox, oz) = at.unwrap_or((0, 0));
     // Gullies begin where a few samples' worth of slope drains together,
     // and stop growing at sixteen times that: larger valleys are the
     // relief's own.
@@ -200,7 +218,7 @@ pub(super) fn micro_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() 
     let mut h = src.plane(0).to_vec();
     let wave = 2.0 * scale / sp;
     let half_width = (0.25 * scale / sp).round() as usize;
-    let bumps: Vec<f32> = (0..cells).into_par_iter().map(|k| 0.3 * scale * fbm((k % n) as f32, (k / n) as f32, wave, seed ^ 0x51ed)).collect();
+    let bumps: Vec<f32> = (0..cells).into_par_iter().map(|k| 0.3 * scale * fbm((ox + (k % n) as i32) as f32, (oz + (k / n) as i32) as f32, wave, seed ^ 0x51ed)).collect();
     let (mut worn, mut laid) = (vec![0.0f32; cells], vec![0.0f32; cells]);
     let (mut next, mut shed, mut total) = (vec![0.0; cells], vec![0.0; cells], vec![0.0; cells]);
     let (mut qin, mut lowest, mut inflow) = (vec![0.0f32; cells], vec![0.0f32; cells], vec![0.0f32; cells]);
@@ -214,7 +232,7 @@ pub(super) fn micro_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() 
         // far apart as the gullies: rills join at the scale asked for,
         // then their own beds lead them.
         let guide: Vec<f32> = h.par_iter().enumerate().map(|(k, &v)| v + bumps[k]).collect();
-        let rcv = guided(&h, &guide, n, seed ^ (step as u32 + 1).wrapping_mul(0x9e37_79b9));
+        let rcv = guided(&h, &guide, n, seed ^ (step as u32 + 1).wrapping_mul(0x9e37_79b9), at);
         // The order by height, found again every third step: heights move
         // little in between, and a sample met before its receiver only
         // reads the receiver's height a step old.
@@ -413,6 +431,10 @@ pub(super) fn rockslide_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn F
     let levels = (ctx.params.f("reach").max(sp) / sp / SLIDES as f32).log2().ceil().clamp(0.0, 6.0) as usize;
     let seed = ctx.seed;
     const ROUNDS: usize = 4;
+    // Rock slide 3 varies its faces and ways down by the samples' places
+    // on the terrain rather than in the grid.
+    let at = (ctx.params.spec().version >= 3).then_some((ctx.rect.x, ctx.rect.z));
+    let (ox, oz) = at.unwrap_or((0, 0));
     let h0 = src.plane(0);
     let mut rock = h0.to_vec();
     let mut loose = vec![0.0f32; cells];
@@ -451,7 +473,7 @@ pub(super) fn rockslide_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn F
                 let at = |dx: i32, dz: i32| hs[((z as i32 + dz).clamp(0, n as i32 - 1) as usize) * n + (x as i32 + dx).clamp(0, n as i32 - 1) as usize];
                 let w2 = (2 * r.max(1)) as i32;
                 let hollow = (0.25 * (at(-w2, 0) + at(w2, 0) + at(0, -w2) + at(0, w2)) - hs[k]) / (w2 as f32 * sp);
-                let wobble = wnoise(x as f32 * sp / 24.0, z as f32 * sp / 24.0, seed);
+                let wobble = wnoise((ox + x as i32) as f32 * sp / 24.0, (oz + z as i32) as f32 * sp / 24.0, seed);
                 let c = (1.0 + chutes * (3.0 * hollow.clamp(-0.3, 0.6) + 0.6 * wobble)).max(0.0);
                 amount / ROUNDS as f32 * w * c * (1.0 - hard.map_or(0.0, |m| m[k].clamp(0.0, 1.0)))
             })
@@ -464,7 +486,7 @@ pub(super) fn rockslide_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn F
         });
         // The loose rock runs down while the ground is steeper than the
         // angle of repose, highest first.
-        let rcv = downhill(&h, n, seed ^ (round as u32 + 1).wrapping_mul(0x85eb_ca6b));
+        let rcv = downhill(&h, n, seed ^ (round as u32 + 1).wrapping_mul(0x85eb_ca6b), at);
         let order = by_height(&h);
         let area = areas(&rcv, &order, None);
         for &k in order.iter().rev() {
@@ -706,11 +728,78 @@ fn valleys(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Syn
 
 /// Micro erosion over a window finer than the simulations': it is local,
 /// so it runs on the window's own input, the whole run's result left.
-pub(super) fn micro_refine(ctx: &Ctx, inputs: &[Option<&Grid>], _: &[Grid], _: u8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+pub(super) fn micro_refine(ctx: &Ctx, inputs: &[Option<&Grid>], _: &[Grid], _: i8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
     micro_cpu(ctx, inputs, cancel)
 }
 
 /// Rock slide over a window finer than the simulations', likewise.
-pub(super) fn rockslide_refine(ctx: &Ctx, inputs: &[Option<&Grid>], _: &[Grid], _: u8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+pub(super) fn rockslide_refine(ctx: &Ctx, inputs: &[Option<&Grid>], _: &[Grid], _: i8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
     rockslide_cpu(ctx, inputs, cancel)
+}
+
+/// The finest spacing version 3 of Micro erosion and Rock slide work at,
+/// in blocks. Finer, their steps from sample to sample (a rill one sample
+/// wide, loose rock cascading down one sample's way) stood up needles a
+/// block or two wide and up to some 40 blocks high: Caldera seen at 4096
+/// samples a side of its 4096 blocks had 337 a square kilometre where at
+/// 1024 or 2048 it had none or 2. A finer grid takes the change made at
+/// this spacing, brought to it over its own detail.
+pub(super) const FINEST: f64 = 2.0;
+
+/// Whether version 3's refinement changes anything when the simulations
+/// run `spacing` blocks apart: not at [`FINEST`] or finer, where the whole
+/// run worked at that spacing already.
+pub(super) fn refines3(_: &Params, spacing: f64) -> bool {
+    spacing > FINEST
+}
+
+/// `f` run at a spacing of [`FINEST`] blocks or more: on a finer grid, on
+/// its inputs averaged down to that spacing, the change it makes to the
+/// height (output 0) brought back up over the grid's own heights and its
+/// masks brought up smoothly.
+fn at_finest(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Sync), f: GlobalFn) -> Option<Vec<Vec<f32>>> {
+    let k = (FINEST / ctx.spacing()).log2().ceil().max(0.0) as usize;
+    if k == 0 {
+        return f(ctx, inputs, cancel);
+    }
+    let src = inputs[0].expect("a height input");
+    let mut sizes = vec![src.rect.w as usize];
+    for _ in 0..k {
+        sizes.push(coarser(sizes[sizes.len() - 1]));
+    }
+    let down = |v: &[f32]| sizes[..k].iter().fold(v.to_vec(), |v, &s| down_avg(&v, s));
+    let (lod, m) = (ctx.lod + k as i8, sizes[k] as u32);
+    let rect = Rect::new(ctx.rect.x >> k, ctx.rect.z >> k, m, m);
+    let grids: Vec<Option<Grid>> = inputs.iter().map(|g| g.map(|g| Grid::new(lod, rect, down(g.plane(0))))).collect();
+    let ins: Vec<Option<&Grid>> = grids.iter().map(Option::as_ref).collect();
+    let mut outs = f(&Ctx { lod, rect, driven: &[], reads: &[], ..*ctx }, &ins, cancel)?;
+    let up = |v: Vec<f32>, base: Option<&[f32]>| sizes[..k].iter().enumerate().rev().fold(v, |v, (i, &s)| up_add(&v, if i == 0 { base } else { None }, s));
+    let before = grids[0].as_ref().expect("a height input").plane(0);
+    let change: Vec<f32> = outs[0].par_iter().zip(before).map(|(a, b)| a - b).collect();
+    outs[0] = up(change, Some(src.plane(0)));
+    for o in &mut outs[1..] {
+        *o = up(std::mem::take(o), None);
+    }
+    Some(outs)
+}
+
+/// Micro erosion 3: at [`FINEST`] blocks or more.
+pub(super) fn micro3_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    at_finest(ctx, inputs, cancel, micro_cpu)
+}
+
+/// Micro erosion 3 over a window finer than the simulations' (run at
+/// [`FINEST`] blocks or more, when [`refines3`]).
+pub(super) fn micro3_refine(ctx: &Ctx, inputs: &[Option<&Grid>], _: &[Grid], _: i8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    at_finest(ctx, inputs, cancel, micro_cpu)
+}
+
+/// Rock slide 3: at [`FINEST`] blocks or more.
+pub(super) fn rockslide3_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    at_finest(ctx, inputs, cancel, rockslide_cpu)
+}
+
+/// Rock slide 3 over a window finer than the simulations', likewise.
+pub(super) fn rockslide3_refine(ctx: &Ctx, inputs: &[Option<&Grid>], _: &[Grid], _: i8, cancel: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+    at_finest(ctx, inputs, cancel, rockslide_cpu)
 }

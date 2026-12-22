@@ -43,6 +43,7 @@ fn fence(posts: &[(i32, i32, i32)]) -> Structure {
         source: Default::default(),
         recipe: None,
         ground: Vec::new(),
+        owner: None,
     }
 }
 
@@ -120,11 +121,13 @@ fn keep_away_settings_render() {
     for ppp in [1.0f32, 2.0] {
         let reg = world.registry.clone();
         let mut keep = Some(KeepAway { near: vec![Near::Block("fence".into()), Near::Structures, Near::Column(massif_core::filter::Match::Water)], distance: 5.0, soft: 2.0 });
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(340.0, 160.0)).with_pixels_per_point(ppp).with_accessibility_check(false).wgpu().build_ui(move |ui| {
+        let mut near = Some(KeepAway { near: vec![Near::Column(massif_core::filter::Match::Water)], distance: 6.0, soft: 4.0 });
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(340.0, 340.0)).with_pixels_per_point(ppp).with_accessibility_check(false).wgpu().build_ui(move |ui| {
             crate::theme::install(ui.ctx());
             egui::Frame::new().fill(crate::theme::Palette::of(ui).panel).inner_margin(12).show(ui, |ui| {
-                crate::panels::section(ui, crate::theme::Icon::Ruler, tr!("Keep away"));
+                crate::panels::section(ui, crate::theme::Icon::Ruler, tr!("Distance"));
                 crate::keep_away_ui::keep_away_editor(ui, &mut keep, &reg, &Vec::new, "test keep away", true);
+                crate::keep_away_ui::only_near_editor(ui, &mut near, &reg, &Vec::new, "test only near");
             });
         });
         h.run_steps(3);

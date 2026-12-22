@@ -30,6 +30,8 @@ pub enum Tab {
     Trees,
     /// The composite nodes installed from the Workshop and the map's own.
     Nodes,
+    /// Village Packs, Architecture Packs and Structures (1.6, a preview).
+    Villages,
 }
 
 /// Where a category comes from.
@@ -79,11 +81,15 @@ struct Category {
 
 /// The Asset Library panel. Returns what to tell the user.
 pub fn panel(ui: &mut Ui, tools: &mut ToolState, brushes: &mut BrushLibrary, reg: &massif_core::registry::Registry, packs: &mut crate::pack_share::PackLibrary, terrain: &mut crate::terrain::TerrainPanel, catalogue: Option<std::sync::Arc<massif_assets::Catalogue>>) -> Option<String> {
-    let tabs = [Tab::Brushes, Tab::Structures, Tab::Trees, Tab::Nodes];
-    let labels = [tr!("Brushes"), tr!("Structures"), tr!("Trees"), tr!("Nodes")];
+    let tabs = [Tab::Brushes, Tab::Structures, Tab::Trees, Tab::Nodes, Tab::Villages];
+    let labels = [tr!("Brushes"), tr!("Structures"), tr!("Trees"), tr!("Nodes"), tr!("Villages")];
     let on: Vec<bool> = tabs.iter().map(|t| *t == tools.library_tab).collect();
     if let Some(i) = crate::widgets::button_group(ui, "asset library tabs", &labels, &on) {
         tools.library_tab = tabs[i];
+    }
+    if tools.library_tab == Tab::Villages {
+        villages_tab(ui);
+        return None;
     }
     hint(ui, tr!("Drag a category's title, or use the menu beside it, to order, hide or rename it: the Brushes panel, the Structure tool and the Node Library show them so."));
     ui.add_space(4.0);
@@ -92,13 +98,13 @@ pub fn panel(ui: &mut Ui, tools: &mut ToolState, brushes: &mut BrushLibrary, reg
         Tab::Brushes => brush_cards(ui, brushes),
         Tab::Structures => structure_cards(ui.ctx(), tools.structure.rt.library(), catalogue),
         Tab::Trees => tree_cards(reg, packs),
-        Tab::Nodes => node_cards(ui.ctx(), terrain),
+        Tab::Nodes | Tab::Villages => node_cards(ui.ctx(), terrain),
     };
     let prefs: &mut SectionPrefs = match tab {
         Tab::Brushes => &mut tools.brush_sections,
         Tab::Structures => &mut tools.structure_sections,
         Tab::Trees => &mut tools.tree_sections,
-        Tab::Nodes => &mut tools.node_sections,
+        Tab::Nodes | Tab::Villages => &mut tools.node_sections,
     };
     let keys: Vec<String> = cats.iter().map(|c| c.key.clone()).collect();
     let shown = prefs.arrange(&keys);
@@ -106,7 +112,7 @@ pub fn panel(ui: &mut Ui, tools: &mut ToolState, brushes: &mut BrushLibrary, reg
         Tab::Brushes => "library brushes",
         Tab::Structures => "library structures",
         Tab::Trees => "library trees",
-        Tab::Nodes => "library nodes",
+        Tab::Nodes | Tab::Villages => "library nodes",
     };
     let (mut moved, mut note, mut open) = (None, None, None);
     for (at, key) in shown.iter().enumerate() {
@@ -364,5 +370,26 @@ fn delete(tab: Tab, brushes: &BrushLibrary, dir: &std::path::Path) -> String {
             Ok(n) => trn!("Deleted the folder; {n} structure moved to Your structures", "Deleted the folder; {n} structures moved to Your structures", n = n),
             Err(e) => tr!("Could not delete the folder: {e}", e),
         },
+    }
+}
+
+/// The Villages tab: the Village Packs, Architecture Packs and Structures
+/// the Village and Building tools use, with where each comes from.
+fn villages_tab(ui: &mut Ui) {
+    let pal = Palette::of(ui);
+    ui.horizontal(|ui| {
+        hint(ui, tr!("What the Village and Building tools place. Install more from the Workshop."));
+        crate::settlements_ui::preview_chip(ui);
+    });
+    ui.add_space(4.0);
+    for (title, source, entries) in crate::settlements_ui::assets() {
+        crate::panels::section(ui, Icon::Package, &format!("{title} · {}", entries.len()));
+        ui.label(RichText::new(source.label()).size(11.0).color(pal.weak));
+        if entries.is_empty() {
+            hint(ui, tr!("None installed yet."));
+        }
+        let list: Vec<Card> = entries.into_iter().map(|e| Card { picture: None, icon: e.icon, name: e.name, size: e.detail, open: None }).collect();
+        let _ = cards(ui, &list);
+        ui.add_space(6.0);
     }
 }

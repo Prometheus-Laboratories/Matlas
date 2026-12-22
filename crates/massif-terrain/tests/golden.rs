@@ -53,8 +53,10 @@ fn fingerprints() -> BTreeMap<String, Vec<f64>> {
         if spec.grows() {
             inputs.extend([r#""in.1": "feed""#.to_owned(), r#""in.2": "feed2""#.to_owned(), r#""mask.2": "mask2""#.to_owned()]);
         }
+        // A graph of version 3, as maps already made saved them: their
+        // Forests keep the Grand trees of then through the upgrade.
         let json = format!(
-            r#"{{ "nodes": {{ "feed": {{ "type": "noise.fbm", "params": {{ "scale": 400, "height": 120, "base": 40, "seed": 1 }} }},
+            r#"{{ "version": 3, "nodes": {{ "feed": {{ "type": "noise.fbm", "params": {{ "scale": 400, "height": 120, "base": 40, "seed": 1 }} }},
             "feed2": {{ "type": "noise.fbm", "params": {{ "scale": 900, "height": 200, "base": 20, "seed": 9 }} }},
             "mask2": {{ "type": "pattern.gradient" }},
             "paint": {{ "type": "color.gradient", "inputs": {{ "in": "feed" }} }}, "lay": {{ "type": "terrain.layers" }}, "pts": {{ "type": "points.scatter", "inputs": {{ "height": "feed" }}, "params": {{ "spacing": 128, "seed": 2 }} }},

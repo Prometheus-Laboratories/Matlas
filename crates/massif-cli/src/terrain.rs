@@ -90,10 +90,10 @@ pub fn cmd(mut args: Args) -> Res<()> {
             let cpu = args.flag("--cpu");
             let [file, out] = args.positional(["<graph.json>", "<out.png>"])?;
             let mut g = graph(&file)?;
-            if size.is_some() {
+            if let Some(size) = size {
                 g.terrain.size = size;
             }
-            let (c, diags) = compile(&g, Space::new(g.terrain.size.unwrap_or(8192)), 2048);
+            let (c, diags) = compile(&g, Space::new(g.terrain.size), 2048);
             if report(&diags) > 0 {
                 return Err("the graph has errors".into());
             }
@@ -124,10 +124,10 @@ pub fn cmd(mut args: Args) -> Res<()> {
             let cpu = args.flag("--cpu");
             let [file] = args.positional(["<graph.json>"])?;
             let mut g = graph(&file)?;
-            if size.is_some() {
+            if let Some(size) = size {
                 g.terrain.size = size;
             }
-            let (c, diags) = compile(&g, Space::new(g.terrain.size.unwrap_or(8192)), 2048);
+            let (c, diags) = compile(&g, Space::new(g.terrain.size), 2048);
             if report(&diags) > 0 {
                 return Err("the graph has errors".into());
             }

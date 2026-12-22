@@ -28,7 +28,7 @@ fn main() {
     let pixels: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1024);
     let text = std::fs::read_to_string(input).expect("the graph reads");
     let graph = Graph::from_json(&text).unwrap_or_else(|e| panic!("{input}: {e}"));
-    let size = graph.terrain.size.unwrap_or(8192);
+    let size = graph.terrain.size;
     // MASSIF_RENDER_SIM: the simulations' resolution (2048 by default).
     let sim: u32 = std::env::var("MASSIF_RENDER_SIM").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
     let (c, diags) = compile(&graph, Space::new(size), sim);
@@ -101,6 +101,32 @@ fn main() {
             }
         }
     }
+    // MASSIF_RENDER_BLOCKS=node.port: a Terrain output's blocks, each in
+    // its map colour, lit from the north-west (or by the oblique view);
+    // MASSIF_RENDER_ROCKS=1 tells the rock blocks apart: stone dark,
+    // andesite blue-grey, gravel ochre-grey, calcite white, snow pale blue.
+    let rocks = std::env::var_os("MASSIF_RENDER_ROCKS").is_some();
+    if let Ok(spec) = std::env::var("MASSIF_RENDER_BLOCKS") {
+        let (node, port) = spec.split_once('.').map_or((spec.as_str(), None), |(n, p)| (n, Some(p)));
+        let src = c.source(node, port).unwrap_or_else(|| panic!("no output {spec}"));
+        let blocks = engine.region(&c, src, lod, rect, &never).expect("the blocks evaluate");
+        let sp = (1u32 << grid.lod) as f32;
+        for (k, px) in rgb.iter_mut().enumerate() {
+            let (x, z) = (rect.x + (k as u32 % grid.rect.w) as i32, rect.z + (k as u32 / grid.rect.w) as i32);
+            let (dx, dz) = ((grid.at(x + 1, z) - grid.at(x - 1, z)) / (2.0 * sp), (grid.at(x, z + 1) - grid.at(x, z - 1)) / (2.0 * sp));
+            let lit = ((dx + dz) * -0.7 + 1.0) / (1.0 + dx * dx + dz * dz).sqrt();
+            let col = massif_core::graph::materials::material(blocks.at(x, z) as u16).map_or([255, 0, 255], |m| match m.block {
+                "minecraft:stone" if rocks => [96, 96, 100],
+                "minecraft:andesite" if rocks => [140, 160, 190],
+                "minecraft:gravel" if rocks => [176, 150, 110],
+                "minecraft:calcite" if rocks => [250, 250, 245],
+                "minecraft:snow_block" if rocks => [200, 230, 255],
+                _ => m.color,
+            });
+            let f = if oblique { 1.0 } else { (0.35 + 0.7 * lit).clamp(0.0, 1.4) };
+            *px = col.map(|q| (q as f32 * f).min(255.0) as u8);
+        }
+    }
     if let Some(spec) = &mask_of {
         let (node, port) = spec.split_once('.').map_or((spec.as_str(), None), |(n, p)| (n, Some(p)));
         let src = c.source(node, port).unwrap_or_else(|| panic!("no output {spec}"));
@@ -119,7 +145,8 @@ fn main() {
         }
         None => grid,
     };
-    let (rgb, pw, ph) = if oblique { (view(&grid, &if albedo.is_some() || mask_of.is_some() { rgb } else { grey(&grid) }, 1600, 900), 1600, 900) } else { (rgb, grid.rect.w, grid.rect.h) };
+    let coloured = albedo.is_some() || mask_of.is_some() || std::env::var_os("MASSIF_RENDER_BLOCKS").is_some();
+    let (rgb, pw, ph) = if oblique { (view(&grid, &if coloured { rgb } else { grey(&grid) }, 1600, 900), 1600, 900) } else { (rgb, grid.rect.w, grid.rect.h) };
     let file = std::fs::File::create(output).expect("the picture can be written");
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), pw, ph);
     enc.set_color(png::ColorType::Rgb);

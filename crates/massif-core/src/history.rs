@@ -43,6 +43,10 @@ struct Step {
     placed: Option<Vec<Arc<crate::structures::Structure>>>,
     /// Pre-image of the graph areas, when the step changed them.
     areas: Option<Vec<Arc<crate::areas::GraphArea>>>,
+    /// Pre-image of the villages and buildings, when the step changed them.
+    settlements: Option<Arc<crate::settlements::Settlements>>,
+    /// Pre-image of the trees of Forest nodes, when the step changed them.
+    forest: Option<Arc<crate::forest::Forest>>,
     /// Pre-image of the map's settings alone (its spawn point moved).
     meta: Option<Box<crate::world::WorldMeta>>,
     /// Pre-image of the map's registry, when the step added layers to it.
@@ -94,6 +98,8 @@ impl Step {
             caves: None,
             placed: None,
             areas: None,
+            settlements: None,
+            forest: None,
             meta: None,
             registry: None,
             whole: None,
@@ -112,7 +118,7 @@ impl Step {
     }
 
     fn is_empty(&self) -> bool {
-        self.tiles.is_empty() && self.structure.is_none() && self.voxels.is_empty() && self.selection.is_none() && self.caves.is_none() && self.placed.is_none() && self.areas.is_none() && self.meta.is_none() && self.registry.is_none() && self.whole.is_none()
+        self.tiles.is_empty() && self.structure.is_none() && self.voxels.is_empty() && self.selection.is_none() && self.caves.is_none() && self.placed.is_none() && self.areas.is_none() && self.settlements.is_none() && self.forest.is_none() && self.meta.is_none() && self.registry.is_none() && self.whole.is_none()
     }
 }
 
@@ -274,6 +280,12 @@ impl History {
         if let Some(areas) = &step.areas {
             dim.areas = areas.clone();
         }
+        if let Some(settlements) = &step.settlements {
+            dim.settlements = settlements.clone();
+        }
+        if let Some(forest) = &step.forest {
+            dim.forest = forest.clone();
+        }
         for (pos, state) in step.voxels.iter().rev() {
             dim.voxels.restore(*pos, state.clone());
         }
@@ -397,6 +409,20 @@ impl History {
         self.commit()
     }
 
+    /// Give the map the registry `registry` (a layer removed or moved in
+    /// its list), as one step to undo labelled `label`, its tiles untouched:
+    /// unlike [`History::replace_settings`], nothing is encoded, cooled or
+    /// drawn again. Returns whether it changed.
+    pub fn set_registry(&mut self, world: &mut World, label: impl Into<String>, registry: crate::registry::Registry) -> bool {
+        if world.registry == registry {
+            return false;
+        }
+        self.begin(label, 0);
+        let step = self.open.as_mut().expect("just begun");
+        step.registry = Some(Box::new(std::mem::replace(&mut world.registry, registry)));
+        self.commit()
+    }
+
     /// Give the map the settings `meta` and the registry `registry` (when
     /// given) in the step open, with its other edits: undone together.
     pub fn set_settings(&mut self, world: &mut World, meta: Option<crate::world::WorldMeta>, registry: Option<crate::registry::Registry>) {
@@ -434,6 +460,86 @@ impl History {
         let step = self.open.as_mut().expect("just begun");
         step.whole = Some(Box::new(whole.swap(world)));
         self.commit();
+    }
+
+    /// Put the chunks `chunks` (of 16 × 16 blocks, as `(x, z)` in chunks)
+    /// of dimension `dim` back as `point` holds them, as one step to undo
+    /// labelled `label`: every column of each level (heights, water,
+    /// terrain, biome, layers, caves, streams), the blocks sculpted in 3D,
+    /// and the structures standing wholly within them. The rest of the map
+    /// stays as it is. Returns whether anything changed.
+    pub fn restore_chunks(&mut self, world: &mut World, point: &World, dim: usize, chunks: &[(i32, i32)], label: impl Into<String>) -> bool {
+        use crate::coords::TILE_SIZE;
+        let (Some(then), true) = (point.dims.get(dim), dim < world.dims.len()) else { return false };
+        if chunks.is_empty() {
+            return false;
+        }
+        let side = crate::voxel::SIZE;
+        let mut by_tile: std::collections::BTreeMap<TilePos, Vec<(usize, usize)>> = Default::default();
+        for &(cx, cz) in chunks {
+            let (x, z) = (cx * side, cz * side);
+            by_tile.entry(TilePos::new(x.div_euclid(TILE_SIZE), z.div_euclid(TILE_SIZE))).or_default().push((x.rem_euclid(TILE_SIZE) as usize, z.rem_euclid(TILE_SIZE) as usize));
+        }
+        self.begin(label, dim);
+        let side = side as usize;
+        let ids: Vec<LevelId> = world.dims[dim].levels.iter().map(|l| l.id).collect();
+        for (index, id) in ids.into_iter().enumerate() {
+            let source = then.level_index(id).map(|k| &then.levels[k]);
+            for (&pos, locals) in &by_tile {
+                let src = source.and_then(|l| l.view(pos));
+                let mut edit = self.edit(world, index);
+                let slab = edit.kind().has_bottom();
+                let blank;
+                let from: &Tile = match &src {
+                    Some(t) => t,
+                    // None there then: a level's columns go; the ground,
+                    // beyond the map then, stays as it is.
+                    None if slab && edit.level().contains(pos) => {
+                        blank = Tile::empty_slab();
+                        &blank
+                    }
+                    None => continue,
+                };
+                let tile = edit.tile_mut_or_insert(pos);
+                for &(lx, lz) in locals {
+                    tile.copy_columns(from, (lx, lx + side), (lz, lz + side));
+                }
+                if slab {
+                    edit.prune_empty([pos]);
+                }
+            }
+        }
+        let mut edit = self.edit(world, 0);
+        let (y0, y1) = (then.min_y.div_euclid(side as i32), then.max_y.div_euclid(side as i32));
+        for &(cx, cz) in chunks {
+            for cy in y0..=y1 {
+                let pos = ChunkPos::new(cx, cy, cz);
+                match then.voxels.get_shared(pos) {
+                    Some(c) => edit.set_voxels(vec![(pos, c)]),
+                    None => {
+                        edit.remove_chunks(&[pos]);
+                    }
+                }
+            }
+        }
+        // The structures wholly within the chunks: those of the map go,
+        // those of the point come back.
+        let within = |s: &crate::structures::Structure| {
+            let c = |b: i32| b.div_euclid(side as i32);
+            (c(s.min[0])..=c(s.max[0])).all(|x| (c(s.min[2])..=c(s.max[2])).all(|z| chunks.contains(&(x, z))))
+        };
+        let now_in = edit.dim().structures.iter().any(|s| within(s));
+        let then_in: Vec<_> = then.structures.iter().filter(|s| within(s)).cloned().collect();
+        if now_in || !then_in.is_empty() {
+            let placed = edit.structures_mut();
+            placed.retain(|s| !within(s));
+            for s in then_in {
+                if !placed.iter().any(|p| p.id == s.id) {
+                    placed.push(s);
+                }
+            }
+        }
+        self.commit()
     }
 
     /// Put the map's settings, registry and dimensions in place of its own
@@ -521,6 +627,12 @@ fn swap(step: Step, world: &mut World) -> Step {
     }
     if let Some(areas) = step.areas {
         inverse.areas = Some(std::mem::replace(&mut dim.areas, areas));
+    }
+    if let Some(settlements) = step.settlements {
+        inverse.settlements = Some(std::mem::replace(&mut dim.settlements, settlements));
+    }
+    if let Some(forest) = step.forest {
+        inverse.forest = Some(std::mem::replace(&mut dim.forest, forest));
     }
     for (pos, state) in step.voxels.into_iter().rev() {
         inverse.voxels.push((pos, dim.voxels.get_shared(pos)));
@@ -1041,6 +1153,29 @@ impl Edit<'_> {
             self.step.placed = Some(self.dim.structures.clone());
         }
         &mut self.dim.structures
+    }
+
+    /// Give the dimension the villages and buildings `settlements`, and
+    /// build their structures again, in the step (what they were kept to
+    /// undo).
+    pub fn set_settlements(&mut self, settlements: crate::settlements::Settlements) {
+        if *self.dim.settlements == settlements {
+            return;
+        }
+        let before = std::mem::replace(&mut self.dim.settlements, Arc::new(settlements));
+        self.step.settlements.get_or_insert(before);
+        let s = self.dim.settlements.clone();
+        crate::settlements::rebuild(self.structures_mut(), &s);
+    }
+
+    /// Give the dimension the trees `forest` in the step (what they were
+    /// kept to undo).
+    pub fn set_forest(&mut self, forest: crate::forest::Forest) {
+        if *self.dim.forest == forest {
+            return;
+        }
+        let before = std::mem::replace(&mut self.dim.forest, Arc::new(forest));
+        self.step.forest.get_or_insert(before);
     }
 
     /// The graph areas of the dimension, to change: what they were is kept

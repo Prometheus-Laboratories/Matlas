@@ -403,6 +403,36 @@ impl Fbm {
         sum / norm
     }
 
+    /// [`Self::mountains`] smooth everywhere, slope included: each octave's
+    /// crest is rounded over a few hundredths of its noise rather than a
+    /// crease, and the finer octaves' weight eases into its ceiling rather
+    /// than being clamped to it, a break of slope along a contour of the
+    /// coarser ones that drew arcs across what is shaped from it.
+    pub fn mountains_smooth(&self, x: f64, z: f64, sharpness: f32) -> f32 {
+        const ROUND: f32 = 0.06;
+        const EASE: f32 = 0.25;
+        let (mut sum, mut norm, mut amp, mut weight) = (0.0f32, 0.0f32, 1.0f32, 1.0f32);
+        let last = (self.octaves.max(2) - 1) as f32;
+        for k in 0..self.octaves {
+            let (qx, qz, seed) = self.octave(k, x, z);
+            let power = 1.0 + 2.5 * sharpness * (k as f32 / last);
+            let n = noise2(qx, qz, seed);
+            let r = (1.0 - ((n * n + ROUND * ROUND).sqrt() - ROUND)).max(0.0).powf(power) * weight;
+            let w = r * 1.6;
+            weight = if w <= 1.0 - EASE {
+                w
+            } else if w >= 1.0 + EASE {
+                1.0
+            } else {
+                w - (w - 1.0 + EASE) * (w - 1.0 + EASE) / (4.0 * EASE)
+            };
+            sum += amp * r;
+            norm += amp;
+            amp *= self.gain as f32;
+        }
+        sum / norm
+    }
+
     /// Eroded: octaves damped where the coarser ones slope, so that slopes
     /// stay smooth, valleys gather and detail stays on the heights (after
     /// Iñigo Quilez). From 0 to 1, about.

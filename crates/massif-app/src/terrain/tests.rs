@@ -27,7 +27,7 @@ fn lit_previews_render() {
     let engine = Engine::with_gpu(gpu.clone(), Default::default());
     for name in ["m4-alpine-colors", "m4-climate", "m2-archipelago", "m2-mesas"] {
         let graph = example(name);
-        let size = graph.terrain.size.unwrap_or(4096);
+        let size = graph.terrain.size;
         let (c, _) = compile(&graph, Space::new(size), 1024);
         let lod = c.space.lod_for(512);
         let height = engine.whole(&c, c.output("height").unwrap(), lod, &never).unwrap();
@@ -462,7 +462,8 @@ fn the_document_keeps_the_graph() {
     let mut p = cpu_panel();
     p.sync(&mut doc);
     assert!(p.graph.nodes.contains_key("out"), "a world without a graph starts from a Map Output");
-    assert_eq!(p.space.size, 512, "the map's 4 × 2 tiles, as a square");
+    assert_eq!(p.space.size, 4096, "the terrain's own size, not the map's");
+    assert_eq!(p.space.scale, 512.0 / 4096.0, "stretched over the map's 4 × 2 tiles, as a square");
     p.commit(&mut doc);
     assert!(doc.world.meta.terrain_graph.is_none(), "nothing written before an edit");
     let id = p.add_node("noise.fbm", [0.0, 0.0]);
@@ -826,6 +827,9 @@ fn the_search_offers_composites() {
     assert!(super::canvas::find_in(&g, "mount", None).iter().all(|e| e.id != "massif:mountain"));
     let heights = super::canvas::find_in(&g, "", Some(massif_terrain::registry::PortKind::Height));
     assert!(heights.iter().any(|e| e.id == "massif:cave-system"), "it takes a relief");
+    // The Climate hub, in the Climate family.
+    let climate = super::canvas::find_in(&g, "climate", None);
+    assert!(climate.iter().any(|e| e.id == "massif:climate" && e.is_composite() && e.family == massif_terrain::registry::Family::Climate), "{:?}", climate.iter().map(|e| &e.id).collect::<Vec<_>>());
 }
 
 /// A graph showing what the editor does: one of Massif's composites, a
@@ -862,9 +866,15 @@ fn render_editor(dir: &std::path::Path, name: &str, theme: egui::Theme, ppp: f32
 /// [`render_editor`], `last` done once the previews are made.
 #[allow(clippy::too_many_arguments)]
 fn render_editor_then(dir: &std::path::Path, name: &str, theme: egui::Theme, ppp: f32, engine: Arc<Engine>, graph: Graph, prepare: impl FnOnce(&mut super::TerrainPanel), last: impl FnOnce(&mut super::TerrainPanel)) {
+    render_editor_sized(dir, name, theme, ppp, engine, graph, egui::vec2(1600.0, 1000.0), prepare, last);
+}
+
+/// [`render_editor_then`] in a window of `size`.
+#[allow(clippy::too_many_arguments)]
+fn render_editor_sized(dir: &std::path::Path, name: &str, theme: egui::Theme, ppp: f32, engine: Arc<Engine>, graph: Graph, size: egui::Vec2, prepare: impl FnOnce(&mut super::TerrainPanel), last: impl FnOnce(&mut super::TerrainPanel)) {
     let mut panel = super::TerrainPanel::with_graph(engine, graph);
     prepare(&mut panel);
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).with_pixels_per_point(ppp).with_accessibility_check(false).wgpu().build_ui_state(
+    let mut h = egui_kittest::Harness::builder().with_size(size).with_pixels_per_point(ppp).with_accessibility_check(false).wgpu().build_ui_state(
         move |ui, p: &mut super::TerrainPanel| {
             if ui.ctx().cumulative_pass_nr() == 0 {
                 crate::theme::install(ui.ctx());
@@ -928,7 +938,7 @@ fn the_editor_renders() {
     // buildings and a hall cut under the sea on their nodes.
     let pack = test_pack("render");
     let mut g = village_and_caves(&pack);
-    g.terrain.size = Some(1024);
+    g.terrain.size = 1024;
     g.nodes.insert("hall".into(), massif_terrain::model::Node::new("volume.sphere").with("x", 0.5).with("z", 0.5).with("y", 40).with("radius", 120).with("squash", 0.5));
     g.nodes.insert("pts".into(), massif_terrain::model::Node::new("points.scatter").input("height", "land"));
     render_editor(&dir, "editor-geometry-dark", Dark, 1.0, engine.clone(), g, |p| {
@@ -1018,7 +1028,7 @@ fn a_composites_columns_wire_its_inside() {
     p.connect("worn", 1, super::shape::OUT_COLUMN, &first);
     p.end_edit();
     let c = massif_terrain::lower::component(&p.graph, &kind).unwrap().into_owned();
-    assert_eq!(c.outputs[0].from, "worn.talus");
+    assert_eq!(c.outputs[0].from, "worn.scree");
     // Taken off: unlinked inside.
     p.doc_op(massif_terrain::format::Op::Unport { component: kind.clone(), name: input }).unwrap();
     p.end_edit();
@@ -1116,25 +1126,31 @@ fn apply_goes_window_by_window_without_seams() {
     };
     eprintln!("2048² in {} windows: {:.2} s", done.windows, done.seconds);
     assert_eq!(done.windows, 4);
-    // What the graph makes over the whole terrain at once, against what
-    // the windows wrote, along the line where they meet.
+    // What the graph makes over the whole terrain at once, at Apply's
+    // detail (the terrain's 4,096 blocks over the map's 2,048: a sample of
+    // two blocks of the terrain a block of the map), against what the
+    // windows wrote, along the line where they meet (the map's middle, x 0).
     let space = massif_terrain::world::space_of(&doc.world, 0, &graph);
-    let (c, _) = massif_terrain::compile::compile(&graph, space, space.size.min(4096));
-    let whole = engine.region(&c, c.output("height").unwrap(), 0, c.space.whole(0), &massif_terrain::engine::never).unwrap();
+    let (c, _) = massif_terrain::compile::compile(&graph, space, 1024);
+    let lod = c.space.apply_lod();
+    let step = massif_terrain::space::Space::spacing(lod);
+    let whole = engine.region(&c, c.output("height").unwrap(), lod, c.space.whole(lod), &massif_terrain::engine::never).unwrap();
+    let r = massif_terrain::world::map_rect(doc.dimension());
     let mut worst = 0.0f32;
-    for z in (0..2048).step_by(37) {
-        for x in [1022, 1023, 1024, 1025] {
-            let (bx, bz) = (c.space.x0 + x, c.space.z0 + z);
+    for bz in (r.z0..r.z1).step_by(37) {
+        for bx in [-2, -1, 0, 1] {
             let written = massif_core::ops::height_at(doc.dimension(), 0, bx, bz, massif_core::ops::Surface::Top).unwrap();
-            worst = worst.max((written - whole.at(x, z)).abs());
+            let (u, v) = c.space.terrain(bx as f64 + 0.5, bz as f64 + 0.5);
+            let at = c.space.world_y(whole.at((u / step - 0.5).round() as i32, (v / step - 0.5).round() as i32));
+            worst = worst.max((written - at).abs());
         }
     }
     assert!(worst <= 1.0, "the windows meet {worst} blocks apart from the whole");
 }
 
-/// On a map longer than wide, a graph at the map's own size makes only the
-/// windows over the map and writes only its tiles: the map keeps its shape.
-/// A graph given a size of its own fills its square.
+/// On a map longer than wide, a graph stretched over the map makes only
+/// the windows over the map and writes only its tiles: the map keeps its
+/// shape. A graph laid at its own scale fills its square.
 #[test]
 fn apply_keeps_a_long_map_long() {
     let blocks = crate::blocks::BlockLibrary::default();
@@ -1163,8 +1179,9 @@ fn apply_keeps_a_long_map_long() {
     assert_eq!(windows, 3);
     assert_eq!(tiles, 8 * 24, "only the map's tiles");
     assert_eq!(before, after, "the map keeps its shape");
-    // A size of its own: the whole square.
-    graph.terrain.size = Some(3072);
+    // At its own scale: the whole square.
+    graph.terrain.size = 3072;
+    graph.terrain.at_scale = true;
     let (windows, tiles, _, _) = tiles_of(&graph);
     assert_eq!(windows, 9);
     assert_eq!(tiles, 24 * 24);
@@ -1494,6 +1511,30 @@ fn a_seed_setting_is_a_number_with_a_dice() {
     }
 }
 
+/// The graph's lengths and heights read in its own unit, a tenth of the
+/// terrain's side on every axis, never blocks; the Map Output's ground
+/// range and the world's things stay in blocks (MASSIF_SNAPSHOT_DIR
+/// renders an Alpine Range's settings and the Map Output's).
+#[test]
+fn graph_lengths_and_heights_read_as_shares() {
+    use massif_terrain::registry::Unit;
+    use super::props::share;
+    assert_eq!(share("mountain.single@2", "scale", Unit::Blocks, 4096.0).map(|(k, up)| (2600.0 * k, up)), Some((2600.0 * 10.0 / 4096.0, false)));
+    assert_eq!(share("massif:alpine-range@5", "height", Unit::Blocks, 4096.0).map(|(k, up)| (409.6 * k, up)), Some((1.0, true)));
+    assert_eq!(share("land.dunes@2", "wavelength", Unit::Blocks, 4096.0).map(|(k, _)| (140.0 * k * 100.0).round() / 100.0), Some(0.34));
+    assert_eq!(share("output.map", "y_max", Unit::Blocks, 4096.0), None);
+    assert_eq!(share("volume.tube", "radius", Unit::Blocks, 4096.0), None);
+    assert_eq!(share("mountain.single@2", "roughness", Unit::Ratio, 4096.0), None);
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let graph = Graph::from_json(r#"{ "nodes": { "r": { "type": "massif:alpine-range@5" }, "out": { "type": "output.map", "inputs": { "height": "r.height" } } } }"#).unwrap();
+    for sel in ["r", "out"] {
+        render_editor(&dir, &format!("props-shares-{sel}"), egui::Theme::Dark, 2.0, engine.clone(), graph.clone(), |p| {
+            p.selected = vec![sel.to_owned()];
+        });
+    }
+}
+
 /// A folded group of the Map Output keeps its connected inputs in sight,
 /// under its header, so the wires reaching them still end on a socket; the
 /// rest stay hidden until it opens (MASSIF_SNAPSHOT_DIR renders it).
@@ -1505,7 +1546,7 @@ fn a_folded_group_keeps_its_connected_inputs() {
         let ppp = std::env::var("MASSIF_SNAPSHOT_PPP").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
         let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
         let mut g = village_and_caves(&pack);
-        g.terrain.size = Some(1024);
+        g.terrain.size = 1024;
         render_editor(&dir, "editor-folded-life-dark", egui::Theme::Dark, ppp, engine, g, |p| {
             let k = p.lkey("out.life");
             p.layout.folded.insert(k);
@@ -1624,7 +1665,7 @@ fn apply_over_the_map_keeps_its_ground() {
     let engine = Arc::new(Engine::new(Default::default()));
     let graph = Graph::from_json(r#"{ "nodes": {
         "hill": { "type": "pattern.constant", "params": { "value": 120 } },
-        "out": { "type": "output.map", "inputs": { "height": "hill" } } } }"#).unwrap();
+        "out": { "type": "output.map", "inputs": { "height": "hill" }, "params": { "heights": "range" } } } }"#).unwrap();
     let env: Arc<dyn massif_terrain::kernel::Env> = Arc::new(massif_terrain::world::MapEnv::new(&doc.world, 0, 1, "."));
     let ground = |doc: &crate::doc::Document| doc.dimension().ground().view(massif_core::TilePos::containing(10, 10)).unwrap().top.get(massif_core::coords::local_index(10, 10));
     let (before, levels) = (ground(&doc), doc.dimension().levels.len());
@@ -1913,7 +1954,7 @@ fn apply_speed() {
     for size in sizes {
         // The archipelago made the size of the map.
         let mut graph = original.clone();
-        graph.terrain.size = Some(size as _);
+        graph.terrain.size = size as _;
         let tiles = size / massif_core::TILE_SIZE;
         let mut best: Option<(f64, f64, super::apply::Timings)> = None;
         let mut kept: Option<Arc<Engine>> = None;
@@ -2000,19 +2041,24 @@ fn apply_speed() {
 /// lit as the app shows it, saved as a picture: MASSIF_VIEW_SCRIPT (the
 /// script), MASSIF_VIEW_OUT (the picture), MASSIF_VIEW_CAM ("yaw, pitch,
 /// distance, target x, y, z"), MASSIF_VIEW_SUN ("azimuth, elevation"),
-/// MASSIF_VIEW_RES (samples a side), MASSIF_VIEW_SIM (the simulations'). For comparing colourings with the
+/// MASSIF_VIEW_RES (samples a side), MASSIF_VIEW_SIM (the simulations'); the script may be a terrain graph file (.json). For comparing colourings with the
 /// pictures they aim at.
 #[test]
 fn a_script_seen_in_3d() {
     let (Ok(script), Ok(out)) = (std::env::var("MASSIF_VIEW_SCRIPT"), std::env::var("MASSIF_VIEW_OUT")) else { return };
     let Some(gpu) = Gpu::headless() else { return };
     let text = std::fs::read_to_string(&script).unwrap();
-    let mut loader = massif_terrain::mscript::FileLoader { dir: std::path::Path::new(&script).parent().map(|p| p.to_path_buf()) };
-    let compiled = massif_terrain::mscript::compile_named(&script, &text, &mut loader);
-    for e in &compiled.errors {
-        eprintln!("{}:{}: {}", e.span.line, e.span.col, e.message);
-    }
-    let graph = compiled.graph.expect("the script makes a graph");
+    // A terrain graph file (.json) as it is, or a script.
+    let graph = if script.ends_with(".json") {
+        Graph::from_json(&text).unwrap()
+    } else {
+        let mut loader = massif_terrain::mscript::FileLoader { dir: std::path::Path::new(&script).parent().map(|p| p.to_path_buf()) };
+        let compiled = massif_terrain::mscript::compile_named(&script, &text, &mut loader);
+        for e in &compiled.errors {
+            eprintln!("{}:{}: {}", e.span.line, e.span.col, e.message);
+        }
+        compiled.graph.expect("the script makes a graph")
+    };
     let nums = |k: &str, d: &[f32]| -> Vec<f32> { std::env::var(k).ok().map(|v| v.split(',').map(|s| s.trim().parse().unwrap()).collect()).unwrap_or(d.to_vec()) };
     let cam = nums("MASSIF_VIEW_CAM", &[30.0, 0.5, 1.1, 0.0, 0.0, 0.0]);
     let sun = nums("MASSIF_VIEW_SUN", &[250.0, 25.0]);
@@ -2546,7 +2592,7 @@ fn the_library_shows_its_examples() {
 fn every_example_builds() {
     for e in super::library::quick_starts() {
         let g = Graph::from_json(e.json).unwrap_or_else(|err| panic!("{}: {err}", e.id));
-        let (c, diags) = massif_terrain::compile::compile(&g, massif_terrain::space::Space::new(g.terrain.size.unwrap_or(2048)), 256);
+        let (c, diags) = massif_terrain::compile::compile(&g, massif_terrain::space::Space::new(g.terrain.size), 256);
         assert!(diags.iter().all(|d| d.severity != massif_terrain::compile::Severity::Error), "{}: {diags:?}", e.id);
         assert!(c.output("height").is_some() && c.output("albedo").is_some(), "{}: Height and Albedo", e.id);
         assert!(image::load_from_memory(e.thumb).is_ok(), "{}: its picture", e.id);
@@ -2659,13 +2705,616 @@ fn ground_at(doc: &crate::doc::Document, x: i32, z: i32) -> f32 {
     massif_core::ops::height_at(doc.dimension(), 0, x, z, massif_core::ops::Surface::Top).unwrap()
 }
 
+/// The user's graph (a Mountain range, a SatMap Desert) in the editor, in
+/// 3D with the Sea toggle on, the graph's settings shown: with the sea, as
+/// graphs saved before have it, and without, as a new graph starts
+/// (MASSIF_SNAPSHOT_DIR renders both).
+#[test]
+fn a_graph_without_a_sea_shows_none() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    for sea in [true, false] {
+        let graph = Graph::from_json(&format!(
+            r#"{{ "terrain": {{ "sea": {sea} }}, "nodes": {{
+                "r": {{ "type": "mountain.range", "params": {{ "base": 0 }} }},
+                "sat": {{ "type": "color.satmap", "params": {{ "palette": "desert" }}, "inputs": {{ "height": "r.height" }} }},
+                "out": {{ "type": "output.map", "inputs": {{ "height": "r.height", "albedo": "sat" }} }} }},
+              "ui": {{ "r": {{ "pos": [0, 40] }}, "sat": {{ "pos": [220, 40] }}, "out": {{ "pos": [440, 40] }} }} }}"#
+        ))
+        .unwrap();
+        let mut panel = super::TerrainPanel::with_graph(engine.clone(), graph);
+        panel.look.three_d = true;
+        panel.view3d.render.sea = true;
+        let theme = egui::Theme::Dark;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).with_pixels_per_point(1.0).with_accessibility_check(false).wgpu().build_eframe(move |_| PanelApp { panel, theme });
+        h.run_steps(3);
+        let t0 = std::time::Instant::now();
+        loop {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if (h.state().panel.previews_idle() && h.state().panel.viewer3d.as_ref().is_some_and(|v| v.sharp) && t0.elapsed().as_millis() > 300) || t0.elapsed().as_secs() > 60 {
+                break;
+            }
+        }
+        h.run_steps(5);
+        h.render().unwrap().save(dir.join(format!("no-sea-{}.png", if sea { "before" } else { "after" }))).unwrap();
+    }
+}
+
+/// The user's graph: their copy of the Workshop's Caldera 1.0.12 (taken
+/// before copies said where they came from) at Size 1, alone on the Map
+/// Output, no Albedo, no sea.
+fn users_caldera() -> Graph {
+    let mut graph = Graph::from_json(r#"{ "terrain": { "sea": false }, "nodes": {
+        "caldera": { "type": "project:caldera", "params": { "size": 1 } },
+        "out": { "type": "output.map", "inputs": { "height": "caldera.height" } } },
+      "ui": { "caldera": { "pos": [0, 40] }, "out": { "pos": [300, 40] } } }"#).unwrap();
+    let mut copy: massif_terrain::model::Component = serde_json::from_str(include_str!("../../tests/data/caldera-1.0.12.json")).unwrap();
+    for n in copy.nodes.values_mut() {
+        massif_terrain::update::node(n);
+    }
+    graph.components.insert("project:caldera".into(), copy);
+    graph
+}
+
+/// Caldera 1.1.1 as the Workshop installs it.
+fn caldera_installed() -> crate::workshop::InstalledComposite {
+    let component = serde_json::from_str(include_str!("../../tests/data/caldera-1.1.1.json")).unwrap();
+    crate::workshop::InstalledComposite { key: "workshop:massif.caldera/caldera".into(), package: "Caldera".into(), package_id: "massif.caldera".into(), component, picture: None }
+}
+
+/// Where the rim's crest of the graph's Caldera (its composite `kind`)
+/// stands, as a share of half the terrain's side: the median radius of its
+/// cone's crest on rays toward the corners, long enough to hold a rim on
+/// the edges (the ridges around it, higher here and there, left out).
+fn rim_radius(graph: &Graph, kind: &str) -> f64 {
+    let mut g = graph.clone();
+    let comp = g.components.get_mut(kind).unwrap();
+    comp.outputs.iter_mut().find(|o| o.name == "height").unwrap().from = "cone_s.out".into();
+    let (c, diags) = massif_terrain::compile::compile(&g, massif_terrain::space::Space::new(g.terrain.size), 256);
+    assert!(diags.iter().all(|d| d.severity != massif_terrain::compile::Severity::Error), "{diags:?}");
+    let grid = Engine::new(Default::default()).whole(&c, c.output("height").unwrap(), 3, &|| false).unwrap();
+    let n = grid.rect.w as usize;
+    let half = n as f64 / 2.0;
+    let mut radii = Vec::new();
+    for k in 0..4 {
+        for d in -12..=12 {
+            let a = (45.0 + 90.0 * k as f64 + d as f64 * 2.0).to_radians();
+            let (dx, dz) = (a.cos(), a.sin());
+            let end = half / dx.abs().max(dz.abs()) - 1.0;
+            let (mut best, mut r) = ((f32::MIN, 0.0), 0.3 * half);
+            while r < end {
+                let h = grid.data[((half + dz * r) as usize) * n + (half + dx * r) as usize];
+                if h > best.0 {
+                    best = (h, r);
+                }
+                r += 0.5;
+            }
+            radii.push(best.1 / half);
+        }
+    }
+    radii.sort_by(|a, b| a.total_cmp(b));
+    radii[radii.len() / 2]
+}
+
+/// The user's Caldera at Size 1 has its rim's crest on the terrain's
+/// edges once their copy follows the package's Caldera 1.1.1 (1.1.0 left
+/// it at 0.82 of the half side), as a graph opened does (with
+/// Undo, as its nodes are); a copy already there is left alone. Applied with nothing on
+/// Albedo, Terrain or Biome, the map keeps its own blocks and biomes: only
+/// its ground moves.
+#[test]
+fn the_users_caldera_spans_the_terrain() {
+    let mut graph = users_caldera();
+    let before = rim_radius(&graph, "project:caldera");
+    assert_eq!(crate::workshop::follow_packages(&mut graph, &[caldera_installed()]), 1);
+    let comp = &graph.components["project:caldera"];
+    assert_eq!((comp.source.as_str(), comp.version), ("workshop:massif.caldera/caldera@3", 1));
+    assert_eq!(crate::workshop::follow_packages(&mut graph, &[caldera_installed()]), 0, "once");
+    let after = rim_radius(&graph, "project:caldera");
+    eprintln!("the rim's crest at Size 1 at {after:.3} of the half side, {before:.3} before");
+    assert!(before < 0.5 && (after - 1.0).abs() <= 0.02, "{before} then {after}");
+
+    // Applied: the blocks and biomes of the map as they were.
+    let world = massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 4, tiles_z: 4, landform: massif_core::generate::Landform::Hills, ..Default::default() });
+    let mut doc = crate::doc::Document::new(world, None, 1);
+    let was = all_tiles(&mut doc);
+    apply_to(&mut doc, &graph, None);
+    let now = all_tiles(&mut doc);
+    let (mut columns, mut moved) = (0, 0);
+    for ((p, a), (_, b)) in was[0].iter().zip(&now[0]) {
+        let (Some(a), Some(b)) = (a, b) else { continue };
+        let (a, b) = (massif_core::tile::Tile::decode(a).unwrap(), massif_core::tile::Tile::decode(b).unwrap());
+        for i in 0..massif_core::TILE_AREA {
+            assert!(a.terrain.get(i) == b.terrain.get(i) && a.biome.get(i) == b.biome.get(i), "column {i} of {p:?} painted");
+            columns += 1;
+            moved += (a.top.get(i) != b.top.get(i)) as usize;
+        }
+    }
+    eprintln!("{moved} of {columns} columns moved, none painted");
+    assert!(moved > columns / 2, "the ground is the graph's");
+}
+
+/// A package updated in the Workshop while the graph is open: the copy
+/// follows it there and then, once, with the update offered to undo.
+#[test]
+fn a_package_updated_while_open_is_followed() {
+    crate::workshop::set_composites(Vec::new());
+    let mut p = super::TerrainPanel::with_graph(Arc::new(Engine::new(Default::default())), users_caldera());
+    p.update_opened();
+    assert!(p.updated.is_none());
+    assert!(p.graph.components["project:caldera"].source.is_empty());
+    crate::workshop::set_composites(vec![caldera_installed()]);
+    p.follow_workshop();
+    assert_eq!(p.graph.components["project:caldera"].source, "workshop:massif.caldera/caldera@3");
+    assert_eq!(p.updated.as_ref().map(|u| u.0), Some(1));
+    p.updated = None;
+    p.follow_workshop();
+    assert!(p.updated.is_none(), "once");
+    assert!((rim_radius(&p.graph, "project:caldera") - 1.0).abs() <= 0.02);
+}
+
+/// A Workshop composite shows once in the node search: as the Workshop's
+/// before it is in the graph, as the graph's copy once picked or followed.
+#[test]
+fn a_workshop_composite_shows_once_in_search() {
+    crate::workshop::set_composites(vec![caldera_installed()]);
+    let calderas = |g: &Graph| super::canvas::find_in(g, "caldera", None).into_iter().filter(|e| e.label == "Caldera").map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(calderas(&Graph::default()), ["workshop:massif.caldera/caldera"]);
+    let mut p = super::TerrainPanel::with_graph(Arc::new(Engine::new(Default::default())), Graph::default());
+    p.add_installed("workshop:massif.caldera/caldera", [0.0, 0.0]).unwrap();
+    assert_eq!(calderas(&p.graph), ["project:caldera"], "picked");
+    let mut graph = users_caldera();
+    crate::workshop::follow_packages(&mut graph, &[caldera_installed()]);
+    assert_eq!(calderas(&graph), ["project:caldera"], "followed");
+}
+
+/// The Caldera package's own graph opens and computes: its composite at
+/// version 1 in it, as the graph's, following the package (1.1.0 gave it
+/// the package's version, and no composite answered its node).
+#[test]
+fn the_caldera_package_graph_computes() {
+    let graph = Graph::from_json(include_str!("../../tests/data/caldera-1.1.1.terrain.json")).unwrap();
+    let (_, diags) = massif_terrain::compile::compile(&graph, massif_terrain::space::Space::new(graph.terrain.size), 256);
+    assert!(diags.iter().all(|d| d.severity != massif_terrain::compile::Severity::Error), "{diags:?}");
+    assert_eq!(graph.components["project:caldera"].source, "workshop:massif.caldera/caldera@3");
+    let mut graph = graph;
+    assert_eq!(crate::workshop::follow_packages(&mut graph, &[caldera_installed()]), 0, "already the package's");
+}
+
+/// The user's world, opened fresh with Caldera 1.1.1 installed
+/// (MASSIF_CALDERA_WORLD names a copy of it): their project copy of the
+/// Caldera follows it, and a Caldera at their settings (Size 1, Seed 11,
+/// Depth 200, Erosion 2.5, Rills 1.8) spans the terrain; in 3D with
+/// MASSIF_SNAPSHOT_DIR.
+#[test]
+fn the_users_world_follows_caldera() {
+    let Ok(path) = std::env::var("MASSIF_CALDERA_WORLD") else { return };
+    let world = massif_format::load(std::path::Path::new(&path)).unwrap();
+    let mut doc = crate::doc::Document::new(world, None, 1);
+    crate::workshop::set_composites(vec![caldera_installed()]);
+    let engine = match (snapshot_dir(), Gpu::headless()) {
+        (Some(_), Some(gpu)) => Arc::new(Engine::with_gpu(gpu, Default::default())),
+        _ => Arc::new(Engine::new(Default::default())),
+    };
+    let mut p = super::TerrainPanel::with_graph(engine.clone(), Graph::default());
+    p.sync(&mut doc);
+    let comp = &p.graph.components["project:caldera"];
+    assert_eq!((comp.source.as_str(), comp.version), ("workshop:massif.caldera/caldera@3", 1));
+    let mut graph = p.graph.clone();
+    graph.nodes.clear();
+    graph.ui.clear();
+    let theirs = Graph::from_json(r#"{ "nodes": {
+        "caldera": { "type": "project:caldera", "params": { "size": 1, "seed": 11, "depth": 200, "erosion": 2.5, "gullies": 1.8 } },
+        "out": { "type": "output.map", "inputs": { "height": "caldera.height" } } },
+      "ui": { "caldera": { "pos": [0, 40] }, "out": { "pos": [300, 40] } } }"#).unwrap();
+    graph.nodes = theirs.nodes;
+    graph.ui = theirs.ui;
+    let rim = rim_radius(&graph, "project:caldera");
+    eprintln!("their Caldera's rim at Size 1 at {rim:.3} of the half side");
+    assert!((rim - 1.0).abs() <= 0.02, "{rim}");
+    if let Some(dir) = snapshot_dir() {
+        render_3d(&dir, "caldera-their-world", &engine, graph, |_| {});
+    }
+}
+
+/// The second batch of 1.5.2 as it shows (MASSIF_SNAPSHOT_DIR): a
+/// Dunes' and a Volcano 4's properties in the graph's units, and a
+/// Volcano 4 raised high in 3D.
+#[test]
+fn units_and_volcano_4_seen() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let one = |kind: &str, params: &str| Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+        "n": {{ "type": "{kind}", "params": {{ {params} }} }},
+        "out": {{ "type": "output.map", "inputs": {{ "height": "n.height" }} }} }},
+      "ui": {{ "n": {{ "pos": [0, 40] }}, "out": {{ "pos": [260, 40] }} }} }}"#)).unwrap();
+    for (name, graph) in [("units-dunes", one("land.dunes", "")), ("units-volcano", one("mountain.volcano@4", r#""height": 900"#))] {
+        render_editor(&dir, name, egui::Theme::Dark, 2.0, engine.clone(), graph, |p| {
+            p.selected = vec!["n".to_owned()];
+        });
+    }
+    render_3d(&dir, "volcano-4-high", &engine, one("mountain.volcano@4", r#""height": 900"#), |p| p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.6, pitch: 0.3, distance: 1.1, target: [0.0, 0.0, 0.0] });
+}
+
+/// Every composite Massif ships reads its lengths and heights in the
+/// graph's unit, as plain nodes do, never in % nor in blocks (but villages'
+/// and caves', which stay in the world's blocks), and an exposed setting
+/// keeps the unit of the setting it stands for.
+#[test]
+fn composites_read_in_the_graph_unit() {
+    use massif_terrain::registry::{ParamKind, Unit};
+    let mut seen = 0;
+    for (kind, version, comp) in massif_terrain::components::all() {
+        for e in &comp.exposed {
+            let Some((_, base)) = super::shape::exposed_base(&Graph::default(), comp, e) else { continue };
+            let q = super::shape::exposed_spec(base, e);
+            let (ParamKind::Float { unit, .. }, ParamKind::Float { unit: inner, .. }) = (q.kind, base.kind) else { continue };
+            assert!(unit != Unit::Percent, "{kind}@{version} {} reads in %", e.name);
+            assert!(unit == inner || inner != Unit::Blocks, "{kind}@{version} {} stands for blocks but reads as {unit:?}", e.name);
+            if unit == Unit::Blocks && !kind.contains("village") && !kind.contains("cave") {
+                assert!(super::props::share(&format!("{kind}@{version}"), q.name, unit, 4096.0).is_some(), "{kind}@{version} {} reads in blocks", e.name);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 20, "{seen}");
+}
+
+/// An Alpine Range left uneroded, under the Erosion node at its defaults:
+/// version 4 and version 5 (MASSIF_SNAPSHOT_DIR).
+#[test]
+fn erosion_5_seen() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    for kind in ["erosion.stream@4", "erosion.stream@5"] {
+        let g = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+            "a": {{ "type": "massif:alpine-range@6", "params": {{ "erosion": 0 }} }},
+            "e": {{ "type": "{kind}", "inputs": {{ "height": "a.height" }} }},
+            "out": {{ "type": "output.map", "inputs": {{ "height": "e.height" }} }} }} }}"#)).unwrap();
+        render_3d(&dir, &format!("erosion-{}", kind.rsplit('@').next().unwrap_or("")), &engine, g, |p| p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.6, pitch: 0.42, distance: 0.7, target: [0.0, 0.0, 0.0] });
+    }
+}
+
+/// Erosion over Mesas as the user had it (MASSIF_SNAPSHOT_DIR): Mesas,
+/// an Erosion at Duration 0, 3.11 and 8, a Custom SatMap, at 2K, the same
+/// camera; MASSIF_MESA_TYPES names other versions ("plateau.mesa@2
+/// erosion.stream@6"), MASSIF_FIX_TAG the pictures.
+#[test]
+fn mesa_erosion_seen() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let tag = std::env::var("MASSIF_FIX_TAG").unwrap_or_default();
+    let types = std::env::var("MASSIF_MESA_TYPES").unwrap_or_else(|_| "plateau.mesa@2 erosion.stream@6".into());
+    let (mesa, erosion) = types.split_once(' ').unwrap();
+    for duration in [0.0, 3.11, 8.0] {
+        let g = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+            "m": {{ "type": "{}" }},
+            "e": {{ "type": "{}", "params": {{ "duration": {duration} }}, "inputs": {{ "height": "m.height" }} }},
+            "sat": {{ "type": "color.satmap", "params": {{ "palette": "custom" }}, "inputs": {{ "height": "e.height" }} }},
+            "out": {{ "type": "output.map", "inputs": {{ "height": "e.height", "albedo": "sat" }} }} }},
+          "ui": {{ "m": {{ "pos": [0, 40] }}, "e": {{ "pos": [220, 40] }}, "sat": {{ "pos": [440, 40] }}, "out": {{ "pos": [660, 40] }} }} }}"#, mesa, erosion)).unwrap();
+        // Wide, and low against a wall as the user looked.
+        for (view, pitch, distance) in [("wide", 0.42, 0.62), ("low", 0.1, 0.16)] {
+            render_3d(&dir, &format!("mesa-erosion-{view}-{duration}{tag}"), &engine, g.clone(), |p| {
+                p.look.resolution = 2048;
+                p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.6, pitch, distance, target: [0.0, 0.0, 0.0] };
+            });
+        }
+    }
+}
+
+/// The user's Mesas in their world (MASSIF_CALDERA_WORLD names a copy):
+/// Mesas and buttes, Erosion at Duration 0, 3.11 and 8, a Custom SatMap,
+/// low against the walls (MASSIF_SNAPSHOT_DIR); MASSIF_MESA_TYPES and
+/// MASSIF_FIX_TAG as for [`mesa_erosion_seen`].
+#[test]
+fn mesa_erosion_in_their_world() {
+    let (Ok(path), Some(dir), Some(gpu)) = (std::env::var("MASSIF_CALDERA_WORLD"), snapshot_dir(), Gpu::headless()) else { return };
+    let world = massif_format::load(std::path::Path::new(&path)).unwrap();
+    let mut doc = crate::doc::Document::new(world, None, 1);
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let mut p = super::TerrainPanel::with_graph(engine.clone(), Graph::default());
+    p.sync(&mut doc);
+    let tag = std::env::var("MASSIF_FIX_TAG").unwrap_or_default();
+    let types = std::env::var("MASSIF_MESA_TYPES").unwrap_or_else(|_| "plateau.mesa@2 erosion.stream@6".into());
+    let (mesa, erosion) = types.split_once(' ').unwrap();
+    for duration in [0.0, 3.11, 8.0] {
+        let mut graph = p.graph.clone();
+        let theirs = Graph::from_json(&format!(r#"{{ "nodes": {{
+            "m": {{ "type": "{mesa}" }},
+            "e": {{ "type": "{erosion}", "params": {{ "duration": {duration} }}, "inputs": {{ "height": "m.height" }} }},
+            "sat": {{ "type": "color.satmap", "params": {{ "palette": "custom" }}, "inputs": {{ "height": "e.height" }} }},
+            "out": {{ "type": "output.map", "inputs": {{ "height": "e.height", "albedo": "sat" }} }} }},
+          "ui": {{ "m": {{ "pos": [0, 40] }}, "e": {{ "pos": [220, 40] }}, "sat": {{ "pos": [440, 40] }}, "out": {{ "pos": [660, 40] }} }} }}"#)).unwrap();
+        graph.nodes = theirs.nodes;
+        graph.ui = theirs.ui;
+        for (view, yaw, pitch, distance) in [("low", 0.6, 0.1, 0.16), ("wide", 0.6, 0.42, 0.62)] {
+            render_3d(&dir, &format!("mesa-world-{view}-{duration}{tag}"), &engine, graph.clone(), |p| {
+                p.look.resolution = 2048;
+                p.view3d.camera = crate::terrain_view::OrbitCamera { yaw, pitch, distance, target: [0.0, 0.0, 0.0] };
+            });
+        }
+    }
+}
+
+/// A canyon's walls and tops under a Custom SatMap, close
+/// (MASSIF_SNAPSHOT_DIR), and Dunes at their defaults:
+/// MASSIF_CANYON_TYPES names the versions ("valley.canyon@4 color.satmap@3
+/// land.dunes@3"), MASSIF_FIX_TAG the pictures.
+#[test]
+fn canyon_walls_and_dunes_seen() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let tag = std::env::var("MASSIF_FIX_TAG").unwrap_or_default();
+    let types = std::env::var("MASSIF_CANYON_TYPES").unwrap_or_else(|_| "valley.canyon@4 color.satmap@3 land.dunes@3".into());
+    let t: Vec<&str> = types.split(' ').collect();
+    // As the user's: a Canyon Network straight into a SatMap
+    // (MASSIF_CANYON_PALETTE, Custom by default).
+    let palette = std::env::var("MASSIF_CANYON_PALETTE").unwrap_or_else(|_| "custom".into());
+    let canyon = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+        "c": {{ "type": "{}" }},
+        "sat": {{ "type": "{}", "params": {{ "palette": "{palette}" }}, "inputs": {{ "height": "c.height" }} }},
+        "out": {{ "type": "output.map", "inputs": {{ "height": "c.height", "albedo": "sat" }} }} }},
+      "ui": {{ "c": {{ "pos": [0, 40] }}, "sat": {{ "pos": [220, 40] }}, "out": {{ "pos": [440, 40] }} }} }}"#, t[0], t[1])).unwrap();
+    render_3d(&dir, &format!("canyon-walls{tag}"), &engine, canyon.clone(), |p| {
+        p.look.resolution = 2048;
+        p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.5, pitch: 0.05, distance: 0.06, target: [0.0, 95.0, 0.0] };
+    });
+    // Close to the walls, as the user looked, from four sides.
+    for (k, yaw) in [0.5f32, 2.1, 3.7, 5.3].into_iter().enumerate() {
+        render_3d(&dir, &format!("canyon-close-{k}{tag}"), &engine, canyon.clone(), |p| {
+            p.look.resolution = 2048;
+            p.view3d.camera = crate::terrain_view::OrbitCamera { yaw, pitch: 0.1, distance: 0.035, target: [0.0, 75.0, 0.0] };
+        });
+    }
+    render_3d(&dir, &format!("canyon-wide{tag}"), &engine, canyon, |p| {
+        p.look.resolution = 2048;
+        p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.5, pitch: 0.35, distance: 0.45, target: [0.0, 0.0, 0.0] };
+    });
+    // At the terrain's scale, and as stretched 5.22 times over a big map
+    // (lengths stretched, heights kept): MASSIF_DUNES_WL is the version's
+    // default wavelength (64).
+    let wl: f64 = std::env::var("MASSIF_DUNES_WL").ok().and_then(|v| v.parse().ok()).unwrap_or(64.0);
+    for (stretch, label) in [(1.0, "x1"), (5.22, "x5")] {
+        let dunes = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+            "d": {{ "type": "{}", "params": {{ "wavelength": {} }} }},
+            "sat": {{ "type": "color.satmap", "params": {{ "palette": "desert" }}, "inputs": {{ "height": "d.height" }} }},
+            "out": {{ "type": "output.map", "inputs": {{ "height": "d.height", "albedo": "sat" }} }} }},
+          "ui": {{ "d": {{ "pos": [0, 40] }}, "sat": {{ "pos": [220, 40] }}, "out": {{ "pos": [440, 40] }} }} }}"#, t[2], wl * stretch)).unwrap();
+        for (name, distance) in [("near", 0.12), ("far", 0.6)] {
+            render_3d(&dir, &format!("dunes-{label}-{name}{tag}"), &engine, dunes.clone(), |p| {
+                p.look.resolution = 2048;
+                p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.5, pitch: 0.35, distance, target: [0.0, 0.0, 0.0] };
+            });
+        }
+    }
+}
+
+/// The last batch of 1.5.2 as it shows (MASSIF_SNAPSHOT_DIR,
+/// MASSIF_FIX_TAG naming them, MASSIF_FIX_V the versions after: "@2" for
+/// Mesas, "@3" for Canyon, "@6" for Alpine Range): mesas under a SatMap
+/// at 4K, their properties, their cliffs close; a network of canyons in
+/// a plateau; an Alpine Range at Erosion 0 and 2.
+#[test]
+fn last_fixes_seen() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let tag = std::env::var("MASSIF_FIX_TAG").unwrap_or_default();
+    let after = std::env::var("MASSIF_FIX_V").is_ok();
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let close = |yaw: f32, pitch: f32, distance: f32| crate::terrain_view::OrbitCamera { yaw, pitch, distance, target: [0.0, 0.0, 0.0] };
+    let mesa = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+        "m": {{ "type": "plateau.mesa{}", "params": {{ "height": 95 }} }},
+        "sat": {{ "type": "color.satmap", "params": {{ "palette": "desert" }}, "inputs": {{ "height": "m.height" }} }},
+        "out": {{ "type": "output.map", "inputs": {{ "height": "m.height", "albedo": "sat" }} }} }},
+      "ui": {{ "m": {{ "pos": [0, 40] }}, "sat": {{ "pos": [220, 40] }}, "out": {{ "pos": [440, 40] }} }} }}"#, if after { "@2" } else { "" })).unwrap();
+    render_3d(&dir, &format!("mesa-4k{tag}"), &engine, mesa.clone(), |p| {
+        p.look.resolution = 4096;
+        p.view3d.camera = close(0.8, 0.28, 0.14);
+    });
+    render_editor(&dir, &format!("mesa-props{tag}"), egui::Theme::Dark, 2.0, engine.clone(), mesa.clone(), |p| {
+        p.selected = vec!["m".to_owned()];
+    });
+    render_3d(&dir, &format!("mesa-close{tag}"), &engine, mesa, |p| {
+        p.look.resolution = 4096;
+        p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.8, pitch: 0.35, distance: 0.05, target: [-300.0, 0.0, 200.0] };
+    });
+    let canyon = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+        "p": {{ "type": "pattern.constant", "params": {{ "value": 160 }} }},
+        "c": {{ "type": "valley.canyon{}", "inputs": {{ "height": "p" }} }},
+        "sat": {{ "type": "color.satmap", "params": {{ "palette": "desert" }}, "inputs": {{ "height": "c.height" }} }},
+        "out": {{ "type": "output.map", "inputs": {{ "height": "c.height", "albedo": "sat" }} }} }},
+      "ui": {{ "p": {{ "pos": [0, 40] }}, "c": {{ "pos": [200, 40] }}, "sat": {{ "pos": [400, 40] }}, "out": {{ "pos": [600, 40] }} }} }}"#, if after { "@3" } else { "@2" })).unwrap();
+    render_3d(&dir, &format!("canyon{tag}"), &engine, canyon, |p| {
+        p.look.resolution = 2048;
+        p.view3d.camera = close(0.5, 0.35, 0.35);
+    });
+    for erosion in [0, 2] {
+        let alpine = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+            "a": {{ "type": "massif:alpine-range{}", "params": {{ "erosion": {erosion} }} }},
+            "out": {{ "type": "output.map", "inputs": {{ "height": "a.height" }} }} }},
+          "ui": {{ "a": {{ "pos": [0, 40] }}, "out": {{ "pos": [260, 40] }} }} }}"#, if after { "@6" } else { "@5" })).unwrap();
+        render_3d(&dir, &format!("alpine-erosion-{erosion}{tag}"), &engine, alpine, |p| p.view3d.camera = close(0.6, 0.42, 0.7));
+    }
+}
+
+/// Volcano 4: Height raises the summit as asked; no collapsed caldera.
+#[test]
+fn volcano_4_rises_as_high_as_asked() {
+    let engine = Engine::new(Default::default());
+    let top = |height: f64| {
+        let g = Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+            "v": {{ "type": "mountain.volcano@4", "params": {{ "height": {height}, "base": 0 }} }},
+            "out": {{ "type": "output.map", "inputs": {{ "height": "v.height" }} }} }} }}"#)).unwrap();
+        assert_eq!(massif_terrain::registry::latest("mountain.volcano").map(|s| s.version), Some(4));
+        // The summit over the foot, in the map's blocks.
+        let row = middle_row(&engine, &g, 512);
+        row.iter().fold(f32::MIN, |a, &b| a.max(b)) - row.iter().fold(f32::MAX, |a, &b| a.min(b))
+    };
+    let (low, high) = (top(180.0), top(900.0));
+    eprintln!("the summit stands {low} over the foot at Height 180, {high} at 900");
+    assert!(high > low * 3.0, "{low} then {high}");
+    let kinds = massif_terrain::registry::latest("mountain.volcano").unwrap().params.iter().find(|q| q.name == "kind").map(|q| format!("{:?}", q.kind)).unwrap();
+    assert!(!kinds.contains("collapsed"), "{kinds}");
+}
+
+/// The user's two graphs in 3D (MASSIF_SNAPSHOT_DIR renders them):
+/// their Caldera 1.0.12 copy at Size 1, then following Caldera 1.1.0, no
+/// Albedo, so the clay; a Volcano 3 through a Volcanic SatMap, with the
+/// flows, smaller cones and breach it first had, then as it is.
+#[test]
+fn the_users_graphs_seen_in_3d() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let mut followed = users_caldera();
+    crate::workshop::follow_packages(&mut followed, &[caldera_installed()]);
+    let volcano = |extra: &str| Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+        "v": {{ "type": "mountain.volcano@3", "params": {{ "kind": "strato"{extra} }} }},
+        "sat": {{ "type": "color.satmap", "params": {{ "palette": "volcanic" }}, "inputs": {{ "height": "v.height" }} }},
+        "out": {{ "type": "output.map", "inputs": {{ "height": "v.height", "albedo": "sat" }} }} }},
+      "ui": {{ "v": {{ "pos": [0, 40] }}, "sat": {{ "pos": [220, 40] }}, "out": {{ "pos": [440, 40] }} }} }}"#)).unwrap();
+    let graphs = [("caldera-before", users_caldera()), ("caldera-after", followed), ("volcano-before", volcano(r#", "flows": 3, "cones": 4, "breach": 0.5"#)), ("volcano-after", volcano(""))];
+    for (name, graph) in graphs {
+        let mut panel = super::TerrainPanel::with_graph(engine.clone(), graph);
+        panel.look.three_d = true;
+        let theme = egui::Theme::Dark;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).with_pixels_per_point(1.0).with_accessibility_check(false).wgpu().build_eframe(move |_| PanelApp { panel, theme });
+        h.run_steps(3);
+        let t0 = std::time::Instant::now();
+        loop {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if (h.state().panel.previews_idle() && h.state().panel.viewer3d.as_ref().is_some_and(|v| v.sharp) && t0.elapsed().as_millis() > 300) || t0.elapsed().as_secs() > 120 {
+                break;
+            }
+        }
+        h.run_steps(5);
+        h.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+    }
+}
+
+/// The viewer of `graph` in 3D, once sharp, `tweak` setting its look.
+fn render_3d(dir: &std::path::Path, name: &str, engine: &Arc<Engine>, graph: Graph, tweak: impl FnOnce(&mut super::TerrainPanel)) {
+    let mut panel = super::TerrainPanel::with_graph(engine.clone(), graph);
+    panel.look.three_d = true;
+    tweak(&mut panel);
+    let theme = egui::Theme::Dark;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).with_pixels_per_point(1.0).with_accessibility_check(false).wgpu().build_eframe(move |_| PanelApp { panel, theme });
+    h.run_steps(3);
+    let t0 = std::time::Instant::now();
+    loop {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if (h.state().panel.previews_idle() && h.state().panel.viewer3d.as_ref().is_some_and(|v| v.sharp) && !h.state().panel.view3d.uploading() && t0.elapsed().as_millis() > 300) || t0.elapsed().as_secs() > 120 {
+            break;
+        }
+    }
+    h.run_steps(5);
+    h.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+}
+
+/// 1.5.2's small fixes as they show (MASSIF_SNAPSHOT_DIR, MASSIF_FIX_TAG
+/// naming them): a Dunes node's properties, its Seed among sliders;
+/// transverse dunes and barchans in 3D; a Fault's scarp under a SatMap,
+/// close.
+#[test]
+fn small_fixes_seen() {
+    let (Some(dir), Some(gpu)) = (snapshot_dir(), Gpu::headless()) else { return };
+    let tag = std::env::var("MASSIF_FIX_TAG").unwrap_or_default();
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let dunes = |kind: &str| Graph::from_json(&format!(r#"{{ "terrain": {{ "sea": false }}, "nodes": {{
+        "d": {{ "type": "land.dunes@2", "params": {{ "kind": "{kind}" }} }},
+        "sat": {{ "type": "color.satmap", "params": {{ "palette": "desert" }}, "inputs": {{ "height": "d.height" }} }},
+        "out": {{ "type": "output.map", "inputs": {{ "height": "d.height", "albedo": "sat" }} }} }},
+      "ui": {{ "d": {{ "pos": [0, 40] }}, "sat": {{ "pos": [220, 40] }}, "out": {{ "pos": [440, 40] }} }} }}"#)).unwrap();
+    render_editor(&dir, &format!("fix-seed{tag}"), egui::Theme::Dark, 2.0, engine.clone(), dunes("transverse"), |p| {
+        p.selected = vec!["d".to_owned()];
+    });
+    for kind in ["transverse", "barchan"] {
+        render_3d(&dir, &format!("fix-dunes-{kind}{tag}"), &engine, dunes(kind), |p| p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 0.6, pitch: 0.35, distance: 0.12, target: [0.0, 0.0, 0.0] });
+    }
+    let fault = Graph::from_json(r#"{ "terrain": { "sea": false }, "nodes": {
+        "f": { "type": "fault.scarp" },
+        "sat": { "type": "color.satmap", "params": { "palette": "desert" }, "inputs": { "height": "f.height" } },
+        "out": { "type": "output.map", "inputs": { "height": "f.height", "albedo": "sat" } } },
+      "ui": { "f": { "pos": [0, 40] }, "sat": { "pos": [220, 40] }, "out": { "pos": [440, 40] } } }"#).unwrap();
+    render_3d(&dir, &format!("fix-fault{tag}"), &engine, fault, |p| p.view3d.camera = crate::terrain_view::OrbitCamera { yaw: 2.2, pitch: 0.3, distance: 0.16, target: [0.0, 0.0, 0.0] });
+}
+
+/// A terrain of 4,096 blocks applied to a map of 1,024: World range (the
+/// heights in blocks, as before) stands its range four times steeper than
+/// at its own scale, Keep proportions (a new graph's) a quarter as high
+/// over the sea and as steep as at its own scale. Measured on the map: the
+/// highest column and the share of columns steeper than 45° (MASSIF_SNAPSHOT_DIR saves
+/// both height maps, 1,024² f32).
+#[test]
+fn applied_heights_keep_their_proportions() {
+    let mut stats = Vec::new();
+    let mut sea = 0.0;
+    for heights in ["range", "proportions"] {
+        let world = massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 8, tiles_z: 8, landform: massif_core::generate::Landform::Flat, ..Default::default() });
+        let mut doc = crate::doc::Document::new(world, None, 1);
+        sea = doc.world.meta.sea_level as f32;
+        let graph = Graph::from_json(&format!(r#"{{ "nodes": {{ "r": {{ "type": "mountain.range", "params": {{ "base": 0 }} }}, "out": {{ "type": "output.map", "inputs": {{ "height": "r.height" }}, "params": {{ "heights": "{heights}" }} }} }} }}"#)).unwrap();
+        apply_to(&mut doc, &graph, None);
+        let map = massif_terrain::world::map_rect(doc.dimension());
+        let (w, d) = ((map.x1 - map.x0) as usize, (map.z1 - map.z0) as usize);
+        let h: Vec<f32> = (map.z0..map.z1).flat_map(|z| (map.x0..map.x1).map(move |x| (x, z))).map(|(x, z)| ground_at(&doc, x, z)).collect();
+        let steep = (1..d - 1).flat_map(|z| (1..w - 1).map(move |x| (x, z))).filter(|&(x, z)| {
+            let (sx, sz) = ((h[z * w + x + 1] - h[z * w + x - 1]) / 2.0, (h[(z + 1) * w + x] - h[(z - 1) * w + x]) / 2.0);
+            (sx * sx + sz * sz).sqrt() > 1.0
+        });
+        let share = steep.count() as f64 / ((w - 2) * (d - 2)) as f64;
+        let top = h.iter().copied().fold(f32::MIN, f32::max);
+        eprintln!("{heights}: {w}x{d}, top {top:.0}, steeper than 45°: {:.1} %", share * 100.0);
+        if let Some(dir) = snapshot_dir() {
+            let bytes: Vec<u8> = h.iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(dir.join(format!("applied-{heights}-{w}x{d}.f32")), bytes).unwrap();
+        }
+        stats.push((top, share));
+    }
+    let ((top_range, steep_range), (top_kept, steep_kept)) = (stats[0], stats[1]);
+    assert!(top_kept - sea < (top_range - sea) * 0.4, "a quarter as high over the sea: {top_kept} against {top_range}");
+    assert!(steep_kept < steep_range * 0.25, "far fewer steep columns: {steep_kept} against {steep_range}");
+}
+
+/// How many of the map's columns stand under water.
+fn wet_columns(doc: &crate::doc::Document) -> usize {
+    let ground = doc.dimension().ground();
+    ground
+        .positions()
+        .map(|p| {
+            let t = ground.view(p).unwrap();
+            (0..massif_core::coords::TILE_SIZE as usize * massif_core::coords::TILE_SIZE as usize).filter(|&i| t.fluid.get(i) != massif_core::tile::NO_FLUID && t.fluid.get(i) as f32 > t.top.get(i)).count()
+        })
+        .sum()
+}
+
+/// A graph without a sea, as a new graph starts, lays no water on the map
+/// (the map's own sea gone under its ground); the same graph with the sea,
+/// as graphs saved before keep it, floods its low ground as before.
+#[test]
+fn a_graph_without_a_sea_lays_no_water() {
+    assert!(!super::TerrainPanel::starter().terrain.sea, "a new graph starts without a sea");
+    let json = |sea: bool| format!(r#"{{ "terrain": {{ "sea": {sea} }}, "nodes": {{ "m": {{ "type": "mountain.range", "params": {{ "base": 0 }} }}, "out": {{ "type": "output.map", "inputs": {{ "height": "m.height" }} }} }} }}"#);
+    let mut wet = Vec::new();
+    for sea in [false, true] {
+        let world = massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 4, tiles_z: 4, landform: massif_core::generate::Landform::Hills, ..Default::default() });
+        let mut doc = crate::doc::Document::new(world, None, 1);
+        apply_to(&mut doc, &Graph::from_json(&json(sea)).unwrap(), None);
+        wet.push(wet_columns(&doc));
+    }
+    assert_eq!(wet[0], 0, "no sea: no water");
+    assert!(wet[1] > 1000, "with the sea, the mountain's foot is under it: {}", wet[1]);
+}
+
 fn mountain_with_caves() -> Graph {
     Graph::from_json(
         r#"{ "nodes": {
             "m": { "type": "massif:mountain", "params": { "height": 200 } },
             "worn": { "type": "erosion.thermal", "inputs": { "height": "m.height" } },
             "system": { "type": "massif:cave-system", "inputs": { "height": "worn" } },
-            "out": { "type": "output.map", "inputs": { "height": "worn", "mask.snow": "m.snow", "caves": "system.caves" } }
+            "out": { "type": "output.map", "inputs": { "height": "worn", "mask.snow": "m.snow", "caves": "system.caves" }, "params": { "heights": "range" } }
         } }"#,
     )
     .unwrap()
@@ -2819,7 +3468,7 @@ fn the_map_node_reads_the_area_as_it_was() {
             "map": { "type": "input.map" },
             "up": { "type": "pattern.constant", "params": { "value": 30 } },
             "sum": { "type": "combine.blend", "inputs": { "a": "map.height", "b": "up", "mask": "map.area" }, "params": { "mode": "add" } },
-            "out": { "type": "output.map", "inputs": { "height": "sum" } }
+            "out": { "type": "output.map", "inputs": { "height": "sum" }, "params": { "heights": "range" } }
         } }"#,
     )
     .unwrap();
@@ -2884,9 +3533,12 @@ fn an_eroded_border_carries_valleys_into_the_map() {
         let mut doc = crate::doc::Document::new(world.clone(), None, 1);
         let area = GraphArea { border: 128, erode, ..GraphArea::new(1, "Mountain", shape.clone()) };
         let dim = doc.dim;
+        // The terrain at the area's own square: a block of it a block of the map.
+        let mut graph = mountain_on_the_map();
+        graph.terrain.size = area.square().2;
         doc.history.set_areas(&mut doc.world, dim, "add", vec![Arc::new(area)]);
         let t = std::time::Instant::now();
-        apply_to(&mut doc, &mountain_on_the_map(), Some(1));
+        apply_to(&mut doc, &graph, Some(1));
         eprintln!("{} border: {:.2} s", if erode { "eroded" } else { "smooth" }, t.elapsed().as_secs_f64());
         doc
     };
@@ -3350,6 +4002,107 @@ fn viewer_by_regions() {
     }
 }
 
+/// A graph at resolutions finer than its blocks (MASSIF_FINE_GRAPH, a
+/// terrain graph file; MASSIF_FINE_RES, the viewer's resolutions): how
+/// long, the regions, the most resident memory, and with
+/// MASSIF_SNAPSHOT_DIR the 3D viewer at each, framed the same, as
+/// `fine-<res>.png`. `MASSIF_FINE_GRAPH=caldera-1024.json cargo test
+/// --release -p massif-app viewer_finer_than_blocks -- --nocapture`.
+#[test]
+fn viewer_finer_than_blocks() {
+    let Some(path) = std::env::var_os("MASSIF_FINE_GRAPH") else { return };
+    let Some(gpu) = Gpu::headless() else { return };
+    let res: Vec<u32> = std::env::var("MASSIF_FINE_RES").ok().map(|v| v.split(',').filter_map(|s| s.trim().parse().ok()).collect()).unwrap_or(vec![1024, 16384]);
+    let graph = Graph::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for r in res {
+        let engine = Arc::new(Engine::with_gpu(gpu.clone(), Default::default()));
+        let mut panel = super::TerrainPanel::with_graph(engine, graph.clone());
+        panel.look.three_d = true;
+        panel.look.resolution = r;
+        let before = rss_mb();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_pixels_per_point(1.0).with_accessibility_check(false).wgpu_setup(app_limits()).build_eframe(move |_| PanelApp { panel, theme: egui::Theme::Dark });
+        let t0 = std::time::Instant::now();
+        let cpu0 = cpu_seconds();
+        let (mut most, mut regions) = (0.0f64, None);
+        h.run_steps(3);
+        loop {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            most = most.max(rss_mb());
+            regions = regions.or(h.state().panel.status().regions.map(|r| r.1));
+            if (h.state().panel.previews_idle() && h.state().panel.viewer3d.as_ref().is_some_and(|v| v.sharp) && t0.elapsed().as_millis() > 300) || t0.elapsed().as_secs() > 900 {
+                break;
+            }
+        }
+        let secs = t0.elapsed().as_secs_f64();
+        let made = h.state().panel.viewer3d.as_ref().map(|v| (v.made, v.sims));
+        let st = h.state().panel.status();
+        if made.is_none() {
+            println!("{r}: nothing made: doing {:?}, error {:?}, broken {:?}, diagnostics {:?}", st.doing, st.error, st.broken, st.diagnostics);
+        }
+        println!("{r}: made {made:?}, {secs:.1} s ({:.0} s CPU), {regions:?} regions, resident {before:.0} MB before, {most:.0} MB at most", cpu_seconds() - cpu0);
+        if let Some(dir) = snapshot_dir() {
+            // While it goes to the card, the picture before, whole.
+            let tag = std::env::var("MASSIF_FINE_TAG").unwrap_or_default();
+            h.step();
+            h.render().unwrap().save(dir.join(format!("fine{tag}-{r}-uploading.png"))).unwrap();
+            // A large relief goes to the graphics card band by band, a
+            // frame at a time: drawn once all of it is there.
+            for _ in 0..200 {
+                h.step();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            h.render().unwrap().save(dir.join(format!("fine{tag}-{r}.png"))).unwrap();
+            // The same from above, in 2D: the shape as the heights have it.
+            h.state_mut().panel.look.three_d = false;
+            let t0 = std::time::Instant::now();
+            h.run_steps(3);
+            while !(h.state().panel.previews_idle() && h.state().panel.viewer.as_ref().is_some_and(|v| v.1.sharp)) && t0.elapsed().as_secs() < 900 {
+                h.step();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            h.run_steps(5);
+            h.render().unwrap().save(dir.join(format!("fine{tag}-{r}-2d.png"))).unwrap();
+        }
+    }
+}
+
+/// The harness's graphics device with the app's limits (`main.rs`): its
+/// buffers as large as the card binds, up to 2 GiB, where the default
+/// 256 MB leave a 3D relief of 4096² samples undrawn.
+fn app_limits() -> egui_wgpu::WgpuSetup {
+    let egui_wgpu::WgpuSetup::CreateNew(mut setup) = egui_kittest::wgpu::default_wgpu_setup() else { unreachable!("kittest creates its device") };
+    let base = setup.device_descriptor.clone();
+    setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+        let mut desc = base(adapter);
+        let (can, want) = (adapter.limits(), &mut desc.required_limits);
+        want.max_storage_buffer_binding_size = want.max_storage_buffer_binding_size.max(can.max_storage_buffer_binding_size.min(2 << 30));
+        want.max_buffer_size = want.max_buffer_size.max(can.max_buffer_size.min(2 << 30));
+        want.max_storage_buffers_per_shader_stage = want.max_storage_buffers_per_shader_stage.max(can.max_storage_buffers_per_shader_stage.min(16));
+        desc
+    });
+    egui_wgpu::WgpuSetup::CreateNew(setup)
+}
+
+/// CPU time of this process so far, in seconds.
+#[cfg(unix)]
+fn cpu_seconds() -> f64 {
+    let mut u = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: getrusage fills the struct it is given.
+    unsafe {
+        libc::getrusage(libc::RUSAGE_SELF, u.as_mut_ptr());
+        let u = u.assume_init();
+        let t = |v: libc::timeval| v.tv_sec as f64 + v.tv_usec as f64 / 1e6;
+        t(u.ru_utime) + t(u.ru_stime)
+    }
+}
+
+/// Not measured on Windows, which has no getrusage.
+#[cfg(not(unix))]
+fn cpu_seconds() -> f64 {
+    0.0
+}
+
 /// The panel as the app makes it, its engine on the app's graphics card:
 /// as before 1.3.1 (`shared`: on the app's own device, the relief uploaded
 /// at once, the previews going on when the panel is not drawn) or as now
@@ -3410,7 +4163,7 @@ impl eframe::App for ComputingApp {
 fn frames_while_computing(name: &str, size: u32, resolution: u32, three_d: bool, setup: Setup) -> Option<(f64, f64, f64, f64)> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../massif-terrain/examples/graphs").join(format!("{name}.terrain.json"));
     let mut graph = massif_terrain::model::Graph::from_json(&std::fs::read_to_string(&path).expect("the example graph")).expect("it reads");
-    graph.terrain.size = Some(size);
+    graph.terrain.size = size;
     let look = super::eval::ViewerLook { three_d, resolution, ..Default::default() };
     crate::terrain_view::AS_BEFORE.store(setup == Setup::Before, std::sync::atomic::Ordering::Relaxed);
     let app = ComputingApp { panel: None, graph, setup, look, away: false };
@@ -3559,7 +4312,7 @@ fn slow_passes(gpu: &Gpu, iterations: u32, passes: usize) -> std::time::Duration
 /// long the node's work took.
 fn frames_during_slow_pass(setup: Setup) -> Option<(usize, f64, f64)> {
     let mut graph = example("m2-archipelago");
-    graph.terrain.size = Some(1024);
+    graph.terrain.size = 1024;
     let look = super::eval::ViewerLook { three_d: false, ..Default::default() };
     let app = ComputingApp { panel: None, graph, setup, look, away: false };
     let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).with_pixels_per_point(1.0).with_accessibility_check(false).wgpu().build_eframe(move |_| app);
@@ -3670,16 +4423,18 @@ fn a_slow_recompute_says_it_is_computing() {
     assert!(h.state().panel.computing(&ctx).is_none() && !h.state().panel.thumb_stale("m", rev), "nothing said once made again");
 }
 
-/// 8K asked over a terrain of 2,048 blocks makes 2K: the viewer says so,
-/// and a click on that line raises the Terrain size to 8,192 blocks.
-/// Renders `viewer-raise-size.png` with MASSIF_SNAPSHOT_DIR.
+/// 4K asked over a terrain of 1,024 blocks makes 4K, four samples a
+/// block: the resolution is the terrain's own, apart from its size in
+/// blocks, and the chip reads what was asked with no arrow. The Terrain
+/// size stays as it was. Renders `viewer-finer-than-blocks.png` with
+/// MASSIF_SNAPSHOT_DIR.
 #[test]
-fn a_level_finer_than_the_terrain_says_so_and_raises_its_size() {
+fn a_level_finer_than_the_terrain_is_made_as_asked() {
     let Some(gpu) = Gpu::headless() else { return };
     let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
-    let graph = Graph::from_json(r#"{ "terrain": { "size": 2048 }, "nodes": { "m": { "type": "mountain.range", "params": { "height": 220 } }, "out": { "type": "output.map", "inputs": { "height": "m.height" } } } }"#).unwrap();
+    let graph = Graph::from_json(r#"{ "terrain": { "size": 1024 }, "nodes": { "m": { "type": "mountain.range", "params": { "height": 220 } }, "out": { "type": "output.map", "inputs": { "height": "m.height" } } } }"#).unwrap();
     let mut panel = super::TerrainPanel::with_graph(engine, graph);
-    panel.look.resolution = 8192;
+    panel.look.resolution = 4096;
     panel.look.three_d = false;
     let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_pixels_per_point(1.0).with_accessibility_check(false).wgpu().build_eframe(move |_| PanelApp { panel, theme: egui::Theme::Dark });
     h.run_steps(3);
@@ -3689,22 +4444,20 @@ fn a_level_finer_than_the_terrain_says_so_and_raises_its_size() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     h.run_steps(3);
-    assert_eq!(h.state().panel.viewer.as_ref().map(|v| v.1.made), Some(2048), "made at a sample a block");
+    assert_eq!(h.state().panel.viewer.as_ref().map(|v| v.1.made), Some(4096), "made as asked, four samples a block");
     if let Some(dir) = snapshot_dir() {
-        h.render().unwrap().save(dir.join("viewer-raise-size.png")).unwrap();
+        h.render().unwrap().save(dir.join("viewer-finer-than-blocks.png")).unwrap();
     }
     use egui_kittest::kittest::Queryable;
-    h.get_by_label("8K asked · 2K made · Terrain size to 8,192 blocks").click();
-    h.run_steps(3);
-    assert_eq!(h.state().panel.space.size, 8192);
-    assert_eq!(h.state().panel.graph.terrain.size, Some(8192));
+    assert!(h.query_by_value("4K").is_some() && h.query_by_value("4K → 1K").is_none(), "the resolution reads what was asked");
+    assert_eq!(h.state().panel.space.size, 1024, "the terrain keeps its size in blocks");
 }
 
 /// A graph applied to a map larger than its Terrain size covered only a
 /// square in the map's middle (an example's 2,048 blocks on a map of
-/// 4,096: the rest stayed as it was). An example opened over a map now
-/// takes the map's size, so that Apply changes the ground up to all four
-/// corners; a size of its own still covers only its square.
+/// 4,096: the rest stayed as it was). An example keeps its own size, and
+/// Apply stretches it over the map, up to all four corners; laid at its
+/// own scale it covers only its square.
 #[test]
 fn an_example_applied_to_a_larger_map_covers_all_of_it() {
     let blocks = crate::blocks::BlockLibrary::default();
@@ -3736,9 +4489,11 @@ fn an_example_applied_to_a_larger_map_covers_all_of_it() {
         "land": { "type": "noise.fbm", "params": { "scale": 300, "height": 60, "base": 90 } },
         "out": { "type": "output.map", "inputs": { "height": "land" } } } }"#).unwrap();
     super::library::load_example(&mut panel, example.clone());
-    assert_eq!(panel.graph.terrain.size, None, "the example takes the map's size");
-    assert_eq!(corners(&panel.graph), 4, "every corner changed");
-    assert_eq!(corners(&example), 0, "a size of its own covers its square only");
+    assert_eq!(panel.graph.terrain.size, 2048, "the example keeps its own size");
+    assert_eq!(corners(&panel.graph), 4, "stretched over the map: every corner changed");
+    let mut own = example.clone();
+    own.terrain.at_scale = true;
+    assert_eq!(corners(&own), 0, "at its own scale it covers its square only");
 }
 
 /// A node dropped onto a wire goes on it, as in Blender: what fed the
@@ -4178,4 +4933,604 @@ fn a_region_reaches_the_crest() {
             }
         }
     }
+}
+
+/// The climate of 1.5 on a relief, with MASSIF_SNAPSHOT_DIR: the wind as
+/// arrows in 2D over its speed and over its way, then each node's output.
+#[test]
+fn climate_renders() {
+    let Some(dir) = snapshot_dir() else { return };
+    let Some(gpu) = Gpu::headless() else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let shots: [(&str, &str, Option<&str>, bool); 8] = [
+        ("climate-wind-speed-arrows", "wind", Some("speed"), false),
+        ("climate-wind-way-arrows", "wind", None, false),
+        ("climate-temperature", "temp", Some("temperature"), false),
+        ("climate-humidity", "hum", Some("humidity"), false),
+        ("climate-rain", "hum", Some("rain"), false),
+        ("climate-biomes", "biomes", Some("color"), false),
+        ("climate-trees", "biomes", Some("trees"), false),
+        ("climate-inputs-optional", "hum", Some("humidity"), false),
+    ];
+    // The same wind, strong and steered hard by the relief.
+    let mut strong = example("m5-climate");
+    strong.nodes.insert("wind".into(), massif_terrain::model::Node::new("climate.wind@2").input("height", "land").with("direction", 10).with("speed", 80).with("scale", 300).with("deflection", 1.0).with("channelling", 1.0).with("ridges", 1.2));
+    for (name, port) in [("climate-wind-strong-speed-arrows", Some("speed")), ("climate-wind-strong-way-arrows", None)] {
+        render_editor(&dir, name, egui::Theme::Dark, 1.0, engine.clone(), strong.clone(), |p| {
+            p.viewed = Some((Vec::new(), super::eval::Shown { node: "wind".into(), port: port.map(Into::into) }));
+            p.selected = vec!["wind".into()];
+            p.look.three_d = false;
+            p.look.overlay = 1.0;
+        });
+    }
+    for (name, node, port, three_d) in shots {
+        render_editor(&dir, name, egui::Theme::Dark, 1.0, engine.clone(), example("m5-climate"), |p| {
+            p.viewed = Some((Vec::new(), super::eval::Shown { node: node.into(), port: port.map(Into::into) }));
+            p.selected = vec![node.into()];
+            p.look.three_d = three_d;
+        });
+    }
+}
+
+/// The Climate hub, with MASSIF_SNAPSHOT_DIR: closed between the relief
+/// and the Forest, opened on the climate nodes inside, and its outputs in
+/// the viewer.
+#[test]
+fn climate_hub_renders() {
+    let Some(dir) = snapshot_dir() else { return };
+    let Some(gpu) = Gpu::headless() else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let graph = example("climate-forest.terrain");
+    render_editor(&dir, "climate-hub-closed", egui::Theme::Dark, 1.0, engine.clone(), graph.clone(), |p| {
+        p.selected = vec!["climate".into()];
+    });
+    render_editor(&dir, "climate-hub-opened", egui::Theme::Dark, 1.0, engine.clone(), graph.clone(), |p| {
+        assert!(p.open("climate"));
+        p.selected = vec!["biomes".into()];
+    });
+    for out in ["wind", "temperature", "humidity", "rain", "biome", "trees", "color"] {
+        render_editor(&dir, &format!("climate-hub-{out}"), egui::Theme::Dark, 1.0, engine.clone(), graph.clone(), |p| {
+            p.viewed = Some((Vec::new(), super::eval::Shown { node: "climate".into(), port: Some(out.into()) }));
+            p.selected = vec!["climate".into()];
+            p.look.three_d = false;
+        });
+    }
+    render_editor(&dir, "climate-hub-forest", egui::Theme::Dark, 1.0, engine.clone(), graph, |p| {
+        p.viewed = Some((Vec::new(), super::eval::Shown { node: "forest".into(), port: Some("trees".into()) }));
+        p.selected = vec!["forest".into()];
+        p.look.three_d = false;
+    });
+}
+
+/// Biomes version 2's colours in the 3D viewer, as the app draws it (the
+/// panel's harness has no 3D view): the climate example's biomes, coloured.
+#[test]
+fn climate_biomes_show_in_3d() {
+    let Some(gpu) = Gpu::headless() else { return };
+    let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+    let mut panel = super::TerrainPanel::with_graph(engine, example("m5-climate"));
+    panel.viewed = Some((Vec::new(), super::eval::Shown { node: "biomes".into(), port: Some("color".into()) }));
+    panel.selected = vec!["biomes".into()];
+    panel.look.three_d = true;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 1000.0)).with_pixels_per_point(1.0).with_accessibility_check(false).wgpu().build_eframe(move |_| PanelApp { panel, theme: egui::Theme::Dark });
+    h.run_steps(3);
+    let t0 = std::time::Instant::now();
+    while !(h.state().panel.previews_idle() && h.state().panel.viewer3d.as_ref().is_some_and(|v| v.sharp)) && t0.elapsed().as_secs() < 60 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    h.run_steps(3);
+    if let Some(dir) = snapshot_dir() {
+        h.render().unwrap().save(dir.join("climate-biomes-3d.png")).unwrap();
+    }
+    let relief = h.state().panel.view3d.data().expect("the 3D relief");
+    // Greens of forests and yellows of deserts and beaches, not one colour.
+    let green = relief.colors.iter().filter(|c| c[1] as i32 > c[0] as i32 + 20 && c[1] as i32 > c[2] as i32 + 20).count();
+    let yellow = relief.colors.iter().filter(|c| c[0] > 180 && c[1] > 150 && (c[2] as i32) < c[1] as i32 - 40).count();
+    let n = relief.colors.len();
+    assert!(green * 20 > n && yellow * 50 > n, "{green} green, {yellow} yellow of {n}");
+}
+
+// ---------------------------------------------------------------- forest --
+
+/// The trees standing on `doc`'s map, as the map, the 3D view and the
+/// export stand them: where, what, turned how, and whether in water.
+fn standing_trees(doc: &crate::doc::Document) -> Vec<(i32, i32, i32, u32, u8, bool, bool)> {
+    let w = &doc.world;
+    let dim = doc.dimension();
+    let mat = massif_core::compose::Materializer::new(&w.registry, w.meta.seed, dim.min_y);
+    let mut all = Vec::new();
+    for pos in dim.ground().positions() {
+        let stack = massif_core::compose::TileStack::new(dim, pos, true).unwrap();
+        for p in massif_core::objects::tile_placements(&w.registry, &mat, w.meta.seed as u64, false, &stack, pos) {
+            let wet = massif_core::ops::height_at(dim, 0, p.x, p.z, massif_core::ops::Surface::Top).is_some_and(|h| (h as i32) < w.meta.sea_level - 1);
+            all.push((p.x, p.y, p.z, p.object, p.turn, p.mirror, wet));
+        }
+    }
+    all.sort_unstable();
+    all
+}
+
+const FOREST_GRAPH: &str = r#"{ "nodes": {
+    "land": { "type": "noise.fbm", "params": { "scale": 300, "height": 50, "base": 55, "seed": 2 } },
+    "forest": { "type": "points.forest", "inputs": { "height": "land" }, "params": { "spacing": 9, "seed": 3, "species.2": "birch", "species.3": "none", "variants": 8 } },
+    "out": { "type": "output.map", "inputs": { "height": "land", "forest": "forest.trees" } } } }"#;
+
+/// Apply grows a Forest's species, stands its trees on dry ground, the
+/// same each time; undo takes them away, and a graph without a forest
+/// leaves the map's objects as they were.
+#[test]
+fn apply_stands_a_forest() {
+    let fresh = || crate::doc::Document::new(massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 4, tiles_z: 4, landform: massif_core::generate::Landform::Flat, ..Default::default() }), None, 1);
+    let graph = Graph::from_json(FOREST_GRAPH).unwrap();
+    let mut doc = fresh();
+    let objects_before = doc.world.registry.objects.len();
+    let done = apply_to(&mut doc, &graph, None);
+    let trees = standing_trees(&doc);
+    // The floor's bushes: the tree pack's, installed once.
+    let bushes = doc.world.registry.objects.iter().filter(|o| o.origin.as_ref().is_some_and(|g| g.species == "bushes")).count();
+    assert!(bushes > 0, "the floor's bushes");
+    eprintln!("{} trees stood of {} ({:.2} s growing and standing them)", trees.len(), done.trees, done.timings.forest);
+    assert!(done.trees > 500 && done.trees == doc.dimension().forest.len(), "{} trees", done.trees);
+    assert!(trees.len() * 10 >= done.trees * 9, "{} of {} stand", trees.len(), done.trees);
+    assert!(trees.iter().all(|t| !t.6), "no tree in water");
+    let reg = &doc.world.registry;
+    let layers: Vec<&str> = reg.object_layers.iter().filter(|l| l.name.starts_with("Forest · ")).map(|l| l.name.as_str()).collect();
+    assert_eq!(layers, ["Forest · Oak", "Forest · Birch"]);
+    assert_eq!(reg.objects.len(), objects_before + 16 + bushes, "eight variants a species");
+    assert!(trees.iter().any(|t| t.4 != 0) && trees.iter().any(|t| t.5), "turned and mirrored");
+    // The same again, on another map: the same trees, the same objects.
+    let mut again = fresh();
+    apply_to(&mut again, &graph, None);
+    assert_eq!(standing_trees(&again), trees);
+    assert_eq!(again.world.registry.objects, doc.world.registry.objects);
+    // Applied again over itself: the layers are made again, not added.
+    apply_to(&mut doc, &graph, None);
+    assert_eq!(doc.world.registry.objects.len(), objects_before + 16 + bushes);
+    assert_eq!(standing_trees(&doc), trees);
+    // Undone: the trees go with the step.
+    doc.undo();
+    doc.undo();
+    assert!(doc.dimension().forest.is_empty(), "undone, no forest");
+    // A graph without a Forest stands none, and adds no object.
+    let mut plain = fresh();
+    let n = plain.world.registry.objects.len();
+    apply_to(&mut plain, &Graph::from_json(r#"{ "nodes": { "land": { "type": "noise.fbm" }, "out": { "type": "output.map", "inputs": { "height": "land" } } } }"#).unwrap(), None);
+    assert!(plain.dimension().forest.is_empty() && plain.world.registry.objects.len() == n);
+    // Saved and read back, the trees are the same.
+    apply_to(&mut doc, &graph, None);
+    let mut bytes = Vec::new();
+    massif_format::write(&doc.world.snapshot(), &mut bytes).unwrap();
+    let back = massif_format::read(&bytes).unwrap();
+    assert!(!back.dims[0].forest.is_empty());
+    assert_eq!(back.dims[0].forest, doc.dimension().forest);
+}
+
+/// A Forest grows on soil only by default: over a checkerboard of grass
+/// and stone its trunks stand on the grass, with Any ground on both; over
+/// a grass island in the rock they stand inside the island, never on a
+/// lone grass block in the rock (Soil around), and a graph saved before
+/// Grows on keeps growing on any ground.
+#[test]
+fn a_forest_grows_on_soil() {
+    use massif_core::coords::local_index;
+    let world = |grass: &dyn Fn(i32, i32) -> bool| {
+        let mut w = massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 4, tiles_z: 4, landform: massif_core::generate::Landform::Flat, ..Default::default() });
+        let (g, stone) = (w.registry.terrain_by_name("Grass").unwrap().0, w.registry.terrain_by_name("Stone").unwrap().0);
+        let ground = w.dims[0].ground_mut();
+        for pos in ground.positions().collect::<Vec<_>>() {
+            let tile = ground.tile_mut(pos).unwrap();
+            let (ox, oz) = pos.origin();
+            for z in oz..oz + 128 {
+                for x in ox..ox + 128 {
+                    tile.terrain.set(local_index(x, z), if grass(x, z) { g } else { stone });
+                }
+            }
+        }
+        crate::doc::Document::new(w, None, 1)
+    };
+    let terrain = |doc: &crate::doc::Document, x: i32, z: i32| doc.world.registry.terrain(massif_core::TerrainId(doc.dimension().ground().view(massif_core::TilePos::containing(x, z)).unwrap().terrain.get(local_index(x, z)))).name.clone();
+    let graph = |extra: &str| Graph::from_json(&FOREST_GRAPH.replace(r#""variants": 8"#, &format!(r#""variants": 8{extra}"#))).unwrap();
+    // The checkerboard, of squares of 32 blocks.
+    let board = |x: i32, z: i32| (x.div_euclid(32) + z.div_euclid(32)) % 2 == 0;
+    let mut doc = world(&board);
+    apply_to(&mut doc, &graph(r#", "soil_around": 0"#), None);
+    let on: Vec<String> = doc.dimension().forest.trees().map(|t| terrain(&doc, t.x, t.z)).collect();
+    eprintln!("checkerboard, soil only: {} trees", on.len());
+    assert!(on.len() > 200 && on.iter().all(|t| t == "Grass"), "{} trees, {} off the grass", on.len(), on.iter().filter(|t| *t != "Grass").count());
+    let mut any = world(&board);
+    apply_to(&mut any, &graph(r#", "grows_on": "any""#), None);
+    let stone = any.dimension().forest.trees().filter(|t| terrain(&any, t.x, t.z) == "Stone").count();
+    assert!(stone * 3 > any.dimension().forest.len(), "any ground: {stone} of {} on stone", any.dimension().forest.len());
+    // The island of radius 80 in the middle, and lone grass blocks every
+    // 12 blocks in the rock.
+    let (cx, cz) = {
+        let d = world(&board);
+        let (ox, oz) = d.dimension().ground().positions().map(|p| p.origin()).min().unwrap();
+        (ox + 256, oz + 256)
+    };
+    let island = move |x: i32, z: i32| (x - cx).pow(2) + (z - cz).pow(2) <= 80 * 80 || (x.rem_euclid(12) == 0 && z.rem_euclid(12) == 0);
+    let mut doc = world(&island);
+    apply_to(&mut doc, &graph(""), None);
+    let far = doc.dimension().forest.trees().map(|t| (((t.x - cx).pow(2) + (t.z - cz).pow(2)) as f32).sqrt()).fold(0.0f32, f32::max);
+    eprintln!("island: {} trees, the farthest {far:.0} blocks from its middle", doc.dimension().forest.len());
+    assert!(doc.dimension().forest.len() > 60 && far <= 80.0, "{} trees, one {far} blocks out", doc.dimension().forest.len());
+    // Saved before Grows on: version 4, any ground.
+    let mut old = world(&island);
+    let mut g4 = graph("");
+    g4.version = 4;
+    let g4 = Graph::from_json(&g4.to_json()).unwrap();
+    apply_to(&mut old, &g4, None);
+    let out = old.dimension().forest.trees().filter(|t| ((t.x - cx).pow(2) + (t.z - cz).pow(2)) > 90 * 90).count();
+    assert!(out > 100, "a graph of before grows on the rock too: {out}");
+}
+
+/// A Forest's species are the map's: one made in Grow trees and a tree
+/// pack's, grown as every other tool grows them, and grown again when the
+/// species is saved.
+#[test]
+fn a_forest_grows_the_maps_species() {
+    use massif_core::species::{Recipe, Species, find, save};
+    let mut doc = crate::doc::Document::new(massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 4, tiles_z: 4, landform: massif_core::generate::Landform::Flat, ..Default::default() }), None, 1);
+    let mut fir = massif_core::treegen::TreePreset::Spruce.params();
+    fir.height = 30.0;
+    save(&mut doc.world.registry, Species { id: "my_fir".into(), name: "My fir".into(), recipe: Recipe::Grown(fir.clone()) });
+    let graph = Graph::from_json(&FOREST_GRAPH.replace(r#""species.2": "birch""#, r#""species.1": "my_fir", "species.2": "big_oaks""#)).unwrap();
+    let done = apply_to(&mut doc, &graph, None);
+    assert!(done.trees > 300, "{} trees", done.trees);
+    let reg = &doc.world.registry;
+    let layers: Vec<&str> = reg.object_layers.iter().filter(|l| l.name.starts_with("Forest · ")).map(|l| l.name.as_str()).collect();
+    assert_eq!(layers, ["Forest · My fir", "Forest · Big oaks"]);
+    let of = |id: &str| reg.objects.iter().filter(|o| o.origin.as_ref().is_some_and(|g| g.species == id)).cloned().collect::<Vec<_>>();
+    assert_eq!(of("my_fir").len(), 8);
+    // The tree pack's big oaks are the pack's, as Populate and the Packs
+    // panel lay them.
+    let pack: Vec<Vec<u16>> = massif_core::treepack::TreeKind::BigOak.trees().into_iter().map(|t| t.blocks).collect();
+    assert!(of("big_oaks").iter().all(|o| pack.contains(&o.blocks)), "the pack's own trees");
+    // The fir saved taller: the Forest's firs grow again, before any Apply.
+    let firs: Vec<Vec<u16>> = of("my_fir").into_iter().map(|o| o.blocks).collect();
+    fir.height = 40.0;
+    let mut reg = doc.world.registry.clone();
+    assert_eq!(save(&mut reg, Species { id: "my_fir".into(), name: "My fir".into(), recipe: Recipe::Grown(fir) }), 8);
+    let after: Vec<Vec<u16>> = reg.objects.iter().filter(|o| o.origin.as_ref().is_some_and(|g| g.species == "my_fir")).map(|o| o.blocks.clone()).collect();
+    assert!(firs.iter().zip(&after).all(|(a, b)| a != b));
+    assert!(find(&reg.species, "My fir").is_some());
+}
+
+/// A new map's Forest grows trees of the game's sizes; a map of before
+/// 1.5.1, read from its file, grows the grand trees it grew then, block for
+/// block, and its saved map stays as it was.
+#[test]
+fn a_map_of_before_keeps_its_forest_grand() {
+    use massif_core::species::{Recipe, Species, preset_id};
+    use massif_core::treegen::TreePreset;
+    let fresh = || crate::doc::Document::new(massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 2, tiles_z: 2, landform: massif_core::generate::Landform::Flat, ..Default::default() }), None, 1);
+    let graph = Graph::from_json(FOREST_GRAPH).unwrap();
+    let tall = |doc: &crate::doc::Document, id: &str| doc.world.registry.objects.iter().filter(|o| o.origin.as_ref().is_some_and(|g| g.species == id && g.shrink == 1.0)).map(|o| o.size[1] - o.anchor[1]).max().unwrap();
+    let mut new = fresh();
+    apply_to(&mut new, &graph, None);
+    // (The Forest's Size variation, a quarter, on top of the species'.)
+    assert!(tall(&new, "oak") <= 11 && tall(&new, "birch") <= 11, "game: oak {}, birch {}", tall(&new, "oak"), tall(&new, "birch"));
+    // A map saved by 1.5.0: no species, no species version.
+    let mut old = fresh();
+    old.world.registry.species_version = 0;
+    let mut bytes = Vec::new();
+    massif_format::write(&old.world.snapshot(), &mut bytes).unwrap();
+    let back = massif_format::read(&bytes).unwrap();
+    assert_eq!(back.registry.species_version, massif_core::species::VERSION);
+    // Saved again as read, it is the map it was, its species kept grand.
+    let mut again = Vec::new();
+    massif_format::write(&back, &mut again).unwrap();
+    assert_eq!(massif_format::read(&again).unwrap().registry, back.registry);
+    let mut old = crate::doc::Document::new(back, None, 1);
+    apply_to(&mut old, &graph, None);
+    // What 1.5.0 grew: the presets' settings as they were.
+    let mut then = fresh();
+    then.world.registry.species = TreePreset::ALL.iter().map(|&p| Species { id: preset_id(p).into(), name: p.name().into(), recipe: Recipe::Grown(p.params()) }).collect();
+    apply_to(&mut then, &graph, None);
+    assert_eq!(old.world.registry.objects, then.world.registry.objects);
+    assert_eq!(standing_trees(&old), standing_trees(&then));
+    assert!(tall(&old, "oak") >= 18, "grand oak {}", tall(&old, "oak"));
+}
+
+/// A Forest applied lays its floor around its trees: tall grass, ferns and
+/// flowers as Populate's covers, bushes under them, the same each time;
+/// with Undergrowth and Bushes at 0, none.
+#[test]
+fn a_forest_lays_its_floor() {
+    let floor = |graph: &str| {
+        let mut doc = crate::doc::Document::new(massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 4, tiles_z: 4, landform: massif_core::generate::Landform::Flat, ..Default::default() }), None, 1);
+        apply_to(&mut doc, &Graph::from_json(graph).unwrap(), None);
+        let reg = &doc.world.registry;
+        let mut count: std::collections::BTreeMap<String, usize> = Default::default();
+        let g = doc.dimension().ground();
+        for p in g.positions() {
+            let t = g.view(p).unwrap();
+            for k in 0..(massif_core::coords::TILE_SIZE * massif_core::coords::TILE_SIZE) as usize {
+                let c = t.cover.get(k);
+                if c != 0 {
+                    *count.entry(reg.covers[c as usize - 1].name.clone()).or_default() += 1;
+                }
+                let u = t.understory.get(k);
+                if u != 0 {
+                    *count.entry(reg.object_layers[u as usize - 1].name.clone()).or_default() += 1;
+                }
+            }
+        }
+        count
+    };
+    let a = floor(FOREST_GRAPH);
+    for name in ["Tall grass", "Ferns", "Flowers", "Bushes"] {
+        assert!(a.get(name).is_some_and(|&n| n > 50), "{name}: {a:?}");
+    }
+    assert_eq!(a, floor(FOREST_GRAPH));
+    let bare = floor(&FOREST_GRAPH.replace(r#""species.2": "birch""#, r#""species.2": "birch", "undergrowth": 0.0, "bushes": 0.0"#));
+    assert!(bare.is_empty(), "{bare:?}");
+}
+
+/// The Forest node's settings (its floor among them), Populate's species
+/// of trees, and a map with a forest and its floor saved as
+/// forest-floor.massif (for `saved_maps_seen_close_in_3d`), to
+/// MASSIF_SNAPSHOT_DIR.
+#[test]
+fn forest_floor_renders() {
+    let Some(dir) = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    if let Some(gpu) = Gpu::headless() {
+        let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+        render_editor_sized(&dir, "forest-node", egui::Theme::Dark, 1.0, engine, Graph::from_json(FOREST_GRAPH).unwrap(), egui::vec2(1600.0, 1900.0), |p| {
+            p.selected = vec!["forest".into()];
+        }, |_| {});
+    }
+    let world = massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 2, tiles_z: 2, ..Default::default() });
+    let settings = massif_core::populate::Settings::default();
+    let mut form = crate::populate_ui::PopulateForm::new(world.dims[0].clone(), world.registry.clone(), Default::default(), 62, Some(settings));
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(760.0, 900.0)).with_accessibility_check(false).wgpu().build_ui(move |ui| {
+        crate::theme::install(ui.ctx());
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            form.ui(ui, &crate::populate_ui::Villages::Ready);
+        });
+    });
+    h.run_steps(4);
+    h.render().unwrap().save(dir.join("forest-populate-trees.png")).unwrap();
+    let mut doc = crate::doc::Document::new(massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 4, tiles_z: 4, landform: massif_core::generate::Landform::Flat, ..Default::default() }), None, 1);
+    apply_to(&mut doc, &Graph::from_json(&FOREST_GRAPH.replace(r#""spacing": 9"#, r#""spacing": 12"#)).unwrap(), None);
+    massif_format::save(&doc.world.snapshot(), &dir.join("forest-floor.massif")).unwrap();
+}
+
+/// The example m5-forest applied over a map of 4,096 blocks, timed, with
+/// MASSIF_FOREST_4K=<folder>: the map is saved there as forest-4k.massif
+/// (for `saved_maps_seen_close_in_3d`), and the Generator Viewer's
+/// pictures of its trees and their coverage drawn there.
+#[test]
+fn forest_on_a_4k_map() {
+    let Some(dir) = std::env::var_os("MASSIF_FOREST_4K").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let graph = example("m5-forest");
+    if let Some(gpu) = Gpu::headless() {
+        let engine = Arc::new(Engine::with_gpu(gpu, Default::default()));
+        let whole = [0.0, 0.0, 1.0, 1.0];
+        for (name, port, three_d, window) in [("forest-viewer-trees", "trees", false, whole), ("forest-viewer-trees-close", "trees", false, [0.42, 0.3, 0.58, 0.46]), ("forest-viewer-coverage", "coverage", false, whole), ("forest-viewer-trees-3d", "trees", true, whole)] {
+            render_editor(&dir, name, egui::Theme::Dark, 1.0, engine.clone(), graph.clone(), |p| {
+                p.viewed = Some((Vec::new(), super::eval::Shown { node: "forest".into(), port: Some(port.into()) }));
+                p.selected = vec!["forest".into()];
+                p.look.three_d = three_d;
+                p.look.center = [(window[0] + window[2]) / 2.0, (window[1] + window[3]) / 2.0];
+                p.look.span = window[2] - window[0];
+            });
+        }
+    }
+    let mut doc = crate::doc::Document::new(massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 32, tiles_z: 32, landform: massif_core::generate::Landform::Flat, ..Default::default() }), None, 1);
+    let cpu_seconds = || {
+        let out = std::process::Command::new("ps").args(["-o", "time=", "-p", &std::process::id().to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().split(':').fold(0.0, |acc, p| acc * 60.0 + p.parse::<f64>().unwrap_or(0.0))
+    };
+    let cpu = cpu_seconds();
+    let done = apply_to(&mut doc, &graph, None);
+    eprintln!("m5-forest at 4096²: {:.1} s ({:.1} s of CPU), {} trees; {:?}", done.seconds, cpu_seconds() - cpu, done.trees, done.timings);
+    // Without the forest, for the difference.
+    let mut plain_graph = graph.clone();
+    plain_graph.nodes.remove("forest");
+    if let Some(out) = plain_graph.nodes.get_mut("out") {
+        out.inputs.remove("forest");
+    }
+    let mut plain = crate::doc::Document::new(massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 32, tiles_z: 32, landform: massif_core::generate::Landform::Flat, ..Default::default() }), None, 1);
+    let plain_done = apply_to(&mut plain, &plain_graph, None);
+    eprintln!("m5-climate alone at 4096²: {:.1} s; {:?}", plain_done.seconds, plain_done.timings);
+    massif_format::save(&doc.world.snapshot(), &dir.join("forest-4k.massif")).unwrap();
+}
+
+/// A graph opened has its nodes brought up to their latest version, inside
+/// its composites too, said with Undo; Undo puts the versions back and
+/// keeps them whenever the graph is opened again; a node's menu still
+/// updates one. MASSIF_SNAPSHOT_DIR renders the notice.
+#[test]
+fn opened_graphs_take_the_latest_versions() {
+    use egui_kittest::kittest::Queryable;
+    use massif_terrain::format::Op;
+    let latest = |id: &str| massif_terrain::registry::latest(id).unwrap().type_name();
+    let engine = Arc::new(Engine::new(Default::default()));
+    let graph = Graph::from_json(r#"{ "terrain": { "size": 1024 }, "nodes": { "m": { "type": "mountain.single" }, "e": { "type": "erosion.stream", "inputs": { "height": "m" } }, "sat": { "type": "color.satmap", "inputs": { "height": "e" }, "params": { "palette": "olive" } }, "out": { "type": "output.map", "inputs": { "height": "e", "albedo": "sat" } } }, "ui": { "m": { "pos": [0, 0] }, "e": { "pos": [300, 0] }, "sat": { "pos": [600, 0] }, "out": { "pos": [900, 0] } } }"#).unwrap();
+    let mut p = super::TerrainPanel::with_graph(engine.clone(), graph.clone());
+    p.update_opened();
+    let n = massif_terrain::update::outdated(&graph);
+    assert!(n >= 2 && p.updated.as_ref().is_some_and(|u| u.0 == n), "{n}");
+    assert!(p.dirty, "written back into the map");
+    assert_eq!(p.graph.nodes["sat"].kind, latest("color.satmap"));
+    assert_eq!(p.graph.nodes["sat"].params["palette"], "olive");
+    assert_eq!(p.graph.nodes["e"].kind, latest("erosion.stream"));
+    // Undo: the versions back, and kept when opened again.
+    p.keep_versions();
+    assert!(p.updated.is_none());
+    assert_eq!(p.graph.nodes["e"].kind, "erosion.stream");
+    let mut again = super::TerrainPanel::with_graph(engine.clone(), p.saved());
+    again.update_opened();
+    assert!(again.updated.is_none() && again.graph.nodes["e"].kind == "erosion.stream", "kept");
+    // A node's menu still updates one.
+    again.op(Op::Update { node: Some("sat".into()) }).unwrap();
+    assert_eq!(again.graph.nodes["sat"].kind, latest("color.satmap"));
+
+    let Some(dir) = snapshot_dir() else { return };
+    let mut panel = super::TerrainPanel::with_graph(engine, graph);
+    panel.update_opened();
+    panel.split = 0.3;
+    panel.frame_all_pending = true;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 800.0)).with_pixels_per_point(2.0).with_accessibility_check(false).wgpu().build_eframe(move |_| PanelApp { panel, theme: egui::Theme::Dark });
+    h.run_steps(8);
+    h.render().unwrap().save(dir.join("update-notice.png")).unwrap();
+    h.get_by_label("Undo").click();
+    h.run_steps(4);
+    assert_eq!(h.state().panel.graph.nodes["e"].kind, "erosion.stream");
+    h.render().unwrap().save(dir.join("update-undone.png")).unwrap();
+}
+
+/// The heights Apply writes along the middle row of a map of `blocks`
+/// blocks (whole tiles), through Apply's own windows: the terrain placed
+/// over the map as Apply places it.
+fn middle_row(engine: &Engine, graph: &Graph, blocks: i32) -> Vec<f32> {
+    use massif_core::coords::TILE_SIZE;
+    let side = (blocks + TILE_SIZE - 1) / TILE_SIZE * TILE_SIZE;
+    let mut space = massif_terrain::space::Space::new(graph.terrain.size);
+    massif_terrain::world::place(&mut space, 0, 0, side, side, false);
+    let (c, diags) = massif_terrain::compile::compile(graph, space, 256);
+    assert!(diags.iter().all(|d| d.severity != massif_terrain::compile::Severity::Error), "{diags:?}");
+    assert_eq!(c.space.size, graph.terrain.size, "the map never sets the terrain's size");
+    let never = || false;
+    let z = side / 2;
+    let mut row = vec![f32::NAN; side as usize];
+    // Apply's windows over the row of tiles the middle row runs through.
+    let band = z / TILE_SIZE * TILE_SIZE;
+    for cell in super::apply::windows_of(&c.space, Some(massif_core::BlockRect::new(0, band, side, band + TILE_SIZE))) {
+        let tiles: Vec<_> = cell.tiles.iter().filter(|t| t.z * TILE_SIZE <= z && z < (t.z + 1) * TILE_SIZE).collect();
+        if tiles.is_empty() {
+            continue;
+        }
+        let (extent, out) = massif_terrain::world::outputs_in_metered(engine, &c, cell.lod, cell.rect, &never, None).unwrap();
+        let heights = out.heights.unwrap();
+        for t in tiles {
+            for x in t.x * TILE_SIZE..(t.x + 1) * TILE_SIZE {
+                let (u, v) = extent.grid(x as f64 + 0.5, z as f64 + 0.5);
+                row[x as usize] = heights.sample(u, v);
+            }
+        }
+    }
+    assert!(row.iter().all(|h| h.is_finite()), "every block of the row written");
+    row
+}
+
+/// The terrain is the graph's, never the map's: a caldera of Size 0.71
+/// applied to maps of 2,048, 6,400 and about 10,000 blocks (through
+/// Apply's own windows) spans the same share of each, the relief stretched
+/// over the map; and the viewer's 1K, 2K and 4K are 1,024, 2,048 and 4,096
+/// samples of the terrain.
+#[test]
+fn the_terrain_is_the_same_on_any_map() {
+    let graph = Graph::from_json(r#"{ "nodes": {
+        "v": { "type": "mountain.volcano", "params": { "kind": "caldera", "size": 0.71, "crater": 0.45, "crater_depth": 60, "gullies": 0, "cones": 0, "roughness": 0,
+            "volcanoes": [ { "x": 0.5, "z": 0.5, "height": 200, "radius": 2048 } ] } },
+        "out": { "type": "output.map", "inputs": { "height": "v" } } } }"#).unwrap();
+    assert_eq!(graph.terrain.size, 4096, "a graph has its own size");
+    let engine = Engine::new(Default::default());
+    let mut shares = Vec::new();
+    for blocks in [2048, 6400, 10_000] {
+        let row = middle_row(&engine, &graph, blocks);
+        let side = row.len() as i32;
+        // The rim: the highest block on each side of the middle.
+        let half = side as usize / 2;
+        let west = (0..half).max_by(|&a, &b| row[a].total_cmp(&row[b])).unwrap();
+        let east = (half..side as usize).max_by(|&a, &b| row[a].total_cmp(&row[b])).unwrap();
+        assert!(row[half] < row[west] - 20.0, "a crater in the middle");
+        let share = (east - west) as f64 / side as f64;
+        println!("{blocks} blocks: rim {west}..{east}, {share:.3} of the map");
+        shares.push(share);
+    }
+    for s in &shares {
+        assert!((s / shares[0] - 1.0).abs() < 0.03, "the crater spans the same share of every map: {shares:?}");
+    }
+    // The viewer's resolutions are the terrain's samples, exactly.
+    for (res, want) in [(1024, 1024), (2048, 2048), (4096, 4096)] {
+        assert_eq!(super::viewer::made_at(res, graph.terrain.size), want);
+    }
+}
+
+/// A drawn range covers the same share of a map of 2,048, 6,400 or about
+/// 10,000 blocks: the same relief at the same places of the terrain, the
+/// terrain stretched over the map.
+#[test]
+fn shapes_are_the_same_on_any_map() {
+    same_on_any_map(&["mountain.range"]);
+}
+
+/// Massif's composites, eroded, alike: slow (their erosion made at Apply's
+/// detail, about a sample a block, for each map), so run by hand before
+/// changing how Apply lays the terrain: `cargo test --release -p
+/// massif-app composites_are -- --ignored`.
+#[test]
+#[ignore]
+fn composites_are_the_same_on_any_map() {
+    same_on_any_map(&["massif:alpine-range", "massif:canyon-lands", "massif:eroded-massif"]);
+}
+
+/// Each of `kinds` alone over maps of 2,048, 6,400 and 10,000 blocks: its
+/// middle row at the same 256 places of the terrain, apart by under 5 % of
+/// its relief, and its footprint (the places over the middle of its
+/// relief) the same share of every map, within 3 %.
+fn same_on_any_map(kinds: &[&str]) {
+    let engine = Engine::new(Default::default());
+    let mut wrong = Vec::new();
+    for &kind in kinds {
+        // Heights in blocks on every map: the shares across it are what
+        // is compared.
+        let mut graph = Graph::from_json(&format!(r#"{{ "nodes": {{ "f": {{ "type": "{kind}" }}, "out": {{ "type": "output.map", "inputs": {{ "height": "f" }}, "params": {{ "heights": "range" }} }} }} }}"#)).unwrap();
+        massif_terrain::update::all(&mut graph);
+        // Each map's row at the same 256 places of the terrain.
+        let rows: Vec<Vec<f32>> = [2048, 6400, 10_000].iter().map(|&b| {
+            let row = middle_row(&engine, &graph, b);
+            (0..256).map(|i| row[((i as f64 + 0.5) / 256.0 * row.len() as f64) as usize]).collect()
+        }).collect();
+        let (lo, hi) = rows[0].iter().fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+        // Its footprint: the places over the middle of its relief.
+        let mid = (lo + hi) / 2.0;
+        let shares: Vec<f64> = rows.iter().map(|r| r.iter().filter(|&&h| h > mid).count() as f64 / 256.0).collect();
+        let apart: Vec<f32> = rows[1..].iter().map(|r| r.iter().zip(&rows[0]).map(|(a, b)| (a - b).abs()).sum::<f32>() / 256.0 / (hi - lo).max(1.0)).collect();
+        println!("{kind}: {lo:.0}..{hi:.0}, over halfway {shares:.3?}, mean gap to 2048 {apart:.3?} of the relief");
+        for r in &rows {
+            println!("  {}", r.iter().step_by(8).map(|h| format!("{h:.0}")).collect::<Vec<_>>().join(" "));
+        }
+        if shares.iter().any(|s| (s - shares[0]).abs() > 0.03) || apart.iter().any(|&a| a > 0.05) {
+            wrong.push(kind);
+        }
+    }
+    assert!(wrong.is_empty(), "not the same on every map: {wrong:?}");
+}
+
+/// The user's case through Apply itself: a caldera with its crater lake,
+/// the terrain's 4,096 blocks stretched ×1.56 over a map of 6,400 around
+/// the origin (−3,200 to 3,200), written to the end with its rim standing.
+#[test]
+fn a_caldera_applies_stretched_over_a_larger_map() {
+    let blocks = crate::blocks::BlockLibrary::default();
+    let engine = Arc::new(Engine::new(Default::default()));
+    let graph = Graph::from_json(r#"{ "nodes": {
+        "v": { "type": "mountain.volcano", "params": { "kind": "caldera", "size": 0.71, "base": 66, "crater": 0.45, "crater_depth": 60, "lake": 30,
+            "volcanoes": [ { "x": 0.5, "z": 0.5, "height": 190, "radius": 2048 } ] } },
+        "out": { "type": "output.map", "inputs": { "height": "v", "water": "v.water" } } } }"#).unwrap();
+    let world = massif_core::generate::generate(&massif_core::generate::GenParams { tiles_x: 50, tiles_z: 50, landform: massif_core::generate::Landform::Flat, ..Default::default() });
+    let mut doc = crate::doc::Document::new(world, None, 1);
+    let r = massif_terrain::world::map_rect(doc.dimension());
+    println!("map {r:?}");
+    let env: Arc<dyn massif_terrain::kernel::Env> = Arc::new(massif_terrain::world::MapEnv::new(&doc.world, 0, 1, "."));
+    let mut a = super::apply::Applying::start(engine, &graph, &mut doc, env, 1, false, None).unwrap();
+    loop {
+        if let Some(r) = a.step(&mut doc, &blocks, None) {
+            r.unwrap();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let at = |x: i32, z: i32| massif_core::ops::height_at(doc.dimension(), 0, x, z, massif_core::ops::Surface::Top).unwrap_or(f32::NAN);
+    let (mx, mz) = ((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+    let rim = (0..r.width() / 2).map(|d| at(mx + d, mz)).fold(f32::MIN, f32::max);
+    println!("middle {}, rim {rim}", at(mx, mz));
+    assert!(rim > at(mx, mz) + 20.0, "a crater with its rim");
 }

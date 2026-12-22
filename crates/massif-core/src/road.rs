@@ -354,6 +354,10 @@ pub fn build_road(
                     if wet && new + 0.3 >= fluid as f32 {
                         tile.fluid.set(i, NO_FLUID);
                     }
+                    // Cut down, dry land stays dry.
+                    if new < ground {
+                        crate::water::keep_dry(&mut tile.fluid, i, ground, new);
+                    }
                 }
                 if on_road && lets(w, x, z) {
                     let allowed = mask.as_ref().is_none_or(|m| lets((m.get(x, z) * 255.0).round() as u8, x, z));
@@ -557,6 +561,33 @@ mod tests {
         assert_eq!(column(&world, 0, 320, 60), (56.0, 64, 1));
     }
 
+    /// A road cut through a hill whose columns keep a water level under
+    /// their ground (as a WorldPainter map's do): the cut stays dry.
+    #[test]
+    fn a_road_cut_floods_no_land() {
+        let mut world = land();
+        let tiles: Vec<TilePos> = world.dims[0].ground().positions().collect();
+        for p in tiles {
+            let t = world.dims[0].ground_mut().tile_mut(p).unwrap();
+            for i in 0..crate::coords::TILE_AREA {
+                if t.fluid.get(i) == NO_FLUID && t.top.get(i) > 101.0 {
+                    t.fluid.set(i, 100);
+                }
+            }
+        }
+        let wet = |world: &World| -> usize {
+            let g = world.dims[0].ground();
+            g.positions().map(|p| g.view(p).unwrap()).map(|t| (0..crate::coords::TILE_AREA).filter(|&i| t.fluid.get(i) != NO_FLUID && t.fluid.get(i) as i32 > crate::compose::block_top(t.top.get(i))).count()).sum()
+        };
+        let before = wet(&world);
+        let mut h = History::default();
+        let spec = RoadSpec { width: 6.0, banks: 6.0, grade: 0.2, bridges: false, deck: None };
+        let (_, report) = build(&mut world, &mut h, &[(20.0, 64.0), (170.0, 64.0), (280.0, 64.0)], &spec, Some(TerrainId(7)));
+        assert!(report.cut > 1000.0, "{report:?}");
+        assert!(column(&world, 0, 170, 64).0 < 100.0, "cut under the level kept: {:?}", column(&world, 0, 170, 64));
+        assert_eq!(wet(&world), before, "no water over the cut");
+    }
+
     /// A selection holds the road: outside it nothing changes.
     #[test]
     fn a_road_keeps_to_the_selection() {
@@ -577,7 +608,7 @@ mod tests {
         let mut h = History::default();
         let spec = RoadSpec { bridges: false, ..RoadSpec::default() };
         let plan = plan_road(&world.dims[0], &[(20.0, 64.0), (170.0, 64.0)], &spec);
-        let filter = Filter { below: Some(80), ..Filter::default() };
+        let filter = Filter { below: Some(80.0), ..Filter::default() };
         h.begin("Road", 0);
         build_road(&mut h, &mut world, 0, &plan, &spec, &|_, _| Some(TerrainId(7)), Some(&filter));
         h.commit();

@@ -14,6 +14,19 @@ What 1.5 replaces: the village brush of 1.2–1.4 (`structure_tool.rs`,
 tools, the `Structure` type as what is drawn and exported, the Workshop's
 store and index, the Luau sandbox, graph areas and Apply.
 
+**Built in the 1.6 preview** (`docs/villages.md`): the Village, Building and
+Selection tools, villages with districts (a level this page did not have:
+village → district → building), buildings of cells, walls along a line,
+the transform box, copy and paste, the Building Designer, Apply keeping
+placed buildings' land and the Asset Library's Villages tab, over
+`massif_core::settlements` (saved in the map's metadata, each building and
+wall built into a `Structure` with `owner`). Two choices differ from this
+page: a building placed inside a village **joins it** (and its district)
+by itself, **Leave the village** making it one on its own, since the
+preview has no regeneration for that to upset; and the hierarchy is shown
+as a tree in the Village and Selection tools' Tool Settings. Generation is
+a placeholder (plain blocks per cell) until Architecture Packs come.
+
 ## 1. The entity model
 
 ### 1.1 Entities and their results

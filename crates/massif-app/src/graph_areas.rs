@@ -259,3 +259,33 @@ fn inner_edge(shape: &AreaShape, border: f64, to_screen: &dyn Fn(f64, f64) -> Po
     };
     if path.len() > 1 { vec![path] } else { Vec::new() }
 }
+
+/// The world's terrain graph, over the map: its own size and how Apply
+/// lays it ("Terrain 4,096 b · stretched ×1.56"), at the map's north-west
+/// corner, and the square it covers when it lies at its own scale.
+pub fn draw_terrain_scale(painter: &egui::Painter, doc: &Document, to_screen: &dyn Fn(f64, f64) -> Pos2) {
+    let Some(g) = doc.world.meta.terrain_graph.as_ref() else { return };
+    if g.get("nodes").and_then(|n| n.as_object()).is_none_or(|n| n.is_empty()) || doc.dimension().bounds().is_none() {
+        return;
+    }
+    let terrain = g.get("terrain").cloned().unwrap_or_default();
+    let mut graph = massif_terrain::model::Graph::default();
+    graph.terrain.size = terrain.get("size").and_then(|v| v.as_u64()).map_or(massif_terrain::model::Terrain::DEFAULT_SIZE, |v| v as u32);
+    graph.terrain.at_scale = terrain.get("at_scale").and_then(|v| v.as_bool()).unwrap_or(false);
+    let space = massif_terrain::world::space_of(&doc.world, doc.dim, &graph);
+    let rect = massif_terrain::world::map_rect(doc.dimension());
+    if graph.terrain.at_scale {
+        let (x1, z1) = space.world_end();
+        let r = BlockRect::new(space.x0, space.z0, x1, z1);
+        let line = Stroke::new(1.0, Color32::from_white_alpha(150));
+        painter.extend(Shape::dashed_line(&rect_path(r, 0.0, to_screen), line, 6.0, 4.0));
+    }
+    let text = crate::terrain::panel::map_label(&space);
+    let font = egui::FontId::proportional(11.5);
+    let g = painter.layout_no_wrap(text, font, Color32::WHITE);
+    // Inside the map's north-west corner, kept in sight when it is off the view.
+    let at = to_screen(rect.x0 as f64, rect.z0 as f64).max(painter.clip_rect().min) + vec2(10.0, 8.0);
+    let back = egui::Rect::from_min_size(at - vec2(4.0, 1.0), g.size() + vec2(8.0, 2.0));
+    painter.rect_filled(back, theme::TILE_RADIUS / 2, Color32::from_black_alpha(170));
+    painter.galley(at, g, Color32::WHITE);
+}

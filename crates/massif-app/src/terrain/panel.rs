@@ -61,6 +61,10 @@ pub struct Layout {
     /// and zoom at the graph's top), by its area of the app's layout.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub graphs: BTreeMap<String, [f32; 3]>,
+    /// The nodes keep the versions they have when the graph is opened
+    /// (its author undid their update).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_versions: bool,
 }
 
 /// One Generator Viewer panel as the map keeps it.
@@ -81,6 +85,8 @@ pub struct ViewerSaved {
     pub sides: bool,
     #[serde(default)]
     pub contours: bool,
+    #[serde(default = "yes")]
+    pub wind: bool,
     #[serde(default)]
     pub sun: Option<[f32; 2]>,
     #[serde(default)]
@@ -117,6 +123,7 @@ fn saved_of(look: &ViewerLook, view3d: &crate::terrain_view::TerrainView, pin: &
         sky: look.sky,
         sides: look.sides,
         contours: look.contours,
+        wind: look.wind,
         sun: Some(look.sun),
         clouds: view3d.render.clouds,
         sea: view3d.render.sea,
@@ -299,6 +306,9 @@ pub struct TerrainPanel {
     /// Bumped whenever a composite is opened or left.
     pub scope_revision: u64,
     pub space: Space,
+    /// The world's sea level, which a graph with a sea and no level of its
+    /// own takes.
+    pub world_sea: f32,
     pub sim_res: u32,
     pub env: Arc<dyn Env>,
     pub categories: Arc<Categories>,
@@ -448,7 +458,7 @@ pub struct TerrainPanel {
     /// The area the environment was made for, as it was (its pointer).
     area_seen: usize,
     /// Changed since written into the document.
-    dirty: bool,
+    pub(super) dirty: bool,
     /// ⌘Z and ⌘⇧Z over the canvas undo here (alone, in the tests); in the
     /// app, its own shortcuts route them (`undo`, `redo`).
     pub own_undo_keys: bool,
@@ -466,6 +476,12 @@ pub struct TerrainPanel {
     pub map_revision: u64,
     /// What reading the world's graph said (a graph of 1.2 migrated).
     pub notes: Vec<String>,
+    /// Nodes brought up to their latest version when the graph was opened:
+    /// how many, and the graph as it was, to put back.
+    pub updated: Option<(usize, Graph)>,
+    /// The Workshop's packages as the graph last followed them
+    /// ([`crate::workshop::revision`]).
+    packages_seen: u32,
     /// The Script pane beside the graph (MassifScript).
     pub script: super::script::ScriptPane,
     /// Drawn as separate panels of the app's layout (`Part`), each in an
@@ -554,6 +570,7 @@ impl TerrainPanel {
             revision: 1,
             scope_revision: 0,
             space: Space::new(8192),
+            world_sea: 62.0,
             sim_res: 1024,
             env: eval::no_env(),
             categories: Arc::new(Categories::of(&massif_core::registry::Registry::vanilla())),
@@ -653,6 +670,8 @@ impl TerrainPanel {
             doc_seen: 0,
             map_revision: 0,
             notes: Vec::new(),
+            updated: None,
+            packages_seen: 0,
             script: Default::default(),
         }
     }
@@ -705,15 +724,13 @@ impl TerrainPanel {
 
     /// Opens another graph (not undoable: a new document).
     pub fn set_graph(&mut self, graph: Graph) {
-        if let Some(size) = graph.terrain.size {
-            self.space.size = size;
-        }
+        self.space.size = graph.terrain.size;
         self.space.seed = graph.terrain.seed;
-        if let Some(sea) = graph.terrain.sea_level {
-            self.space.sea_level = sea;
-        }
+        self.space.sea_level = graph.terrain.sea_in(self.world_sea);
+        massif_terrain::compile::settle_ground(&graph, &mut self.space, self.world_sea);
         self.layout = Layout::of(&graph);
         self.graph = graph;
+        self.updated = None;
         self.outer.clear();
         self.scope_revision += 1;
         self.auto_place();
@@ -758,10 +775,61 @@ impl TerrainPanel {
         }
     }
 
+    /// Brings every node of the graph just opened up to the latest version
+    /// of its type, inside its composites too, and its copies of Workshop
+    /// composites up to their package's, unless its author kept their
+    /// versions: what the map makes changes, and is written back as an edit
+    /// is. The canvas says how many, with Undo.
+    pub fn update_opened(&mut self) {
+        self.packages_seen = crate::workshop::revision();
+        if self.layout.keep_versions {
+            return;
+        }
+        let before = self.graph.clone();
+        let n = massif_terrain::update::all(&mut self.graph) + crate::workshop::follow_packages(&mut self.graph, &crate::workshop::composites());
+        if n > 0 {
+            self.updated = Some((n, before));
+            self.revision += 1;
+            self.dirty = true;
+        }
+    }
+
+    /// A package installed or updated in the Workshop while the graph is
+    /// open: its copies follow it there and then, as they would on opening
+    /// the graph, and are undone the same way.
+    pub fn follow_workshop(&mut self) {
+        let now = crate::workshop::revision();
+        if now == self.packages_seen {
+            return;
+        }
+        self.packages_seen = now;
+        if self.layout.keep_versions {
+            return;
+        }
+        let before = self.graph.clone();
+        let n = crate::workshop::follow_packages(&mut self.graph, &crate::workshop::composites());
+        if n > 0 {
+            self.updated = Some((n, before));
+            self.revision += 1;
+            self.dirty = true;
+        }
+    }
+
+    /// The update of a graph just opened undone: its nodes back at the
+    /// versions they had, kept from now on (Update to the latest version, in
+    /// a node's menu, still updates one).
+    pub fn keep_versions(&mut self) {
+        let Some((_, before)) = self.updated.take() else { return };
+        self.edit();
+        self.graph = before;
+        self.layout.keep_versions = true;
+        self.end_edit();
+    }
+
     /// A graph to start from on a world that has none: its Map Output
     /// alone, to connect what is added.
     pub fn starter() -> Graph {
-        let mut g = Graph::default();
+        let mut g = Graph { terrain: massif_terrain::model::Terrain::dry(), ..Graph::default() };
         g.nodes.insert("out".to_owned(), Node::new("output.map"));
         g.ui.insert("out".to_owned(), NodeUi { pos: [420.0, 40.0], collapsed: false });
         g
@@ -800,6 +868,7 @@ impl TerrainPanel {
                 self.written = Some(stored);
                 self.dirty = false;
                 self.doc_seen = doc.revision;
+                self.update_opened();
             }
         } else if self.written.as_ref() != Some(&doc.world.meta.terrain_graph) {
             // The world's graph, or its graph of 1.2 migrated (kept in the
@@ -820,15 +889,17 @@ impl TerrainPanel {
             self.written = Some(doc.world.meta.terrain_graph.clone());
             self.dirty = false;
             self.doc_seen = doc.revision;
+            self.update_opened();
         }
+        self.follow_workshop();
         // The square of the world, as Live and Apply take it, with the
         // graph's own settings over the world's (as compiling does).
-        let terrain = self.root_terrain();
+        let terrain = self.root_terrain().clone();
         let mut space = super::apply::space_for(doc, &Graph { terrain: terrain.clone(), ..Graph::default() }, self.graph_area);
         space.seed = terrain.seed;
-        if let Some(sea) = terrain.sea_level {
-            space.sea_level = sea;
-        }
+        self.world_sea = space.sea_level;
+        space.sea_level = terrain.sea_in(space.sea_level);
+        massif_terrain::compile::settle_ground(self.root_graph(), &mut space, self.world_sea);
         self.space = space;
         let dim = doc.dimension();
         self.map_side = dim.bounds().map(|_| {
@@ -861,7 +932,7 @@ impl TerrainPanel {
             let recent = self.env_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250));
             if !(same_map && recent) {
                 self.env = if has_map {
-                    let env = massif_terrain::world::MapEnv::of(doc.world.dims[doc.dim].snapshot(), &doc.world.registry, self.map_revision, folder);
+                    let env = massif_terrain::world::MapEnv::of(doc.world.dims[doc.dim].snapshot(), &doc.world.registry, self.map_revision, folder).seeded(doc.world.meta.seed);
                     match (&area, self.graph_area.and_then(|id| super::apply::area_weights(doc, id))) {
                         (Some(a), Some(w)) => Arc::new(env.in_area(a, Arc::new(w))),
                         _ => Arc::new(env),
@@ -876,25 +947,31 @@ impl TerrainPanel {
         }
     }
 
-    /// Saves the graph's height over its whole terrain, a sample a block, as
-    /// a 16-bit PNG at `path` (black the world's lowest Y, white its
-    /// highest) or, for an `.exr` path, an OpenEXR of the heights in blocks,
-    /// on a thread of its own: [`Self::heightmap`] says when done.
+    /// Saves the graph's height over its whole terrain as a 16-bit PNG at
+    /// `path` (black the world's lowest Y, white its highest) or, for an
+    /// `.exr` path, an OpenEXR of the heights in blocks, on a thread of its
+    /// own: [`Self::heightmap`] says when done. At the viewer's Resolution,
+    /// whatever the terrain's size in blocks (16K over 1,024 blocks is 16
+    /// samples a block); Auto, or a Resolution no finer than the terrain's
+    /// blocks, saves a sample a block, as Apply makes it.
     pub fn save_heightmap(&mut self, path: std::path::PathBuf) {
         let Some(engine) = self.engine().cloned() else { return };
         let graph = self.document();
         let (space, env, (lo, hi)) = (self.space, self.env.clone(), self.y_range);
+        let res = self.look.resolution;
         let (tx, rx) = std::sync::mpsc::channel();
         self.heightmap = Some(rx);
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
             let result = (|| {
-                let (c, diags) = massif_terrain::compile::compile_in(&graph, space, space.size.min(4096), env);
-                if let Some(d) = diags.iter().find(|d| d.severity == massif_terrain::compile::Severity::Error) {
-                    return Err(d.to_string());
-                }
-                let h = c.output("height").ok_or_else(|| t!("The graph's Map Output takes no Height: nothing to save").to_owned())?;
-                let grid = engine.whole(&c, h, 0, &|| false).map_err(|e| e.to_string())?;
+                let grid = if res > space.size { heights_finer(&engine, &graph, space, env, res)? } else {
+                    let (c, diags) = massif_terrain::compile::compile_in(&graph, space, space.size.min(4096), env);
+                    if let Some(d) = diags.iter().find(|d| d.severity == massif_terrain::compile::Severity::Error) {
+                        return Err(d.to_string());
+                    }
+                    let h = c.output("height").ok_or_else(|| t!("The graph's Map Output takes no Height: nothing to save").to_owned())?;
+                    engine.whole(&c, h, 0, &|| false).map_err(|e| e.to_string())?
+                };
                 let n = grid.rect.w as usize;
                 let (lo, hi) = (lo as f32, hi as f32);
                 if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exr")) {
@@ -983,6 +1060,7 @@ impl TerrainPanel {
         self.look.sky = s.sky;
         self.look.sides = s.sides;
         self.look.contours = s.contours;
+        self.look.wind = s.wind;
         if let Some([a, e]) = s.sun.filter(|v| v.iter().all(|x| x.is_finite())) {
             self.look.sun = [a.rem_euclid(360.0), e.clamp(4.0, 85.0)];
             (self.view3d.render.sun_azimuth, self.view3d.render.sun_elevation) = (self.look.sun[0], self.look.sun[1]);
@@ -1259,7 +1337,7 @@ impl TerrainPanel {
     /// with the eroded border of the area worked on.
     pub fn evaluated(&self) -> Graph {
         let g = self.document();
-        if self.border_eroded { super::apply::border_graph(&g) } else { g }
+        if self.border_eroded { super::apply::border_graph(&g, self.space.scale) } else { g }
     }
 
     /// Whose graph the panel edits: the active area's own, when it has
@@ -1476,6 +1554,11 @@ impl TerrainPanel {
     /// The whole document's terrain settings.
     pub fn root_terrain(&self) -> &massif_terrain::model::Terrain {
         self.outer.first().map_or(&self.graph.terrain, |o| &o.graph.terrain)
+    }
+
+    /// The document's own graph (outside every composite).
+    pub fn root_graph(&self) -> &Graph {
+        self.outer.first().map_or(&self.graph, |o| &o.graph)
     }
 
     /// The document's own nodes (outside every composite).
@@ -1926,7 +2009,12 @@ impl TerrainPanel {
         let stem = stem.trim_matches('_').replace("__", "_");
         let stem = if stem.is_empty() { "composite".to_owned() } else { stem };
         let mut component = c.component.clone();
+        component.source = format!("{}@{}", c.key, c.component.version);
         component.version = 1;
+        // Its nodes at the latest versions, as a graph opened.
+        for n in component.nodes.values_mut() {
+            massif_terrain::update::node(n);
+        }
         // The copy taken before, if the same; else a free name.
         let mut kind = format!("project:{stem}");
         let mut k = 2;
@@ -2365,13 +2453,18 @@ impl TerrainPanel {
         // Live compiles the graph the map shows; previews of the same graph
         // evaluate that compiled graph, so that they find Live's tiles.
         let mut compiled = None;
-        let evaluated = self.border_eroded.then(|| super::apply::border_graph(doc));
+        let evaluated = self.border_eroded.then(|| super::apply::border_graph(doc, self.space.scale));
         let doc = evaluated.as_ref().unwrap_or(doc);
         if let Some(live) = self.live.as_ref().filter(|_| self.live_on) {
             if doc_changed {
                 live.set_graph(doc, self.space, self.env.clone(), revision);
             }
             compiled = live.compiled();
+        }
+        // A viewer finer than the terrain's blocks needs simulations that
+        // fine, which Live's graph (a sample a block at most) does not run.
+        if viewers.iter().any(|v| v.2.resolution > self.space.size) {
+            compiled = None;
         }
         let request = Request {
             revision: self.asks,
@@ -2381,8 +2474,10 @@ impl TerrainPanel {
             // gets simulations that fine: an erosion made coarser and
             // stretched would blur the relief it shows.
             // At most 8192, as the setting: finer, the simulations refine
-            // their result window by window where it is made finer.
-            sim_res: self.sim_res.max(viewers.iter().map(|v| v.2.resolution).max().unwrap_or(0).min(self.space.size).min(eval::SHOWN_MAX)),
+            // their result window by window where it is made finer. Not
+            // bound by the terrain's size: a viewer of 8K over 1,024 blocks
+            // runs them at eight samples a block.
+            sim_res: self.sim_res.max(viewers.iter().map(|v| v.2.resolution).max().unwrap_or(0).min(eval::SHOWN_MAX)),
             env: self.env.clone(),
             thumbs,
             thumb_px,
@@ -2497,11 +2592,69 @@ impl TerrainPanel {
             None => t!("CPU").to_owned(),
         });
         parts.push(t!("cache {mb} MB", mb = format!("{:.0}", s.cache_mb)));
-        parts.push(t!("terrain {size} blocks", size = self.space.size));
+        parts.push(stretch_text(&self.space, self.graph_area.is_some()));
         let text = parts.join("  ·  ");
         let color = if s.error.is_some() { pal.danger } else { pal.weak };
         ui.painter().with_clip_rect(rect).text(rect.left_center(), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(11.5), color);
     }
+}
+
+/// The terrain's size and how Apply lays it: "terrain 4,096 b, stretched
+/// ×1.56 over the map".
+pub fn stretch_text(space: &massif_terrain::space::Space, area: bool) -> String {
+    let size = crate::home::thousands(space.size as i32);
+    if (space.scale - 1.0).abs() < 1e-9 {
+        return t!("terrain {size} b, at its own scale", size = size);
+    }
+    let by = format!("{:.2}", space.scale);
+    if area { t!("terrain {size} b, stretched ×{by} over the area", size = size, by = by) } else { t!("terrain {size} b, stretched ×{by} over the map", size = size, by = by) }
+}
+
+/// [`stretch_text`] as the World map shows it, at the map's corner.
+pub fn map_label(space: &massif_terrain::space::Space) -> String {
+    format!("{} · {}", t!("Terrain"), stretch_text(space, false))
+}
+
+/// The graph's heights over its whole terrain at `res` samples a side,
+/// finer than its blocks: its simulations as fine as the memory left
+/// beside the heights holds (up to 8K whole, refined window by window past
+/// it), made by regions of 4,096² so that only the
+/// heights saved are held whole. Refused, saying so, when this computer's
+/// memory cannot hold them.
+fn heights_finer(engine: &Engine, graph: &Graph, space: Space, env: Arc<dyn Env>, res: u32) -> Result<massif_terrain::kernel::Grid, String> {
+    let lod = space.lod_for_fine(res);
+    let n = space.samples(lod) as usize;
+    let (mut c, mut diags) = massif_terrain::compile::compile_in(graph, space, res.min(eval::SHOWN_MAX), env.clone());
+    c.fine = true;
+    // The simulations as fine as the memory left beside the heights holds.
+    let sims = super::viewer::sims_fitting(n as u32, eval::sim_planes(&c));
+    if sims < res.min(eval::SHOWN_MAX) {
+        (c, diags) = massif_terrain::compile::compile_in(graph, space, sims, env);
+        c.fine = true;
+    }
+    if let Some(d) = diags.iter().find(|d| d.severity == massif_terrain::compile::Severity::Error) {
+        return Err(d.to_string());
+    }
+    let h = c.output("height").ok_or_else(|| t!("The graph's Map Output takes no Height: nothing to save").to_owned())?;
+    // The heights, the file's samples and its bytes, over what making the
+    // terrain takes at that resolution.
+    let gb = (n * n) as f64 * 12.0 / 1e9 + super::viewer::memory_gb_with(n as u32, space.samples(c.sim_lod()), eval::sim_planes(&c));
+    if super::viewer::memory_allowed().is_some_and(|most| gb > most) {
+        return Err(t!("A height map of {n} × {n} takes about {gb} GB of memory, more than this computer can give: lower the viewer's Resolution", n = n, gb = format!("{gb:.0}")).to_owned());
+    }
+    let mut heights = vec![0.0f32; n * n];
+    let side = eval::REGION as usize;
+    for z0 in (0..n).step_by(side) {
+        for x0 in (0..n).step_by(side) {
+            let rect = massif_terrain::space::Rect::new(x0 as i32, z0 as i32, side.min(n - x0) as u32, side.min(n - z0) as u32);
+            let g = engine.regions(&c, &[h], lod, rect, &|| false).map_err(|e| e.to_string())?.remove(0);
+            let w = rect.w as usize;
+            for (j, row) in g.data[..rect.area()].chunks(w).enumerate() {
+                heights[(z0 + j) * n + x0..][..w].copy_from_slice(row);
+            }
+        }
+    }
+    Ok(massif_terrain::kernel::Grid::new(lod, space.whole(lod), heights))
 }
 
 /// A composite's type without its version (`project:hills@2` →

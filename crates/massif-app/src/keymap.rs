@@ -312,6 +312,8 @@ pub enum Action {
     MapZoomOut,
     MapZoomReset,
     MapFit,
+    /// The water shown or hidden in the map and 3D views.
+    ShowWater,
     LayerUp,
     LayerDown,
     FlyForward,
@@ -353,7 +355,7 @@ impl Action {
         list.extend(tools().into_iter().map(Tool));
         list.extend((1..=10).map(Intensity));
         list.extend([BrushSmaller, BrushLarger, TurnLeft, TurnRight, TurnReset, Turn30, Turn45, Turn90]);
-        list.extend([Pan, MapZoomIn, MapZoomOut, MapZoomReset, MapFit, LayerUp, LayerDown, LightRight, LightLeft, ObjectTurn, ObjectTurnBack, SelectAll, Deselect, InvertSelection, SelectAdd, SelectSubtract]);
+        list.extend([Pan, MapZoomIn, MapZoomOut, MapZoomReset, MapFit, ShowWater, LayerUp, LayerDown, LightRight, LightLeft, ObjectTurn, ObjectTurnBack, SelectAll, Deselect, InvertSelection, SelectAdd, SelectSubtract]);
         list.extend([FlyForward, FlyBack, FlyLeft, FlyRight, FlyUp, FlyDown, FlyFaster, Noclip]);
         list.extend([WalkForward, WalkBack, WalkLeft, WalkRight, Jump, Sneak, Sprint, LookLeft, LookRight, LookUp, LookDown, ReleaseMouse, Ghost]);
         list
@@ -404,6 +406,7 @@ impl Action {
             MapZoomOut => "map.zoom_out",
             MapZoomReset => "map.zoom_reset",
             MapFit => "map.fit",
+            ShowWater => "map.show_water",
             LayerUp => "map.layer_up",
             LayerDown => "map.layer_down",
             FlyForward => "fly.forward",
@@ -437,7 +440,7 @@ impl Action {
             NewWorld | Open | Save | SaveAs | Export | Undo | Redo | Settings | Help | Quit | FullScreen | UiZoomIn | UiZoomOut | UiZoomReset | MaximizeArea | Delete | Cancel => Area::General,
             Tool(_) => Area::Tools,
             Intensity(_) | BrushSmaller | BrushLarger | TurnLeft | TurnRight | TurnReset | Turn30 | Turn45 | Turn90 => Area::Brushes,
-            LightRight | LightLeft | ObjectTurn | ObjectTurnBack | Pan | SelectAll | Deselect | InvertSelection | SelectAdd | SelectSubtract | MapZoomIn | MapZoomOut | MapZoomReset | MapFit | LayerUp | LayerDown => Area::Map,
+            LightRight | LightLeft | ObjectTurn | ObjectTurnBack | Pan | SelectAll | Deselect | InvertSelection | SelectAdd | SelectSubtract | MapZoomIn | MapZoomOut | MapZoomReset | MapFit | ShowWater | LayerUp | LayerDown => Area::Map,
             FlyForward | FlyBack | FlyLeft | FlyRight | FlyDown | FlyUp | FlyFaster | Noclip => Area::View3d,
             WalkForward | WalkBack | WalkLeft | WalkRight | Jump | Sneak | Sprint | LookLeft | LookRight | LookUp | LookDown | ReleaseMouse | Ghost => Area::Player,
         }
@@ -516,6 +519,7 @@ impl Action {
             MapZoomOut => tr!("Zoom out"),
             MapZoomReset => tr!("Zoom to 100 %"),
             MapFit => tr!("Fit the whole map"),
+            ShowWater => tr!("Show or hide the water"),
             LayerUp => tr!("Underground: a layer up (Shift: 8)"),
             LayerDown => tr!("Underground: a layer down (Shift: 8)"),
             FlyForward => tr!("Forward"),
@@ -594,6 +598,7 @@ impl Action {
             MapZoomReset if wp => vec![c(Key::Num0)],
             MapZoomIn | MapZoomOut | MapZoomReset => vec![],
             MapFit => vec![k(Key::Home)],
+            ShowWater => vec![alt(Key::W)],
             LayerUp => vec![k(Key::PageUp)],
             LayerDown => vec![k(Key::PageDown)],
             MaximizeArea => vec![Chord::with(Mods::CTRL, Key::Space)],

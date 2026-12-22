@@ -88,7 +88,17 @@ pub fn atlas(reg: &Registry, cat: &Catalogue, most: usize) -> Atlas {
             let mut get = |key: &Option<String>, tint: Tint| key.as_ref().map_or(0, |k| layer(&mut out, k, tint, if water || lava { Kind::Fluid } else { kind }));
             let top = get(&block.top, block.top_tint);
             let side = if water || lava { top } else { get(&block.side, block.side_tint) };
-            let bottom = if water || lava { top } else { get(&block.bottom, Tint::None) };
+            // The bottom takes the tint of the top or the sides when it is
+            // their texture (leaves, tinted all round): untinted, their
+            // grey texture showed like stone under the trees.
+            let bottom_tint = if block.bottom.is_some() && block.bottom == block.top {
+                block.top_tint
+            } else if block.bottom.is_some() && block.bottom == block.side {
+                block.side_tint
+            } else {
+                Tint::None
+            };
+            let bottom = if water || lava { top } else { get(&block.bottom, bottom_tint) };
             let axis = match state.split_once("axis=").map(|(_, rest)| rest.as_bytes().first().copied()) {
                 Some(Some(b'x')) => 1,
                 Some(Some(b'z')) => 2,

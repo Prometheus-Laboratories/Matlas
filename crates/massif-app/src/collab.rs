@@ -294,6 +294,8 @@ pub enum Verdict {
     Rejected,
     /// An area in conflict, settled: the tiles taken from the contribution.
     Resolved(HashSet<TilePos>),
+    /// Some of an area's tiles accepted, picked on the map: those taken.
+    Tiles(HashSet<TilePos>),
 }
 
 /// A contribution read with the numbers of the map's registry and
@@ -419,6 +421,14 @@ pub struct Reviewing {
     /// The 2D map shows the land as the merge would make it (the areas
     /// not rejected), rather than as it is.
     pub after: bool,
+    /// Tiles are picked on the map, to accept or reject apart from the
+    /// rest of their area.
+    pub picking: bool,
+    /// The tiles picked (kept in step with the map's pick by the app).
+    pub picked: std::collections::BTreeSet<(i32, i32)>,
+    /// The pick as the map and the review last agreed on it: whichever
+    /// changed since wins.
+    pub synced: std::collections::BTreeSet<(i32, i32)>,
     pictures: Vec<AfterPicture>,
     overlay: Option<(egui::TextureHandle, [i32; 4], u64)>,
 }
@@ -449,6 +459,9 @@ impl Reviewing {
             revision,
             selected: None,
             after: false,
+            picking: false,
+            picked: Default::default(),
+            synced: Default::default(),
             pictures,
             overlay: None,
         }
@@ -460,7 +473,7 @@ impl Reviewing {
         for (area, verdict) in self.review.areas.iter().zip(&self.verdicts) {
             match verdict {
                 Verdict::Accepted => d.take.extend(area.tiles.iter().map(|t| (area.dim, t.0))),
-                Verdict::Resolved(theirs) => d.take.extend(theirs.iter().map(|&p| (area.dim, p))),
+                Verdict::Resolved(theirs) | Verdict::Tiles(theirs) => d.take.extend(theirs.iter().map(|&p| (area.dim, p))),
                 Verdict::Pending | Verdict::Rejected => {}
             }
         }
@@ -470,7 +483,57 @@ impl Reviewing {
 
     /// How many areas will be merged.
     pub fn taken(&self) -> usize {
-        self.verdicts.iter().filter(|v| matches!(v, Verdict::Accepted | Verdict::Resolved(_))).count()
+        self.verdicts.iter().filter(|v| matches!(v, Verdict::Accepted | Verdict::Resolved(_) | Verdict::Tiles(_))).count()
+    }
+
+    /// The tiles of area `i` taken so far.
+    pub fn taken_tiles(&self, i: usize) -> HashSet<TilePos> {
+        match &self.verdicts[i] {
+            Verdict::Accepted => self.review.areas[i].tiles.iter().map(|t| t.0).collect(),
+            Verdict::Resolved(t) | Verdict::Tiles(t) => t.clone(),
+            Verdict::Pending | Verdict::Rejected => HashSet::new(),
+        }
+    }
+
+    /// How many of the tiles picked lie in the areas of dimension `dim`.
+    pub fn picked_in(&self, dim: usize) -> usize {
+        let tiles: HashSet<TilePos> = self.review.areas.iter().filter(|a| a.dim == dim).flat_map(|a| a.tiles.iter().map(|t| t.0)).collect();
+        self.picked.iter().filter(|&&(x, z)| tiles.contains(&TilePos::new(x, z))).count()
+    }
+
+    /// Accept (`accept`) or reject the tiles picked in the areas of
+    /// dimension `dim`, the rest of each area as decided before; the pick
+    /// is cleared. An area all taken is accepted, none rejected.
+    pub fn decide_picked(&mut self, dim: usize, accept: bool) {
+        for i in 0..self.review.areas.len() {
+            let area = &self.review.areas[i];
+            if area.dim != dim {
+                continue;
+            }
+            let picked: Vec<TilePos> = area.tiles.iter().map(|t| t.0).filter(|p| self.picked.contains(&(p.x, p.z))).collect();
+            if picked.is_empty() {
+                continue;
+            }
+            let mut taken = self.taken_tiles(i);
+            for p in picked {
+                if accept {
+                    taken.insert(p);
+                } else {
+                    taken.remove(&p);
+                }
+            }
+            let area = &self.review.areas[i];
+            self.verdicts[i] = if taken.is_empty() {
+                Verdict::Rejected
+            } else if taken.len() == area.tiles.len() {
+                Verdict::Accepted
+            } else if area.status() == Status::Conflict {
+                Verdict::Resolved(taken)
+            } else {
+                Verdict::Tiles(taken)
+            };
+        }
+        self.picked.clear();
     }
 
     /// Accept every area that is not in conflict and not decided yet.
@@ -513,7 +576,8 @@ impl Reviewing {
                     Verdict::Pending => 0u8.hash(&mut h),
                     Verdict::Accepted => 1u8.hash(&mut h),
                     Verdict::Rejected => 2u8.hash(&mut h),
-                    Verdict::Resolved(t) => {
+                    Verdict::Resolved(t) | Verdict::Tiles(t) => {
+                        matches!(v, Verdict::Tiles(_)).hash(&mut h);
                         3u8.hash(&mut h);
                         let mut t: Vec<_> = t.iter().map(|p| (p.z, p.x)).collect();
                         t.sort_unstable();
@@ -557,6 +621,8 @@ impl Reviewing {
                     Verdict::Rejected => (grey.gamma_multiply(0.08), grey.gamma_multiply(0.6)),
                     Verdict::Resolved(theirs) if theirs.contains(&pos) => (pal.accent.gamma_multiply(0.42), pal.accent),
                     Verdict::Resolved(_) => (grey.gamma_multiply(0.12), grey.gamma_multiply(0.7)),
+                    Verdict::Tiles(taken) if taken.contains(&pos) => (c.gamma_multiply(0.42), c),
+                    Verdict::Tiles(_) => (grey.gamma_multiply(0.08), grey.gamma_multiply(0.6)),
                 };
                 let edge = if selected { edge.lerp_to_gamma(pal.text, 0.35) } else { edge };
                 let width = if selected { 2 } else { 1 }.min(px / 4).max(1);
@@ -592,7 +658,7 @@ impl Reviewing {
         let status = self.review.areas[i].tiles.iter().find(|t| t.0 == pos)?.1;
         match &self.verdicts[i] {
             Verdict::Rejected => None,
-            Verdict::Resolved(theirs) => theirs.contains(&pos).then_some(status),
+            Verdict::Resolved(theirs) | Verdict::Tiles(theirs) => theirs.contains(&pos).then_some(status),
             Verdict::Pending | Verdict::Accepted => Some(status),
         }
     }
@@ -640,7 +706,7 @@ impl Reviewing {
     }
 
     /// The review in the panel.
-    pub fn panel(&mut self, ui: &mut Ui, can_edit: bool) -> Option<ReviewAction> {
+    pub fn panel(&mut self, ui: &mut Ui, can_edit: bool, dim: usize) -> Option<ReviewAction> {
         let pal = Palette::of(ui);
         let mut action = None;
         ui.horizontal(|ui| {
@@ -712,6 +778,8 @@ impl Reviewing {
         if self.review.areas.is_empty() {
             crate::panels::hint(ui, tr!("Nothing in it differs from the map: it has every change already."));
         } else {
+            self.pick_well(ui, can_edit, dim);
+            ui.add_space(4.0);
             well(ui, |ui| {
                 for i in 0..self.review.areas.len() {
                     if i > 0 {
@@ -764,6 +832,36 @@ impl Reviewing {
             }
         });
         action
+    }
+
+    /// Picking tiles on the map, and what to do with those picked.
+    fn pick_well(&mut self, ui: &mut Ui, can_edit: bool, dim: usize) {
+        let pal = Palette::of(ui);
+        well(ui, |ui| {
+            row(ui, tr!("Pick tiles on the map"), |ui| {
+                if switch(ui, &mut self.picking).changed() && !self.picking {
+                    self.picked.clear();
+                }
+            });
+            if self.picking {
+                let n = self.picked_in(dim);
+                row(ui, &trn!("{n} tile picked", "{n} tiles picked", n = n), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ui.add_enabled(can_edit && n > 0, theme::primary_button(ui, tr!("Accept"))).clicked() {
+                        self.decide_picked(dim, true);
+                    }
+                    if ui.add_enabled(can_edit && n > 0, egui::Button::new(tr!("Reject")).truncate()).clicked() {
+                        self.decide_picked(dim, false);
+                    }
+                    if ui.add_enabled(n > 0, egui::Button::new(RichText::new(tr!("Clear")).size(12.0).color(pal.weak)).frame(false)).clicked() {
+                        self.picked.clear();
+                    }
+                });
+            }
+        });
+        if self.picking {
+            crate::panels::hint(ui, tr!("A click or a drag over the map picks tiles of 128 blocks, Shift adds and Cmd (Ctrl) takes them out. Accept or Reject decides those of each area, the rest of it as before."));
+        }
     }
 
     /// A row of the areas' list.
@@ -823,11 +921,12 @@ impl Reviewing {
                         self.verdicts[i] = Verdict::Pending;
                     }
                     let (text, color) = match done {
-                        Verdict::Accepted => (tr!("Accepted"), pal.success),
-                        Verdict::Rejected => (tr!("Rejected"), pal.weak),
-                        _ => (tr!("Resolved"), pal.accent),
+                        Verdict::Accepted => (tr!("Accepted").to_owned(), pal.success),
+                        Verdict::Rejected => (tr!("Rejected").to_owned(), pal.weak),
+                        Verdict::Tiles(t) => (tr!("{n} of {all} tiles", n = t.len(), all = area.tiles.len()), pal.success),
+                        _ => (tr!("Resolved").to_owned(), pal.accent),
                     };
-                    status_pill(ui, text, color);
+                    status_pill(ui, &text, color);
                     if matches!(done, Verdict::Resolved(_)) && ui.add(egui::Button::new(RichText::new(tr!("Reopen")).size(12.0).color(pal.weak)).frame(false)).clicked() {
                         action = Some(ReviewAction::Resolve(i));
                     }

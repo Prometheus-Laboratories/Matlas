@@ -9,7 +9,7 @@ use crate::space::{Rect, Space};
 /// The finest level from `lod` up where `reach` blocks span at most
 /// `samples` samples: a wide filter works there and is resampled, its
 /// result being smooth at that scale anyway.
-pub fn work_lod(lod: u8, reach: f64, samples: f64) -> u8 {
+pub fn work_lod(lod: i8, reach: f64, samples: f64) -> i8 {
     let mut l = lod;
     while l < crate::space::MAX_LOD && reach / Space::spacing(l) > samples {
         l += 1;

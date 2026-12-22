@@ -172,6 +172,17 @@ pub fn export(
     progress: &Progress,
 ) -> Result<ExportStats, ExportError> {
     let started = Instant::now();
+    // The streams painted are made into the land, its water and its bed's
+    // terrain on a copy: the map keeps only their layer.
+    let baked;
+    let world = if world.dims.get(options.dimension).is_some() && massif_core::streams::live(&world.registry.streams) {
+        let mut copy = world.clone();
+        massif_core::streams::bake(&mut copy.dims[options.dimension], &world.registry.streams);
+        baked = copy;
+        &baked
+    } else {
+        world
+    };
     let dim = world
         .dims
         .get(options.dimension)

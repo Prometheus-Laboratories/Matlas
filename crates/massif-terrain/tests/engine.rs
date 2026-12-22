@@ -189,12 +189,24 @@ fn simulations_carry_their_change_to_finer_levels() {
     let total = |g: &Grid| g.data.iter().map(|v| *v as f64).sum::<f64>();
     assert!((total(&after) - total(&before)).abs() / total(&before) < 1e-4);
     // At the finest level, where samples coincide with the simulation's,
-    // the change is exactly the simulation's; between, it is interpolated.
+    // the change is the simulation's, give or take what Thermal erosion's
+    // refinement slides again at the blocks (exactly, for a simulation that
+    // does not refine: below).
     let fine_in = e.region(&c, peaks, 0, Rect::new(0, 0, 256, 256), &never).unwrap();
     let fine_out = e.region(&c, worn, 0, Rect::new(0, 0, 256, 256), &never).unwrap();
     for (i, j) in [(0, 0), (5, 9), (31, 20)] {
         let change = after.at(i, j) - before.at(i, j);
         let carried = fine_out.at(8 * i, 8 * j) - fine_in.at(8 * i, 8 * j);
+        assert!((change - carried).abs() < 0.25 * change.abs() + 1.0, "{change} {carried}");
+    }
+    let mut w = g.clone();
+    w.nodes.insert("worn".into(), Node::new("wind.erosion").input("height", "peaks"));
+    let cw = compiled(&w, 1024, 128);
+    let ew = engine();
+    let (wb, wa) = (ew.region(&cw, peaks, 3, cw.space.whole(3), &never).unwrap(), ew.region(&cw, cw.source("worn", None).unwrap(), 3, cw.space.whole(3), &never).unwrap());
+    let (wi, wo) = (ew.region(&cw, peaks, 0, Rect::new(0, 0, 256, 256), &never).unwrap(), ew.region(&cw, cw.source("worn", None).unwrap(), 0, Rect::new(0, 0, 256, 256), &never).unwrap());
+    for (i, j) in [(0, 0), (5, 9), (31, 20)] {
+        let (change, carried) = (wa.at(i, j) - wb.at(i, j), wo.at(8 * i, 8 * j) - wi.at(8 * i, 8 * j));
         assert!((change - carried).abs() < 1e-3, "{change} {carried}");
     }
     assert_eq!(e.counters.globals.load(Ordering::Relaxed), 1, "the simulation ran once");

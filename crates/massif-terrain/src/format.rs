@@ -22,7 +22,7 @@ const SOURCE_PATTERN: &str = "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_.-]{1,64})?$";
 
 /// How to build a graph, for a model (or a person) about to write one.
 pub const GUIDE: &str = "\
-- A graph is a JSON object: `{ \"format\": \"massif.terrain-graph\", \"version\": 3, \"terrain\": { … }, \"nodes\": { … } }`. Only `nodes` is needed; `terrain` may give the terrain's `size` (blocks a side, the map's own when left out), its `seed` and its `sea_level`.
+- A graph is a JSON object: `{ \"format\": \"massif.terrain-graph\", \"version\": 3, \"terrain\": { … }, \"nodes\": { … } }`. Only `nodes` is needed; `terrain` may give the terrain's `size` (blocks a side, the map's own when left out), its `seed`, its `sea_level`, and `sea`: false for a graph without a sea (no water but the Map Output's Water).
 - Each node has an id of its own (letters, digits, `_` and `-`), by which the others refer to it and which never changes, and a `type` from this catalogue. `name` is what the editor shows, free to change. Their order does not matter.
 - An input names what feeds it: a node's name (its first output), or `name.output` for another of its outputs. An optional input left out stands for what the catalogue says; a required one left out breaks the node, and what follows it.
 - Settings left out take their defaults; a number outside a setting's range is brought back into it, with a warning.
@@ -74,6 +74,7 @@ fn unit_words(unit: Unit) -> &'static str {
         Unit::Count => "count",
         Unit::Celsius => "°C",
         Unit::Percent => "%",
+        Unit::Speed => "km/h",
     }
 }
 
@@ -195,6 +196,7 @@ pub fn schema() -> Value {
         "component".into(),
         json!({ "type": "object", "additionalProperties": false, "required": ["label", "nodes"], "description": "A composite node: a graph of its own that runs as one node. Inside, in.<name> names its input <name>.", "properties": {
             "version": { "type": "integer", "minimum": 1 }, "label": { "type": "string" }, "category": { "type": "string" }, "summary": { "type": "string" },
+            "source": { "type": "string", "description": "A copy of a Workshop composite: workshop:<package id>/<name>@<its version there>, so that it follows the package's later versions." },
             "inputs": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "type"], "properties": { "name": { "type": "string" }, "label": { "type": "string" }, "type": { "enum": PortKind::ALL.iter().map(|k| k.id()).collect::<Vec<_>>() }, "optional": { "type": "boolean" }, "help": { "type": "string" } } } },
             "outputs": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "from"], "properties": { "name": { "type": "string" }, "label": { "type": "string" }, "from": { "$ref": "#/$defs/source" } } } },
             "exposed": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "targets"], "properties": {
@@ -213,7 +215,7 @@ pub fn schema() -> Value {
         "additionalProperties": false,
         "properties": {
             "format": { "const": FORMAT },
-            "version": { "type": "integer", "minimum": 2, "maximum": VERSION, "description": "The version of the format: 3 (2 is read and upgraded)." },
+            "version": { "type": "integer", "minimum": 2, "maximum": VERSION, "description": "The version of the format: 5 (2 to 4 are read and upgraded)." },
             "terrain": {
                 "type": "object",
                 "additionalProperties": false,
@@ -221,7 +223,9 @@ pub fn schema() -> Value {
                 "properties": {
                     "size": { "type": "integer", "minimum": 1, "description": "Blocks a side of the square of the world the terrain covers; left out, the map's own." },
                     "seed": { "type": "integer", "minimum": 0, "description": "The seed all the graph's randomness starts from." },
-                    "sea_level": { "type": "number", "description": "The sea level, in blocks; left out, the world's." }
+                    "at_scale": { "type": "boolean", "description": "Apply lays the terrain at its own scale, a block of the map a block of the terrain, around the map's middle, rather than stretched over the map." },
+                    "sea_level": { "type": "number", "description": "The sea level, in blocks; left out, the world's." },
+                    "sea": { "type": "boolean", "description": "Whether the graph has a sea, water up to the sea level wherever the ground lies lower; false: none, the map takes no water but the Map Output's Water. Left out: true." }
                 }
             },
             "nodes": {
@@ -683,7 +687,7 @@ fn sample(p: &ParamSpec) -> Option<Value> {
 /// what it needs fed by a noise, its result to the Map Output.
 pub fn example(spec: &'static NodeSpec) -> Graph {
     let mut g = Graph::default();
-    g.terrain.size = Some(4096);
+    g.terrain.size = 4096;
     let mut out = Node::new("output.map");
     if spec.is_output() {
         let relief = feeder(&mut g, PortKind::Height);
@@ -778,9 +782,12 @@ fn shape(v: &Value) -> Vec<Diagnostic> {
     if let Some(t) = top.get("terrain") {
         match t.as_object() {
             Some(o) => {
-                unknown_keys(o, "terrain", &["size", "seed", "sea_level"], "the terrain", &mut d);
+                unknown_keys(o, "terrain", &["size", "at_scale", "seed", "sea_level", "sea"], "the terrain", &mut d);
                 if o.get("size").is_some_and(|s| s.as_u64().is_none_or(|s| s == 0 || s > u32::MAX as u64)) {
                     d.push(error("terrain.size", "the size is a whole number of blocks, from 1"));
+                }
+                if o.get("at_scale").is_some_and(|s| !s.is_boolean()) {
+                    d.push(error("terrain.at_scale", "at_scale is true or false"));
                 }
                 if o.get("seed").is_some_and(|s| s.as_u64().is_none()) {
                     d.push(error("terrain.seed", "the seed is a whole number, from 0"));
@@ -966,6 +973,14 @@ pub enum Op {
     /// `label`, the node now of that type, its settings kept. Gives the
     /// new type.
     Fork { node: String, label: String },
+    /// Brings a node up to the latest version of its type (every node when
+    /// `node` is left out, those inside the document's composites too): its
+    /// settings and inputs carried over by name, the new ones at their
+    /// defaults. Its result changes. Gives the node, or how many changed.
+    Update {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
+    },
 }
 
 fn no_node(graph: &Graph, id: &str) -> String {
@@ -1239,6 +1254,14 @@ fn apply_in(graph: &mut Graph, op: &Op, inputs: &[String]) -> Result<String, Str
             }
             Ok(component.clone())
         }
+        Op::Update { node: Some(node) } => {
+            let Some(n) = graph.nodes.get_mut(node) else { return Err(no_node(graph, node)) };
+            if !crate::update::node(n) {
+                return Err(format!("“{node}” has no newer version that keeps its settings and inputs"));
+            }
+            Ok(node.clone())
+        }
+        Op::Update { node: None } => Ok(crate::update::all(graph).to_string()),
         Op::Fork { node, label } => {
             let Some(n) = graph.nodes.get(node) else { return Err(no_node(graph, node)) };
             if !n.kind.starts_with("massif:") {

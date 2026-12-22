@@ -547,7 +547,7 @@ pub(crate) fn hold_water(water: &mut [f32], ground: &[f32], n: usize) {
 /// Rivers and Lakes at a level finer than the simulations', over a window:
 /// the whole run's outputs brought there, the water then held by the
 /// finer ground ([`hold_water`]).
-pub(super) fn water_refine(ctx: &Ctx, _: &[Option<&Grid>], coarse: &[Grid], _: u8, _: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
+pub(super) fn water_refine(ctx: &Ctx, _: &[Option<&Grid>], coarse: &[Grid], _: i8, _: &(dyn Fn() -> bool + Sync)) -> Option<Vec<Vec<f32>>> {
     let n = ctx.rect.w as usize;
     let ground = coarse[0].plane(0);
     let mut out: Vec<Vec<f32>> = coarse.iter().map(|g| g.data.clone()).collect();

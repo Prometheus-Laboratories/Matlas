@@ -197,7 +197,7 @@ struct Job {
     graph: Arc<Compiled>,
     exact: bool,
     phase: Phase,
-    lod: u8,
+    lod: i8,
     keys: Vec<(i32, i32)>,
     /// Each output made: its index in the settings and what feeds it.
     outputs: Vec<(usize, (usize, u8))>,
@@ -392,13 +392,13 @@ fn compile(source: &Source, s: &Settings) -> (Graphs, Vec<Diagnostic>) {
 }
 
 /// The level of detail of a view: a sample a pixel or finer.
-pub fn view_lod(blocks_per_pixel: f64) -> u8 {
-    if blocks_per_pixel <= 1.0 || !blocks_per_pixel.is_finite() { 0 } else { (blocks_per_pixel.log2().floor() as u8).min(MAX_LOD) }
+pub fn view_lod(blocks_per_pixel: f64) -> i8 {
+    if blocks_per_pixel <= 1.0 || !blocks_per_pixel.is_finite() { 0 } else { (blocks_per_pixel.log2().floor() as i8).min(MAX_LOD) }
 }
 
 /// Tiles at `lod` covering `rect` (blocks), on the terrain, nearest its
 /// centre first; and that centre in samples.
-fn tiles_in(space: &Space, rect: Rect, lod: u8) -> (Vec<(i32, i32)>, (f64, f64)) {
+fn tiles_in(space: &Space, rect: Rect, lod: i8) -> (Vec<(i32, i32)>, (f64, f64)) {
     let r = rect.at_lod(0, lod).intersect(&space.whole(lod));
     let centre = (r.x as f64 + r.w as f64 / 2.0, r.z as f64 + r.h as f64 / 2.0);
     let mut tiles = r.tiles();

@@ -1013,6 +1013,11 @@ impl Combo {
     pub fn truncate(self) -> Self {
         Self(self.0.truncate())
     }
+    /// When the menu closes; a menu with a field (a search) closes only
+    /// on a click outside it or by its own `ui.close()`.
+    pub fn close_behavior(self, behavior: egui::PopupCloseBehavior) -> Self {
+        Self(self.0.close_behavior(behavior))
+    }
     pub fn show_ui<R>(self, ui: &mut Ui, menu: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<Option<R>> {
         let pad = ui.spacing().button_padding;
         let inner = ui.scope(|ui| {
@@ -1029,7 +1034,7 @@ impl Combo {
 /// The rows of a select's menu: flat until pointed at, then a faint neutral
 /// fill, the chosen one a little stronger, their corners nested in the
 /// menu's at its margin.
-fn menu_rows(style: &mut egui::Style) {
+pub(crate) fn menu_rows(style: &mut egui::Style) {
     let radius = CornerRadius::same(theme::nested(theme::POPUP_RADIUS, style.spacing.menu_margin.leftf()));
     let ink = style.visuals.widgets.noninteractive.fg_stroke.color;
     let high = style.visuals.selection.stroke.width > 1.5;
@@ -1131,8 +1136,6 @@ pub enum Part<'a> {
     /// A whole number of any size (a seed), its range, how fast it drags;
     /// written from the left, it takes the room the other parts leave.
     Whole(&'a mut i64, RangeInclusive<i64>, f64),
-    /// A line of text, this wide.
-    Edit(&'a mut String, f32),
     /// A button showing an icon, with what it does.
     Button(Icon, &'a str),
     /// A chain between two values: linked, they stay equal.
@@ -1175,7 +1178,7 @@ pub fn drag_enabled(ui: &mut Ui, enabled: bool, d: egui::DragValue<'_>) -> Respo
 }
 
 /// The nearest value a number may be, and why.
-type Snap<'a> = (fn(i32) -> i32, &'a str);
+pub type Snap<'a> = (fn(i32) -> i32, &'a str);
 
 /// How long what a number became is shown under it.
 const NOTE_SECS: f64 = 2.6;
@@ -1189,8 +1192,22 @@ const NOTE_SECS: f64 = 2.6;
 /// whether the value changed.
 #[allow(clippy::too_many_arguments)]
 fn number(ui: &mut Ui, rect: Rect, id: egui::Id, value: &mut i64, range: RangeInclusive<i64>, speed: f64, snap: Option<Snap>, align: Align2) -> bool {
+    number_in(ui, rect, id, value, range, speed, snap, align, FontId::proportional(12.5))
+}
+
+/// A whole number typed as written (see [`number`]) in `rect`, frameless,
+/// in `font`: the fields written inline in a sentence (the home screen's).
+/// What is typed is kept under `id` while it is typed.
+#[allow(clippy::too_many_arguments)]
+pub fn number_in(ui: &mut Ui, rect: Rect, id: egui::Id, value: &mut i64, range: RangeInclusive<i64>, speed: f64, snap: Option<Snap>, align: Align2, font: FontId) -> bool {
+    number_in_ink(ui, rect, id, value, range, speed, snap, align, font, None)
+}
+
+/// [`number_in`], its number written in `ink` when not typed in (the
+/// theme's when `None`; a transparent ink leaves it to the caller).
+#[allow(clippy::too_many_arguments)]
+pub fn number_in_ink(ui: &mut Ui, rect: Rect, id: egui::Id, value: &mut i64, range: RangeInclusive<i64>, speed: f64, snap: Option<Snap>, align: Align2, font: FontId, ink: Option<Color32>) -> bool {
     let pal = Palette::of(ui);
-    let font = FontId::proportional(12.5);
     let edit_id = id.with("edit");
     let mut changed = false;
     let fit = |v: i64| -> i64 {
@@ -1283,7 +1300,7 @@ fn number(ui: &mut Ui, rect: Rect, id: egui::Id, value: &mut i64, range: RangeIn
         }
         response.widget_info(|| egui::WidgetInfo::drag_value(ui.is_enabled(), *value as f64));
         if ui.is_rect_visible(rect) {
-            ui.painter().text(align.pos_in_rect(&rect), align, value.to_string(), font, if ui.is_enabled() { pal.text } else { pal.weak });
+            ui.painter().text(align.pos_in_rect(&rect), align, value.to_string(), font, ink.unwrap_or(if ui.is_enabled() { pal.text } else { pal.weak }));
         }
     }
     // What a number typed became, a moment, under it.
@@ -1338,14 +1355,13 @@ pub fn input_group_wide(ui: &mut Ui, id: &str, parts: &mut [Part], width: Option
             Part::Text(t) => ui.painter().layout_no_wrap((*t).to_owned(), font.clone(), pal.weak).size().x + 24.0,
             Part::Int(..) | Part::Snapped(..) => 66.0,
             Part::Whole(..) => 80.0,
-            Part::Edit(_, w) => *w,
             Part::Button(..) | Part::Link(_) => GROUP_H + 4.0,
         })
         .collect();
     if let Some(w) = width {
         let room = w - widths.iter().sum::<f32>();
         if room > 0.0
-            && let Some(k) = parts.iter().position(|p| matches!(p, Part::Whole(..))).or_else(|| parts.iter().position(|p| matches!(p, Part::Edit(..))))
+            && let Some(k) = parts.iter().position(|p| matches!(p, Part::Whole(..)))
         {
             widths[k] += room;
         }
@@ -1379,17 +1395,6 @@ pub fn input_group_wide(ui: &mut Ui, id: &str, parts: &mut [Part], width: Option
             }
             Part::Whole(v, range, speed) => {
                 changed |= number(ui, seg.shrink2(vec2(10.0, 3.0)), egui::Id::unique((id, k, "number")), v, range.clone(), *speed, None, Align2::LEFT_CENTER);
-            }
-            Part::Edit(text, _) => {
-                let mut child = bare(ui, seg.shrink2(vec2(2.0, 3.0)));
-                changed |= child
-                    .add(
-                        TextEdit::singleline(*text)
-                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 0)))
-                            .font(font.clone())
-                            .align(Align2::LEFT_CENTER),
-                    )
-                    .changed();
             }
             Part::Button(icon, tip) => {
                 let r = ui.interact(seg, egui::Id::unique((id, k)), Sense::click()).on_hover_text(*tip);

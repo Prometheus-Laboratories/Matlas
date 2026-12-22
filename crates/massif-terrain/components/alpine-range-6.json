@@ -1,0 +1,44 @@
+{
+  "label": "Alpine Range",
+  "category": "Shapes",
+  "summary": "A mountain chain along a drawn line, grown by its rivers: a snowy crest branching into spurs, valleys cut up every flank and scoured into troughs high up, gullies and scree on every slope, plains at its feet.",
+  "outputs": [
+    { "name": "height", "label": "Height", "from": "slide.height" },
+    { "name": "snow", "label": "Snow", "from": "snow.mask" },
+    { "name": "flow", "label": "Flow", "from": "erode.flow" },
+    { "name": "wear", "label": "Wear", "from": "erode.wear" },
+    { "name": "deposition", "label": "Deposition", "from": "erode.deposition" },
+    { "name": "range", "label": "Range", "from": "shape.mask" },
+    { "name": "troughs", "label": "Troughs", "from": "glacial.ice" },
+    { "name": "scree", "label": "Scree", "from": "slide.scree" }
+  ],
+  "exposed": [
+    { "name": "spine", "label": "Crest", "help": "The line the crest follows, drawn on the terrain.", "targets": ["shape.spine"], "category": "Shape" },
+    { "name": "seed", "label": "Seed", "help": "Another seed gives another chain along the same line.", "targets": ["shape.seed", "erode.seed", "snow.seed", "glacial.seed", "micro.seed", "slide.seed"] },
+    { "name": "height", "label": "Mountain height", "help": "How high the summits rise over the foot, in blocks.", "targets": ["shape.height"], "default": 220, "min": 0, "max": 2000, "soft": [20, 320], "unit": "blocks", "category": "Shape" },
+    { "name": "base", "label": "Foot", "help": "The height of the plains at the chain's foot, in blocks.", "targets": ["shape.base"], "default": 70, "unit": "blocks", "category": "Shape" },
+    { "name": "width", "label": "Width", "help": "How wide the chain is from foot to foot, in blocks.", "targets": ["shape.width"], "default": 2600, "unit": "blocks", "category": "Shape" },
+    { "name": "spurs", "label": "Spurs", "help": "How strongly side ridges run down the flanks.", "targets": ["shape.spurs"], "category": "Shape" },
+    { "name": "erosion", "label": "Erosion", "help": "How long the rivers have cut their valleys: longer, deeper valleys reaching higher.", "targets": ["erode.duration"], "default": 2, "min": 0, "max": 20, "soft": [0, 6], "category": "Erosion" },
+    { "name": "downcutting", "label": "Downcutting", "help": "High, deep narrow valleys and sharp ridges; low, broad valleys and rounded ridges.", "targets": ["erode.downcutting"], "default": 0.35, "min": 0, "max": 1, "category": "Erosion" },
+    { "name": "glaciers", "label": "Glaciers", "help": "How deep the ice scoured the high valleys into troughs, in blocks: 0, none.", "targets": ["glacial.depth"], "default": 16, "min": 0, "max": 400, "soft": [0, 80], "unit": "blocks", "category": "Erosion" },
+    { "name": "gullies", "label": "Gullies", "help": "How deep the fine gullies cut every slope.", "targets": ["micro.strength"], "default": 1, "min": 0, "max": 10, "soft": [0, 3], "category": "Erosion" },
+    { "name": "snowline", "label": "Snow line", "help": "The height above which snow lies on open ground, in blocks.", "targets": ["snow.line"], "default": 210, "unit": "blocks", "category": "Snow" }
+  ],
+  "nodes": {
+    "shape": { "type": "mountain.range", "params": { "spine": [{ "x": 0.05, "z": 0.3 }, { "x": 0.4, "z": 0.45 }, { "x": 0.65, "z": 0.4 }, { "x": 0.95, "z": 0.6 }] } },
+    "erode": { "type": "erosion.stream@3", "inputs": { "height": "shape.height" }, "params": { "duration": 2, "scale": 32, "talus": 35, "softness": 1, "removal": 0.9 } },
+    "snow": { "type": "mask.snow", "inputs": { "height": "slide.height" } },
+    "glacial": { "type": "ice.valleys", "inputs": { "height": "erode.height" }, "params": { "depth": 16, "width": 90, "smallest": 200, "ela": 150 } },
+    "micro": { "type": "erosion.micro", "inputs": { "height": "glacial.height" } },
+    "slide": { "type": "erosion.rockslide", "inputs": { "height": "micro.height" } }
+  },
+  "ui": {
+    "shape": { "pos": [0, 0] },
+    "erode": { "pos": [260, 0] },
+    "snow": { "pos": [1300, 120] },
+    "glacial": { "pos": [520, 0] },
+    "micro": { "pos": [780, 0] },
+    "slide": { "pos": [1040, 0] }
+  }
+}

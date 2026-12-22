@@ -28,15 +28,17 @@ struct Land<'a> {
     z0: f64,
     step: f64,
     sea: f32,
+    ground: (f32, f32),
 }
 
 impl<'a> Land<'a> {
     fn of(ctx: &Ctx, grid: Option<&'a Grid>) -> Self {
-        Land { grid, x0: ctx.space.x0 as f64, z0: ctx.space.z0 as f64, step: ctx.spacing(), sea: ctx.space.sea_level }
+        Land { grid, x0: ctx.space.x0 as f64, z0: ctx.space.z0 as f64, step: ctx.spacing() * ctx.space.scale, sea: ctx.space.sea_level, ground: ctx.space.ground }
     }
 
+    /// The ground's height at block (x, z), in the world's blocks.
     fn height(&self, x: i32, z: i32) -> f32 {
-        self.grid.map_or(self.sea, |g| g.bilinear((x as f64 - self.x0) / self.step, (z as f64 - self.z0) / self.step))
+        self.ground.0 + self.ground.1 * self.grid.map_or(self.sea, |g| g.bilinear((x as f64 - self.x0) / self.step, (z as f64 - self.z0) / self.step))
     }
 }
 
@@ -50,7 +52,7 @@ impl Ground for Land<'_> {
     }
 
     fn surface(&self, x: i32, z: i32) -> i32 {
-        self.floor(x, z).max(self.sea.floor() as i32 + 1)
+        self.floor(x, z).max((self.ground.0 + self.ground.1 * self.sea).floor() as i32 + 1)
     }
 
     fn floor(&self, x: i32, z: i32) -> i32 {
@@ -71,9 +73,10 @@ impl Ground for Land<'_> {
 /// The area a village may take: where the mask is over a half (its
 /// bounds), or the whole terrain.
 fn area_of(ctx: &Ctx, mask: Option<&Grid>) -> Result<Area, String> {
-    let step = ctx.spacing();
+    // Villages stand in the map's blocks.
+    let step = ctx.spacing() * ctx.space.scale;
     let (x0, z0) = (ctx.space.x0, ctx.space.z0);
-    let size = ctx.space.size as i32;
+    let size = ctx.space.world_side().round() as i32;
     let rect = match mask {
         Some(m) => {
             let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
@@ -541,11 +544,13 @@ pub static GROUND: NodeSpec = NodeSpec {
 };
 
 fn ground(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
-    let step = ctx.spacing();
+    // Villages stand in the map's blocks.
+    let step = ctx.spacing() * ctx.space.scale;
     let r = ctx.rect;
     let (x0, z0) = (ctx.space.x0 as f64 + r.x as f64 * step, ctx.space.z0 as f64 + r.z as f64 * step);
     let n = (r.w * r.h) as usize;
-    let base: Vec<f32> = inputs.first().copied().flatten().map_or_else(|| vec![ctx.space.sea_level; n], |h| h.to_vec());
+    // In the world's blocks, as the buildings' floors are.
+    let base: Vec<f32> = inputs.first().copied().flatten().map_or_else(|| vec![ctx.space.sea_level; n], |h| h.to_vec()).into_iter().map(|h| ctx.space.world_y(h)).collect();
     let mut weight = vec![0.0f32; n];
     let mut target = vec![0.0f32; n];
     let mut taken = vec![0.0f32; n];
@@ -595,7 +600,7 @@ fn ground(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
     }
     for k in 0..n {
         let h = base[k];
-        out[0][k] = if weight[k] > 0.0 { h + (target[k] - h) * weight[k] } else { h };
+        out[0][k] = ctx.space.graph_y(if weight[k] > 0.0 { h + (target[k] - h) * weight[k] } else { h });
     }
     if let Some(s) = ctx.geo(3).and_then(Geo::splines) {
         for l in &s.lines {

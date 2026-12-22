@@ -89,15 +89,16 @@ impl LiveOverlay {
     /// north, east, south) and the part of it on the terrain, the coarsest
     /// first so that the finer ones lie on top.
     pub fn pictures(&self, space: &Space) -> Vec<(TextureId, [i32; 4], Rect)> {
-        let mut out: Vec<(u8, TextureId, [i32; 4], Rect)> = self
+        let mut out: Vec<(i8, TextureId, [i32; 4], Rect)> = self
             .tiles
             .iter()
             .filter_map(|(key, t)| {
                 let picture = t.picture.as_ref()?;
-                let step = 1i64 << key.lod;
-                let span = TILE as i64 * step;
-                let (x0, z0) = (space.x0 as i64 + key.x as i64 * span, space.z0 as i64 + key.z as i64 * span);
-                let (east, south) = (space.x0 as i64 + space.size as i64, space.z0 as i64 + space.size as i64);
+                // Tiles of the terrain, in the map's blocks.
+                let step = 2f64.powi(key.lod as i32) * space.scale;
+                let span = (TILE as f64 * step).round() as i64;
+                let (x0, z0) = (space.x0 as i64 + (key.x as f64 * TILE as f64 * step).round() as i64, space.z0 as i64 + (key.z as f64 * TILE as f64 * step).round() as i64);
+                let (east, south) = (space.world_end().0 as i64, space.world_end().1 as i64);
                 let (x1, z1) = ((x0 + span).min(east), (z0 + span).min(south));
                 (x1 > x0 && z1 > z0).then(|| {
                     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2((x1 - x0) as f32 / span as f32, (z1 - z0) as f32 / span as f32));
@@ -112,11 +113,12 @@ impl LiveOverlay {
     /// Asks Live for the tiles of the map's view: `visible` the blocks seen
     /// (west, north, east, south), `zoom` the screen points a block.
     pub fn follow(live: &Live, space: &Space, visible: [f64; 4], zoom: f32, pixels_per_point: f32) {
-        let x0 = (visible[0] - space.x0 as f64).floor() as i32;
-        let z0 = (visible[1] - space.z0 as f64).floor() as i32;
-        let w = (visible[2] - visible[0]).ceil().max(1.0) as u32;
-        let h = (visible[3] - visible[1]).ceil().max(1.0) as u32;
-        let blocks_per_pixel = 1.0 / (zoom as f64 * pixels_per_point as f64).max(1e-6);
+        let (u0, v0) = space.terrain(visible[0], visible[1]);
+        let (u1, v1) = space.terrain(visible[2], visible[3]);
+        let (x0, z0) = (u0.floor() as i32, v0.floor() as i32);
+        let w = (u1 - u0).ceil().max(1.0) as u32;
+        let h = (v1 - v0).ceil().max(1.0) as u32;
+        let blocks_per_pixel = 1.0 / (zoom as f64 * pixels_per_point as f64 * space.scale).max(1e-6);
         live.set_view(Samples::new(x0, z0, w, h), blocks_per_pixel);
     }
 

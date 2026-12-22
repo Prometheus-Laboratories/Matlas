@@ -316,19 +316,19 @@ fn find_goes_from_place_to_place() {
     look(&mut h, 800.0, 650.0, 2.0);
     let ctx = h.ctx.clone();
     let what = Match::Layer(Painted::Cover, 1);
-    h.state_mut().find_on_map(&ctx, what);
+    h.state_mut().find_on_map(&ctx, what.clone());
     let first = h.state().finding.clone().unwrap();
     assert_eq!(first.1.len(), 2, "two patches: {:?}", first.1);
     assert_eq!(first.1[0], (900, 700), "the nearest first");
     h.run_steps(60);
     let c = map(&h).center;
     assert!((c[0] - 900.5).abs() < 2.0 && (c[1] - 700.5).abs() < 2.0, "the map went there: {c:?}");
-    h.state_mut().find_on_map(&ctx, what);
+    h.state_mut().find_on_map(&ctx, what.clone());
     assert_eq!(h.state().finding.as_ref().unwrap().2, 1);
     h.run_steps(60);
     let c = map(&h).center;
     assert!((c[0] - 300.0).abs() < 4.0 && (c[1] - 300.5).abs() < 2.0, "then the next: {c:?}");
-    h.state_mut().find_on_map(&ctx, what);
+    h.state_mut().find_on_map(&ctx, what.clone());
     assert_eq!(h.state().finding.as_ref().unwrap().2, 0, "round again");
     // A layer painted nowhere: said.
     h.state_mut().find_on_map(&ctx, Match::Layer(Painted::Cover, 3));
@@ -939,5 +939,443 @@ fn travel_times_and_the_travel_range_tool() {
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         assert!(h.state().tools.travel.pin.is_none(), "Esc lets it go");
+    }
+}
+
+// ---------------------------------------------------- Restore a zone --
+
+/// Versions ▸ Restore a zone…: chunks picked on the map with a click and a
+/// Shift click, the version shown in them, then restored as one step; the
+/// chunks around keep the map as it is, and undo brings the land back.
+#[test]
+fn a_zone_of_chunks_is_restored_from_a_version() {
+    use egui_kittest::kittest::Queryable;
+    for ppp in densities() {
+        let mut h = app(ppp, Tool::Raise);
+        let ctx = h.ctx.clone();
+        let tile = massif_core::TilePos::new(2, 2);
+        let top = |h: &Harness<'_, MassifApp>, x: i32, z: i32| h.state().doc.world.dims[0].ground().view(massif_core::TilePos::containing(x, z)).unwrap().top.get(local_index(x, z));
+        {
+            let app = h.state_mut();
+            let point = massif_core::versions::SavePoint::new(&mut app.doc.world, "Before the hill", 0);
+            app.doc.world.points.push(point);
+            // The tile of blocks 256 to 384 raised by 20 blocks.
+            let doc = &mut app.doc;
+            doc.history.begin("Raise", 0);
+            let mut edit = doc.history.edit(&mut doc.world, 0);
+            let t = edit.tile_mut(tile).unwrap();
+            for i in 0..massif_core::coords::TILE_AREA {
+                t.top.set(i, t.top.get(i) + 20.0);
+            }
+            doc.commit();
+            app.map_cache.invalidate_all();
+        }
+        let then = |x: i32, z: i32, h: &Harness<'_, MassifApp>| h.state().doc.world.points[0].world.dims[0].ground().view(massif_core::TilePos::containing(x, z)).unwrap().top.get(local_index(x, z));
+        let raised = top(&h, 330, 300);
+        assert_eq!(raised, then(330, 300, &h) + 20.0);
+        look(&mut h, 310.0, 300.0, 4.0);
+        h.state_mut().versions_action(&ctx, crate::versions::Action::RestoreZone(0));
+        h.run_steps(4);
+        // Chunk (18, 18), then (21, 18) added with Shift.
+        let revision = h.state().doc.revision;
+        let p = map(&h).screen_of(300.0, 300.0);
+        super::tests::click_on(&mut h, p, PointerButton::Primary);
+        let p = map(&h).screen_of(340.0, 300.0);
+        h.event(egui::Event::PointerMoved(p));
+        h.step();
+        h.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+        press(&mut h, p, true, Modifiers::SHIFT);
+        press(&mut h, p, false, Modifiers::SHIFT);
+        h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        h.run_steps(4);
+        assert_eq!(h.state().doc.revision, revision, "the tool did nothing");
+        assert_eq!(h.state().tools.chunk_pick.as_ref().unwrap().chunks.iter().copied().collect::<Vec<_>>(), [(18, 18), (21, 18)]);
+        assert!(h.query_by_label_contains("2 chunks to restore from “Before the hill”").is_some());
+        save(&mut h, "restore-zone-pick", ppp);
+        // The version shown in them: the restore itself, taken back on Now.
+        h.get_by_label("Version").click();
+        h.run_steps(6);
+        assert_eq!(top(&h, 300, 300), then(300, 300, &h), "the version in the chunks");
+        assert_eq!(top(&h, 330, 300), raised, "the map around");
+        save(&mut h, "restore-zone-preview", ppp);
+        h.get_by_label("Now").click();
+        h.run_steps(6);
+        assert_eq!(top(&h, 300, 300), then(300, 300, &h) + 20.0, "the map as it is again");
+        assert_eq!(h.state().doc.history.undo_label(), Some("Raise"));
+        h.get_by_label("Restore").click();
+        h.run_steps(4);
+        assert!(h.state().tools.chunk_pick.is_none());
+        for (x, z) in [(288, 288), (303, 303), (336, 288), (351, 303)] {
+            assert_eq!(top(&h, x, z), then(x, z, &h), "restored at {x}, {z}");
+        }
+        for (x, z) in [(287, 300), (304, 300), (320, 300), (335, 300), (352, 300), (300, 287), (300, 304), (260, 260)] {
+            assert_eq!(top(&h, x, z), then(x, z, &h) + 20.0, "untouched at {x}, {z}");
+        }
+        assert_eq!(h.state().doc.history.undo_label(), Some("Restore a zone of “Before the hill”"));
+        h.state_mut().undo(&ctx);
+        h.run_steps(2);
+        assert_eq!(top(&h, 300, 300), then(300, 300, &h) + 20.0, "undone");
+        assert_eq!(h.state().doc.history.undo_label(), Some("Raise"));
+    }
+}
+
+/// Versions ▸ a contribution's review: tiles of an area picked on the map
+/// with a click and a Shift click, accepted, the rest of the area left out
+/// of the merge (Fenrir).
+#[test]
+fn tiles_of_an_area_are_accepted_apart() {
+    for ppp in densities() {
+        let mut h = app(ppp, Tool::Raise);
+        let ctx = h.ctx.clone();
+        let top = |h: &Harness<'_, MassifApp>, x: i32, z: i32| h.state().doc.world.dims[0].ground().view(massif_core::TilePos::containing(x, z)).unwrap().top.get(local_index(x, z));
+        // The Versions panel beside the map.
+        let mut areas = Vec::new();
+        h.state().layout.current().root.areas(&mut areas);
+        let panel = areas.iter().find(|a| a.1 != crate::layout::EditorKind::Map).expect("an area beside the map").0;
+        h.state_mut().layout.current_mut().root.set_editor(panel, crate::layout::EditorKind::Versions);
+        let (before, revision) = {
+            let app = h.state_mut();
+            app.doc.world.map_id();
+            let base = massif_core::versions::SavePoint::new(&mut app.doc.world, "Before the hill", 1);
+            app.doc.world.points.push(base.clone());
+            // The contributor raised four tiles, (2, 2) to (3, 3), by 20.
+            let mut theirs = app.doc.world.snapshot();
+            for (x, z) in [(2, 2), (3, 2), (2, 3), (3, 3)] {
+                let t = theirs.dims[0].ground_mut().tile_mut(massif_core::TilePos::new(x, z)).unwrap();
+                for i in 0..massif_core::coords::TILE_AREA {
+                    t.top.set(i, t.top.get(i) + 20.0);
+                }
+            }
+            let patch = massif_core::patch::Patch::since(&base, &theirs.snapshot(), massif_core::patch::Kind::Contribution, "Fenrir", "A hill", 2).unwrap();
+            let map = app.doc.world.snapshot();
+            let ready = crate::collab::ReviewReady::of(patch, &map, "hill.massifpatch".into(), true, app.doc.revision);
+            app.versions.reviewing = Some(crate::collab::Reviewing::new(ready));
+            (map, app.doc.revision)
+        };
+        let was = |x: i32, z: i32| before.dims[0].ground().view(massif_core::TilePos::containing(x, z)).unwrap().top.get(local_index(x, z));
+        {
+            let r = h.state_mut().versions.reviewing.as_mut().unwrap();
+            assert_eq!(r.review.areas.len(), 1, "one area of four tiles");
+            assert_eq!(r.review.areas[0].tiles.len(), 4);
+            r.picking = true;
+        }
+        look(&mut h, 384.0, 384.0, 1.5);
+        // Tile (2, 2), then (3, 2) added with Shift.
+        let p = map(&h).screen_of(300.0, 300.0);
+        super::tests::click_on(&mut h, p, PointerButton::Primary);
+        let p = map(&h).screen_of(440.0, 300.0);
+        h.event(egui::Event::PointerMoved(p));
+        h.step();
+        h.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+        press(&mut h, p, true, Modifiers::SHIFT);
+        press(&mut h, p, false, Modifiers::SHIFT);
+        h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        h.run_steps(4);
+        assert_eq!(h.state().doc.revision, revision, "the tool did nothing");
+        assert_eq!(h.state().tools.tile_pick.as_ref().unwrap().tiles.iter().copied().collect::<Vec<_>>(), [(2, 2), (3, 2)]);
+        assert_eq!(h.state().versions.reviewing.as_ref().unwrap().picked_in(0), 2);
+        save(&mut h, "versions-tiles-picked", ppp);
+        h.state_mut().layout.toggle_maximize(panel);
+        h.run_steps(3);
+        save(&mut h, "versions-tiles-picked-panel", ppp);
+        h.state_mut().layout.toggle_maximize(panel);
+        h.run_steps(3);
+        h.state_mut().versions.reviewing.as_mut().unwrap().decide_picked(0, true);
+        h.run_steps(4);
+        {
+            let r = h.state().versions.reviewing.as_ref().unwrap();
+            assert!(matches!(&r.verdicts[0], crate::collab::Verdict::Tiles(t) if t.len() == 2), "{:?}", r.verdicts[0]);
+            assert_eq!(r.taken(), 1);
+            assert!(h.state().tools.tile_pick.as_ref().unwrap().tiles.is_empty(), "the pick cleared");
+        }
+        save(&mut h, "versions-tiles-accepted", ppp);
+        h.state_mut().layout.toggle_maximize(panel);
+        h.run_steps(3);
+        save(&mut h, "versions-tiles-accepted-panel", ppp);
+        h.state_mut().layout.toggle_maximize(panel);
+        h.run_steps(3);
+        // Tile (3, 2) rejected, then accepted again.
+        h.state_mut().versions.reviewing.as_mut().unwrap().picked.insert((3, 2));
+        h.state_mut().versions.reviewing.as_mut().unwrap().decide_picked(0, false);
+        h.state_mut().versions.reviewing.as_mut().unwrap().picked.insert((3, 2));
+        h.state_mut().versions.reviewing.as_mut().unwrap().decide_picked(0, true);
+        h.state_mut().review_action(&ctx, crate::collab::ReviewAction::Apply);
+        let started = std::time::Instant::now();
+        while !h.state().jobs.is_empty() {
+            h.step();
+            assert!(started.elapsed().as_secs() < 120, "a job never ended");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        h.run_steps(4);
+        assert!(h.state().versions.reviewing.is_none());
+        assert!(h.state().tools.tile_pick.is_none(), "the pick ends with the review");
+        for (x, z) in [(300, 300), (420, 300)] {
+            assert_eq!(top(&h, x, z), was(x, z) + 20.0, "accepted at {x}, {z}");
+        }
+        for (x, z) in [(300, 420), (420, 420)] {
+            assert_eq!(top(&h, x, z), was(x, z), "left out at {x}, {z}");
+        }
+    }
+}
+
+// ------------------------------------------------------ palettes as filters --
+
+/// Jack's palettes as one entry of the filter: "only on Pines" stands for
+/// the three pine layers of the palette, the brush acts on each of them
+/// and nowhere else, and a layer put in the palette later counts too. The
+/// menu lists the palette, searched by its name, and its chip says it is
+/// one (rendered at 1× and 2×).
+#[test]
+fn a_palette_filter_stands_for_its_layers() {
+    use egui_kittest::kittest::Queryable;
+    use massif_core::filter::{Filter, PaletteMatch};
+    for ppp in densities() {
+        let mut h = app(ppp, Tool::Cover);
+        let pines: Vec<u16> = {
+            let reg = &mut h.state_mut().doc.world.registry;
+            reg.palettes.push("Pines".into());
+            (1..=3)
+                .map(|k| {
+                    let mut def = massif_core::objects::ObjectLayerDef::new(&format!("Pine {k}"), &[], reg);
+                    def.palette = "Pines".into();
+                    reg.add_object_layer(def)
+                })
+                .collect()
+        };
+        {
+            let ground = h.state_mut().doc.world.dims[0].ground_mut();
+            for (k, &n) in pines.iter().enumerate() {
+                let (x, z) = (310 + k as i32, 300);
+                ground.tile_mut(massif_core::TilePos::containing(x, z)).unwrap().objects.set(local_index(x, z), n);
+            }
+        }
+        // The menu, searched: the palette among its layers, said to be one.
+        {
+            let app = h.state_mut();
+            app.tools.filter.only_on = Some(Vec::new());
+            let mut areas = Vec::new();
+            app.layout.current().root.areas(&mut areas);
+            let id = areas.iter().find(|(_, e)| *e == crate::layout::EditorKind::BrushSettings).unwrap().0;
+            app.layout.toggle_maximize(id);
+        }
+        h.run_steps(3);
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("filter search").with("only on"), "pine".to_owned()));
+        h.get_by_label(&theme::with_icon(Icon::Plus, "Add")).click();
+        h.run_steps(3);
+        for k in 1..=3 {
+            assert!(h.query_by_label(&format!("Pine {k}")).is_some(), "Pine {k} in the menu");
+        }
+        assert!(h.query_by_label("Palette").is_some(), "the palette said to be one");
+        save(&mut h, "palette-menu", ppp);
+        h.get_by_label("Pines").click();
+        h.run_steps(3);
+        egui::Popup::close_all(&h.ctx);
+        h.run_steps(3);
+        let only = h.state().tools.filter.only_on.clone().unwrap();
+        assert_eq!(only, [Match::Palette(PaletteMatch::new("Pines"))]);
+        let Match::Palette(p) = &only[0] else { unreachable!() };
+        assert_eq!(p.members, pines.iter().map(|&n| (Painted::Objects, n)).collect::<Vec<_>>(), "read when shown");
+        assert!(h.query_by_label_contains("Pines").is_some(), "its chip");
+        save(&mut h, "palette-chip", ppp);
+        // Saved by its name only.
+        let json = serde_json::to_string(&h.state().tools.filter).unwrap();
+        assert!(json.contains(r#"{"Palette":"Pines"}"#), "{json}");
+        let back: Filter = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.only_on, Some(vec![Match::Palette(PaletteMatch::new("Pines"))]));
+    }
+}
+
+/// A palette in the filter weighs the columns of each of its layers, none
+/// else, and follows the palette: a layer moved into it counts at once.
+#[test]
+fn a_palette_filter_follows_the_palette() {
+    use massif_core::filter::{Filter, PaletteMatch};
+    let mut world = painted_world();
+    let reg = &mut world.registry;
+    let mut layer = |name: &str, palette: &str| {
+        let mut def = massif_core::objects::ObjectLayerDef::new(name, &[], reg);
+        def.palette = palette.into();
+        reg.add_object_layer(def)
+    };
+    let (a, b, c) = (layer("Pine 1", "Pines"), layer("Pine 2", "Pines"), layer("Birch", ""));
+    let ground = world.dims[0].ground_mut();
+    for (x, n) in [(310, a), (311, b), (312, c)] {
+        ground.tile_mut(massif_core::TilePos::containing(x, 300)).unwrap().objects.set(local_index(x, 300), n);
+    }
+    let rect = massif_core::BlockRect::new(309, 300, 314, 301);
+    let weights = |f: &Filter, world: &massif_core::World| (309..314).map(|x| f.mask(&world.dims[0], rect).get(x, 300)).collect::<Vec<f32>>();
+    let mut only = Filter { only_on: Some(vec![Match::Palette(PaletteMatch::new("Pines"))]), ..Default::default() };
+    only.resolve(&world);
+    assert_eq!(weights(&only, &world), [0.0, 1.0, 1.0, 0.0, 0.0], "on the two pines only");
+    let mut except = Filter { except_on: Some(vec![Match::Palette(PaletteMatch::new("Pines"))]), ..Default::default() };
+    except.resolve(&world);
+    assert_eq!(weights(&except, &world), [1.0, 0.0, 0.0, 1.0, 1.0], "everywhere but on them");
+    // The birch put in the palette: the filter follows.
+    world.registry.object_layers[c as usize - 1].palette = "Pines".into();
+    only.resolve(&world);
+    assert_eq!(weights(&only, &world), [0.0, 1.0, 1.0, 1.0, 0.0]);
+    // With a terrain: the palette's layers on that terrain.
+    let stone = world.registry.terrain_by_name("Stone").unwrap().0;
+    only.only_on.as_mut().unwrap().push(Match::Terrain(stone));
+    assert_eq!(weights(&only, &world), [0.0, 0.0, 0.0, 0.0, 0.0], "no pine on stone here");
+}
+
+// ------------------------------------------------- water over layered ground --
+
+/// A smoothed map with a shallow pond of layers (19.6, five eighths of
+/// block 19) around a deeper middle (17), flooded at 20 as Flood lays it,
+/// on grass at 23.
+fn shallow_pond() -> massif_core::World {
+    use massif_core::ops::{self, Surface};
+    use massif_core::{Brush, BrushShape, Profile};
+    let mut meta = massif_core::world::WorldMeta::default();
+    meta.smooth.on = true;
+    let mut w = massif_core::World::new(meta);
+    let t = w.registry.terrain_by_name("Grass").unwrap();
+    for z in -1..1 {
+        for x in -1..1 {
+            w.dims[0].ground_mut().insert(massif_core::TilePos::new(x, z), massif_core::tile::Tile::ground(23.0, t.0, massif_core::NO_FLUID));
+        }
+    }
+    let mut h = massif_core::history::History::default();
+    h.begin("flood", 0);
+    {
+        let mut e = h.edit(&mut w, 0);
+        let hard = |radius: f32| Brush { shape: BrushShape::Circle, radius, profile: Profile::Constant, strength: 1.0, rotation: 0.0, mask: None, filter: None, repeat: 1.0 };
+        ops::set_height(&mut e, &hard(60.0), 0.0, 0.0, 19.6, Surface::Top);
+        ops::set_height(&mut e, &hard(20.0), 0.0, 0.0, 17.0, Surface::Top);
+        ops::flood_fill(&mut e, 0, 0, ops::Flood::Fill(20), usize::MAX).unwrap();
+    }
+    h.commit();
+    w
+}
+
+/// Jack: "Massif doesn't know water is there despite it displaying in the
+/// 3D view". Over the shallow layers Flood filled, the brush filter's Only
+/// on Water paints, Except on Water does not, and Info says water, as the
+/// 2D map, the 3D view and the export have it; on the dry shore, none.
+/// With MASSIF_SNAPSHOT_DIR, the app after a cover painted only on water.
+#[test]
+fn shallow_water_over_layers_is_water_for_the_filter() {
+    use massif_core::filter::Filter;
+    let world = shallow_pond();
+    let dim = &world.dims[0];
+    assert_eq!(massif_core::ops::water_at(dim, 40, 0), Some(20), "Flood filled the layers");
+    let rect = massif_core::BlockRect::new(0, 0, 80, 1);
+    // At 10 the deep middle, at 40 the layers under the water, at 70 dry.
+    let at = |f: &Filter| [10, 40, 70].map(|x| f.mask(dim, rect).get(x, 0));
+    let mut only = Filter { only_on: Some(vec![Match::Water]), ..Default::default() };
+    only.resolve(&world);
+    assert_eq!(at(&only), [1.0, 1.0, 0.0], "only on water: the shallow layers too");
+    let mut except = Filter { except_on: Some(vec![Match::Water]), ..Default::default() };
+    except.resolve(&world);
+    assert_eq!(at(&except), [0.0, 0.0, 1.0]);
+    let mut doc = crate::doc::Document::new(world, None, 1);
+    let info = crate::inspect::ColumnInfo::read(&doc, 40, 0).unwrap();
+    assert_eq!(info.water, Some((20, 1)), "Info: water at 20 over block 19");
+    assert_eq!(crate::inspect::ColumnInfo::read(&doc, 70, 0).unwrap().water, None);
+    // Unsmoothed, the export keeps the layers whole blocks at 20: dry.
+    doc.world.meta.smooth.on = false;
+    only.resolve(&doc.world);
+    assert_eq!(at2(&only, &doc.world), [1.0, 0.0, 0.0]);
+    assert_eq!(crate::inspect::ColumnInfo::read(&doc, 40, 0).unwrap().water, None);
+    fn at2(f: &Filter, w: &massif_core::World) -> [f32; 3] {
+        [10, 40, 70].map(|x| f.mask(&w.dims[0], massif_core::BlockRect::new(0, 0, 80, 1)).get(x, 0))
+    }
+
+    // In the app: a ground cover painted only on water over the pond.
+    let mut h = harness_with(ThemeChoice::Dark, 1.0);
+    h.run_steps(3);
+    {
+        let app = h.state_mut();
+        app.doc = crate::doc::Document::new(shallow_pond(), None, 41);
+        app.map_cache.invalidate_all();
+        app.view3d.invalidate_all();
+        app.tools = crate::tools::ToolState::default();
+        app.tools.select(Tool::Cover);
+        app.tools.filter.only_on = Some(vec![Match::Water]);
+    }
+    // Snow, white, painted where the water is; the map's water hidden to
+    // see it.
+    let snow = h.state().doc.world.registry.covers.iter().position(|c| c.name == "Snow").unwrap() as u16 + 1;
+    h.state_mut().maps.values_mut().next().unwrap().show_water = false;
+    h.run_steps(3);
+    let brush = massif_core::Brush { radius: 90.0, strength: 1.0, profile: massif_core::Profile::Constant, ..h.state().tools.stroke_brush() };
+    // Before: water judged by the layers' rounded height, the shallow
+    // ring left bare (for the eye, then undone).
+    if snapshot_dir().is_some() {
+        let mut old = (**brush.filter.as_ref().unwrap()).clone();
+        old.layered = false;
+        let before = massif_core::Brush { filter: Some(std::sync::Arc::new(old)), ..brush.clone() };
+        let app = h.state_mut();
+        app.doc.history.begin("cover", 0);
+        massif_core::ops::paint_cover(&mut app.doc.history.edit(&mut app.doc.world, 0), &before, 0.0, 0.0, snow, 1);
+        app.doc.commit();
+        app.map_cache.invalidate_all();
+        app.view3d.invalidate_all();
+        look(&mut h, 0.0, 0.0, 3.0);
+        h.run_steps(10);
+        save(&mut h, "shallow-pond-before", 1.0);
+        let app = h.state_mut();
+        app.doc.undo();
+        app.map_cache.invalidate_all();
+        app.view3d.invalidate_all();
+    }
+    {
+        let app = h.state_mut();
+        app.doc.history.begin("cover", 0);
+        massif_core::ops::paint_cover(&mut app.doc.history.edit(&mut app.doc.world, 0), &brush, 0.0, 0.0, snow, 1);
+        app.doc.commit();
+        app.map_cache.invalidate_all();
+        app.view3d.invalidate_all();
+    }
+    let cover = |h: &Harness<'_, MassifApp>, x: i32| h.state().doc.world.dims[0].ground().view(massif_core::TilePos::containing(x, 0)).unwrap().cover.get(local_index(x, 0));
+    assert_eq!([10, 40, 70].map(|x| cover(&h, x)), [snow, snow, 0], "painted on the shallow water, not the shore");
+    look(&mut h, 0.0, 0.0, 3.0);
+    h.run_steps(10);
+    save(&mut h, "shallow-pond-after", 1.0);
+}
+
+// ------------------------------------------------------ digging into the sea --
+
+/// Icon and Jack: lowering the land into the sea left a dry pit walled by
+/// banks at the sea's level. The sea now runs into the land lowered under
+/// its level beside it: the 2D map and the 3D view show the sea widened,
+/// no wall. With MASSIF_SNAPSHOT_DIR, the app after the dig.
+#[test]
+fn digging_into_the_sea_widens_it() {
+    let mut w = massif_core::World::new(massif_core::world::WorldMeta::default());
+    let sea = w.meta.sea_level as i16;
+    let (grass, sand) = (w.registry.terrain_by_name("Grass").unwrap().0, w.registry.terrain_by_name("Sand").unwrap().0);
+    for z in -1..1 {
+        for x in -1..1 {
+            // The sea west, its bed at 50 of sand; grass at 70 east, the
+            // sea's level kept under it.
+            let (h, t) = if x < 0 { (50.0, sand) } else { (70.0, grass) };
+            w.dims[0].ground_mut().insert(massif_core::TilePos::new(x, z), massif_core::tile::Tile::ground(h, t, sea));
+        }
+    }
+    let mut h = harness_with(ThemeChoice::Dark, 1.0);
+    h.run_steps(3);
+    {
+        let app = h.state_mut();
+        app.doc = crate::doc::Document::new(w, None, 41);
+        app.tools = crate::tools::ToolState::default();
+        app.tools.select(Tool::Raise);
+        let brush = massif_core::Brush { radius: 24.0, strength: 1.0, profile: massif_core::Profile::Constant, ..app.tools.stroke_brush() };
+        app.doc.history.begin("lower", 0);
+        for z in [-30.0, 0.0, 30.0] {
+            massif_core::ops::raise(&mut app.doc.history.edit(&mut app.doc.world, 0), &brush, 10.0, z, -25.0, massif_core::ops::Surface::Top);
+        }
+        app.doc.commit();
+        app.map_cache.invalidate_all();
+        app.view3d.invalidate_all();
+    }
+    look(&mut h, 0.0, 0.0, 3.0);
+    h.run_steps(10);
+    save(&mut h, "sea-dig", 1.0);
+    let dim = &h.state().doc.world.dims[0];
+    for x in 0..30 {
+        assert_eq!(massif_core::ops::water_at(dim, x, 0), Some(sea), "the sea over {x}");
     }
 }

@@ -689,6 +689,48 @@ fn regional_erosion_refines_without_seams() {
     assert_eq!(fine.data, again.data);
 }
 
+/// Thermal erosion over a map finer than its simulation slides again in
+/// each window at the blocks: slopes come to the talus angle a block at a
+/// time, where the simulation's change brought to the blocks left the
+/// input's steep detail standing; no seam where two windows meet.
+#[test]
+fn thermal_erosion_refines_to_the_talus_angle() {
+    let g = graph(
+        r#"{ "terrain": { "size": 4096, "seed": 5 }, "nodes": {
+            "peaks": { "type": "noise.fbm", "params": { "style": "ridged", "scale": 300, "height": 300, "base": 70 } },
+            "t": { "type": "erosion.thermal", "inputs": { "height": "peaks" }, "params": { "angle": 35, "iterations": 50 } } } }"#,
+    );
+    let c = compiled(&g, 4096, 512);
+    assert!(c.sim_lod() == 3);
+    let e = engine(false);
+    let rect = massif_terrain::space::Rect::new(1920, 1920, 256, 256);
+    let fine = e.region(&c, c.source("t", None).unwrap(), 0, rect, &never).unwrap();
+    let input = e.region(&c, c.source("peaks", None).unwrap(), 0, rect, &never).unwrap();
+    // Samples steeper than 1.5 × the talus slope to a neighbour.
+    let steep = |h: &[f32]| (0..255 * 256).filter(|&k| k % 256 < 255 && ((h[k + 1] - h[k]).abs() > 1.05 || (h[k + 256] - h[k]).abs() > 1.05)).count();
+    // The simulation's change brought to the blocks over the input, as
+    // the window was before it slid again.
+    let (t3, p3) = (e.whole(&c, c.source("t", None).unwrap(), 3, &never).unwrap(), e.whole(&c, c.source("peaks", None).unwrap(), 3, &never).unwrap());
+    let enlarged: Vec<f32> = (0..rect.area()).map(|k| {
+        let (u, v) = ((1920 + (k % 256) as i32) as f64 / 8.0, (1920 + (k / 256) as i32) as f64 / 8.0);
+        input.data[k] + t3.bicubic(u, v) - p3.bicubic(u, v)
+    }).collect();
+    // The same erosion run whole at the blocks.
+    let whole = compiled(&g, 4096, 4096);
+    let native = engine(false).region(&whole, whole.source("t", None).unwrap(), 0, rect, &never).unwrap();
+    let (before, after, real) = (steep(&enlarged), steep(&fine.data), steep(&native.data));
+    eprintln!("steep: input {}, enlarged {before}, refined {after}, whole at the blocks {real}", steep(&input.data));
+    // A few passes (the whole run slid the large slopes): a quarter fewer.
+    assert!(after * 5 < before * 4, "steep enlarged {before}, refined {after}");
+    let step = |x: usize| (0..256).map(|z| (fine.data[z * 256 + x + 1] - fine.data[z * 256 + x]).abs()).sum::<f32>() / 256.0;
+    let at = step(127);
+    let mut all: Vec<f32> = (0..255).filter(|&x| x != 127).map(step).collect();
+    all.sort_by(f32::total_cmp);
+    assert!(at <= all[all.len() - 3] * 1.2, "across the junction {at}, elsewhere up to {}", all[all.len() - 1]);
+    let again = engine(false).region(&c, c.source("t", None).unwrap(), 0, rect, &never).unwrap();
+    assert_eq!(fine.data, again.data);
+}
+
 /// A baked result reads back number for number, at its level, and the
 /// Baked node gives it.
 #[test]
@@ -792,4 +834,105 @@ fn written_water_never_stands_over_a_lower_dry_column() {
     // is dry beside the same water; and a block's water is its nearest
     // sample's while its ground lies between samples, lower on a slope.
     assert!(worst <= 2.0, "water stands {worst} blocks over a dry column beside it");
+}
+
+/// The same crop of a terrain of 16,384 blocks made at 8K (a sample every
+/// 2 blocks, shown doubled) and at 16K (a sample a block), side by side, the
+/// simulations run whole at 4096 and refined as Apply does:
+/// `MASSIF_PROOF_GRAPH=<.terrain.json> MASSIF_EROSION_RENDERS=<dir> cargo
+/// test --release -p massif-terrain --test erosion -- --ignored
+/// --nocapture resolution_proof` (`MASSIF_PROOF_AT=x,z` the crop's centre
+/// in fractions of the side, `MASSIF_PROOF_SIDE` its side in blocks).
+#[test]
+#[ignore]
+fn resolution_proof() {
+    let (Ok(path), Ok(dir)) = (std::env::var("MASSIF_PROOF_GRAPH"), std::env::var("MASSIF_EROSION_RENDERS")) else { return };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut g = graph(&std::fs::read_to_string(path).unwrap());
+    g.terrain.size = 16384;
+    let c = compiled(&g, 16384, 4096);
+    for n in &c.nodes {
+        if matches!(n.spec.kernel, massif_terrain::registry::Kernel::Global { .. }) {
+            println!("  simulation {} ({}): {}", n.id, n.spec.id, if n.spec.refine.is_some() { "refined" } else { "enlarged" });
+        }
+    }
+    let e = engine(false);
+    let out = c.output("height").unwrap();
+    let sea = c.space.sea_level;
+    let over = e.region(&c, out, 5, c.space.whole(5), &never).unwrap();
+    write(&dir.join("proof-overview.png"), &shade(&over, sea, None), over.rect.w, over.rect.h);
+    let at: Vec<f64> = std::env::var("MASSIF_PROOF_AT").ok().map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect()).unwrap_or(vec![0.5, 0.5]);
+    let side: u32 = std::env::var("MASSIF_PROOF_SIDE").ok().and_then(|s| s.parse().ok()).unwrap_or(768);
+    let (x0, z0) = (((at[0] * 16384.0) as i32 - side as i32 / 2) & !1, ((at[1] * 16384.0) as i32 - side as i32 / 2) & !1);
+    let t0 = Instant::now();
+    let fine = e.region(&c, out, 0, massif_terrain::space::Rect::new(x0, z0, side, side), &never).unwrap();
+    let t_fine = t0.elapsed().as_secs_f64();
+    let t0 = Instant::now();
+    let half = e.region(&c, out, 1, massif_terrain::space::Rect::new(x0 / 2, z0 / 2, side / 2, side / 2), &never).unwrap();
+    let t_half = t0.elapsed().as_secs_f64();
+    // 8K doubled to the blocks, sample for sample.
+    let n = side as usize;
+    let doubled = Grid::new(0, fine.rect, (0..n * n).map(|k| half.data[(k / n / 2) * (n / 2) + (k % n) / 2]).collect());
+    // Sharpness: the mean change of slope from a block to the next.
+    let curv = |g: &Grid| (1..n - 1).flat_map(|z| (1..n - 1).map(move |x| (z, x))).map(|(z, x)| (g.data[z * n + x + 1] + g.data[z * n + x - 1] + g.data[(z + 1) * n + x] + g.data[(z - 1) * n + x] - 4.0 * g.data[z * n + x]).abs() as f64).sum::<f64>() / ((n - 2) * (n - 2)) as f64;
+    let (p8, p16) = (shade(&doubled, sea, None), shade(&fine, sea, None));
+    write(&dir.join("proof-8k.png"), &p8, side, side);
+    write(&dir.join("proof-16k.png"), &p16, side, side);
+    sheet(&dir.join("proof-8k-16k.png"), &[p8, p16], side, 2);
+    println!("crop {side}² blocks at ({x0}, {z0}): 8K {t_half:.1} s, 16K {t_fine:.1} s; mean |Laplacian| 8K {:.3}, 16K {:.3}", curv(&doubled), curv(&fine));
+}
+
+/// Drawn range's flanks are smooth, their slope included: on a spine with
+/// elbows the slope bends a few times as sharply as on a straight one (the
+/// bends' own curve), never a hundred. Version 1 broke the slope in seams:
+/// straight from each elbow where a segment's share dropped, arcs inside
+/// each bend where the true distance to the spine creases, and arcs along
+/// the contours of the ridge network where its octaves' weight is clamped
+/// (1.69 blocks a block² against 0.015 on a straight spine and 0.050 for
+/// version 2; with the network, 1.06 against 0.154 and 0.150).
+#[test]
+fn a_drawn_range_has_no_seams_across_its_flanks() {
+    // The steepest change of slope over the flanks (cross profile 0.05 to
+    // 0.9), in blocks a block².
+    let bend = |kind: &str, spine: &str, more: &str| {
+        let g = graph(&format!(
+            r#"{{ "terrain": {{ "size": 1024, "seed": 3 }}, "nodes": {{
+                "r": {{ "type": "{kind}", "params": {{ "spine": {spine}, "height": 200, "width": 600, "roughness": 0, "warp": 0, {more} }} }} }} }}"#
+        ));
+        let c = compiled(&g, 1024, 1024);
+        let e = engine(false);
+        let whole = c.space.whole(0);
+        let h = e.region(&c, c.source("r", None).unwrap(), 0, whole, &never).unwrap();
+        let m = e.region(&c, c.source("r", Some("mask")).unwrap(), 0, whole, &never).unwrap();
+        let n = 1024usize;
+        let mut most = 0.0f32;
+        for z in 1..n - 1 {
+            for x in 1..n - 1 {
+                let k = z * n + x;
+                if m.data[k] < 0.05 || m.data[k] > 0.9 {
+                    continue;
+                }
+                let dxx = h.data[k + 1] + h.data[k - 1] - 2.0 * h.data[k];
+                let dzz = h.data[k + n] + h.data[k - n] - 2.0 * h.data[k];
+                most = most.max(dxx.abs()).max(dzz.abs());
+            }
+        }
+        most
+    };
+    let elbows = r#"[ { "x": 0.1, "z": 0.75 }, { "x": 0.4, "z": 0.4 }, { "x": 0.6, "z": 0.65 }, { "x": 0.9, "z": 0.3 } ]"#;
+    let straight = r#"[ { "x": 0.1, "z": 0.75 }, { "x": 0.9, "z": 0.3 } ]"#;
+    let plain = r#""spurs": 0, "saddles": 0, "sharpness": 0, "peak_spacing": 16000"#;
+    let (reference, v1, v2) = (bend("mountain.range@2", straight, plain), bend("mountain.range", elbows, plain), bend("mountain.range@2", elbows, plain));
+    eprintln!("steepest change of slope over the flanks: straight {reference:.3}, elbows version 1 {v1:.3}, version 2 {v2:.3}");
+    // The ridge network over it (in the world's own space) bends no more
+    // sharply over elbows than over a straight spine. Spurs are left out:
+    // inside a tight elbow they gather towards its middle, as they should.
+    let network = r#""spurs": 0"#;
+    let (n0, n1, n2) = (bend("mountain.range@2", straight, network), bend("mountain.range", elbows, network), bend("mountain.range@2", elbows, network));
+    eprintln!("with the ridge network: straight {n0:.3}, elbows version 1 {n1:.3}, version 2 {n2:.3}");
+    assert!(v1 > 20.0 * reference, "the test sees version 1's seams: {v1} against {reference}");
+    assert!(v2 <= 5.0 * reference, "version 2 bends {v2} against {reference} on a straight spine");
+    assert!(n1 > 3.0 * n0, "the test sees the network's seams in version 1: {n1} against {n0}");
+    assert!(n2 <= 1.5 * n0, "version 2's network bends {n2} against {n0} on a straight spine");
 }

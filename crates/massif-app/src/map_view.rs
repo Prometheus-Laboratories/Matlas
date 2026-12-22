@@ -262,9 +262,13 @@ pub struct MapView {
     /// Shading from the smooth heights rather than whole blocks.
     pub smooth: bool,
     pub grid: bool,
-    /// The objects drawn whatever the tool and the view (see
-    /// [`MapView::objects_shown`]).
-    pub objects: bool,
+    /// The objects shown or hidden by the map bar's Objects button,
+    /// whatever the tool and the view; `None`: as the tool and the view
+    /// call for (see [`MapView::objects_shown`]).
+    pub objects: Option<bool>,
+    /// The water and lava drawn over the land; off, the ground under them
+    /// shows (see [`MapStyle::water`]).
+    pub show_water: bool,
     /// The map cut through at this height, its caves as a plan (see
     /// [`MapStyle::cut`]); `None`: seen from above.
     pub cut: Option<i32>,
@@ -373,6 +377,15 @@ const GLIDE_RATE: f32 = 15.0;
 /// How long a fling lasts: its speed falls by e every this many seconds.
 const FLING_DECAY: f32 = 0.25;
 
+/// See [`MapView::framing`].
+#[derive(Debug, Clone, Copy)]
+pub struct Framing {
+    center: [f64; 2],
+    zoom: f32,
+    fitted: Option<u64>,
+    fit_view: Option<([f64; 2], f32, Vec2)>,
+}
+
 impl Default for MapView {
     fn default() -> Self {
         Self {
@@ -385,7 +398,8 @@ impl Default for MapView {
             contours: true,
             smooth: false,
             grid: false,
-            objects: false,
+            show_water: true,
+            objects: None,
             cut: None,
             cut_y: 0,
             layer_synced: 0,
@@ -532,16 +546,24 @@ impl MapView {
     /// and Auto biome, the terrains for Paint terrain and the Gradient
     /// brush.
     /// Whether the objects of the layers (trees, bushes, rocks) are drawn:
-    /// with the Decor tools and in True Colour; not in the views that colour
-    /// the land by what it is (Slope, Biome, Relief) nor with the tools
-    /// that shape or paint it, where they hide what is worked on; always
-    /// when the map bar's Objects button is on.
+    /// never in the views that read the shape of the ground (Height, Slope,
+    /// Relief: see [`MapMode::is_analysis`]); with the Decor tools and in
+    /// True Colour; not in the Biome view nor with the tools that shape or
+    /// paint the land, where they hide what is worked on; elsewhere shown.
+    /// The map bar's Objects button, once clicked, shows or hides them
+    /// whatever the tool and the view.
     pub fn objects_shown(&self, tool: Tool) -> bool {
+        if self.mode.is_analysis() {
+            return false;
+        }
+        if let Some(on) = self.objects {
+            return on;
+        }
         let in_group = |name: &str| Tool::GROUPS.iter().any(|g| g.0 == name && g.2.contains(&tool));
-        if self.objects || in_group("Decor") || self.mode == MapMode::TrueColour {
+        if in_group("Decor") || self.mode == MapMode::TrueColour {
             return true;
         }
-        !(matches!(self.mode, MapMode::Slope | MapMode::Biome | MapMode::Relief) || in_group(tools::SCULPT_GROUP) || in_group("Paint"))
+        !(self.mode == MapMode::Biome || in_group(tools::SCULPT_GROUP) || in_group("Paint"))
     }
 
     fn view_for(tool: Tool) -> Option<MapMode> {
@@ -597,8 +619,25 @@ impl MapView {
         {
             self.smooth = !steps;
         }
-        ui.toggle_value(&mut self.objects, theme::glyph(Icon::TreePine).to_string())
-            .on_hover_text(tr!("Objects: the trees, bushes and rocks of the layers, always shown. Off, they show with the Decor tools and in True Colour, and hide in the Slope, Biome and Relief views and with the Sculpt and Paint tools"));
+        // The objects as they are drawn now; a click shows or hides them
+        // whatever the tool, until the right-click's Automatic.
+        let mut objects = self.objects_shown(tools.tool);
+        let r = ui
+            .add_enabled(!self.mode.is_analysis(), egui::Button::selectable(objects, theme::glyph(Icon::TreePine).to_string()))
+            .on_hover_text(tr!("Objects: the trees, bushes and rocks of the layers, shown or hidden whatever the tool. Right-click ▸ Automatic: shown with the Decor tools and in True Colour, hidden in the Biome view and with the Sculpt and Paint tools. Never in the Height, Slope and Relief views"))
+            .on_disabled_hover_text(tr!("Objects: never drawn in the Height, Slope and Relief views, which read the shape of the ground"));
+        if r.clicked() {
+            objects = !objects;
+            self.objects = Some(objects);
+        }
+        r.context_menu(|ui| {
+            let mut auto = self.objects.is_none();
+            if crate::widgets::checkbox(ui, &mut auto, tr!("Automatic")).on_hover_text(tr!("Shown with the Decor tools and in True Colour, hidden in the Biome view and with the Sculpt and Paint tools")).changed() {
+                self.objects = if auto { None } else { Some(objects) };
+            }
+        });
+        ui.toggle_value(&mut self.show_water, theme::glyph(Icon::Waves).to_string())
+            .on_hover_text(tr!("Show water: off, the ground under the water and lava shows, to paint it. Only the view changes, never the map"));
         ui.toggle_value(&mut self.grid, theme::glyph(Icon::Grid3x3).to_string())
             .on_hover_text(tr!("Grid of chunks, tiles and region files (r.x.z.mca, 512 blocks)"));
         ui.toggle_value(&mut tools.show_annotations, theme::glyph(Icon::PenLine).to_string())
@@ -1364,6 +1403,18 @@ impl MapView {
         self.goal.is_none() && self.fit_view.is_some_and(|(c, z, size)| c == self.center && z == self.zoom && (canvas.x > size.x * 1.5 || canvas.y > size.y * 1.5))
     }
 
+    /// Where the view looks: its centre, zoom and framing, to open
+    /// another map where this one is (a workspace's map shows the part of
+    /// the map the last one did).
+    pub fn framing(&self) -> Framing {
+        Framing { center: self.center, zoom: self.zoom, fitted: self.fitted, fit_view: self.fit_view }
+    }
+
+    /// A view looking where `framing` says.
+    pub fn with_framing(framing: Framing) -> Self {
+        Self { center: framing.center, zoom: framing.zoom, fitted: framing.fitted, fit_view: framing.fit_view, ..Self::default() }
+    }
+
     /// Glide to the whole map.
     pub fn fit_smoothly(&mut self, doc: &Document) {
         let (center, zoom) = (self.center, self.zoom);
@@ -1501,7 +1552,7 @@ impl MapView {
         references.pan = tools.tool == Tool::Pan;
         let mut placed = false;
         // The handles of the graph area the Terrain Generator works on.
-        let on_area = self.stroke.is_none() && !self.view3d_grab && tools.filter_pick.is_none() && tools.region_pick.is_none() && {
+        let on_area = self.stroke.is_none() && !self.view3d_grab && tools.filter_pick.is_none() && tools.region_pick.is_none() && tools.chunk_pick.is_none() && tools.tile_pick.is_none() && {
             let mut areas = std::mem::take(&mut self.areas);
             let on = areas.interact(doc, pointer.filter(|_| response.hovered() || down[0]), pressed[0] && response.is_pointer_button_down_on(), down[0], &|x, z| self.to_screen(canvas, x, z), &|p| self.to_world(canvas, p));
             self.areas = areas;
@@ -1511,6 +1562,8 @@ impl MapView {
             && !self.view3d_grab
             && tools.filter_pick.is_none()
             && tools.region_pick.is_none()
+            && tools.chunk_pick.is_none()
+            && tools.tile_pick.is_none()
             && references.interact(
                 ui,
                 &mut doc.world.meta.references,
@@ -1664,6 +1717,17 @@ impl MapView {
                 if !secondary {
                     pick.press(bx, bz);
                 }
+            } else if let Some(pick) = &mut tools.chunk_pick {
+                // Restore a zone's chunks: a click picks them anew, Shift
+                // adds, Cmd takes out.
+                if !secondary {
+                    pick.press(bx, bz, true, modifiers.shift, modifiers.command);
+                }
+            } else if let Some(pick) = &mut tools.tile_pick {
+                // A review's tiles: as Restore a zone's chunks.
+                if !secondary {
+                    pick.press(bx, bz, true, modifiers.shift, modifiers.command);
+                }
             } else if tools.filter_pick.is_some() {
                 // The filters' eyedropper: what is here is offered to pick
                 // from, the tool does nothing.
@@ -1774,6 +1838,12 @@ impl MapView {
                 if !secondary {
                     self.spawn_drag = Some((bx, bz));
                 }
+            } else if crate::settlements_ui::is_settle(tools.tool) {
+                // Villages, buildings, walls: drawn, placed, picked.
+                if let Some(p) = pointer {
+                    let screen = |a: f64, b: f64| self.to_screen(canvas, a, b);
+                    *feedback = crate::settlements_ui::press(doc, tools, (x, z), p, &screen, modifiers.shift || modifiers.command, secondary).or(feedback.take());
+                }
             } else if tools.tool.is_select() {
                 let op = crate::select::combine_of(modifiers, secondary, tools.select_mode);
                 self.select.begin(tools.tool, (x, z), op, secondary, &tools.brush);
@@ -1861,6 +1931,21 @@ impl MapView {
                 *feedback = crate::building_tool::release(doc, tools).or(feedback.take());
             }
         }
+        // A gesture of the Village, Building or Selection tool follows the
+        // pointer; let go, it draws, moves, turns or spreads.
+        if crate::settlements_ui::dragging(tools) {
+            if down[0] && crate::settlements_ui::is_settle(tools.tool) {
+                if let Some(at) = world_pointer {
+                    crate::settlements_ui::drag(tools, at);
+                }
+                ui.ctx().request_repaint();
+            } else {
+                *feedback = crate::settlements_ui::release(doc, tools).or(feedback.take());
+            }
+        }
+        if response.hovered() && crate::settlements_ui::is_settle(tools.tool) {
+            *feedback = crate::settlements_ui::keys(ui.ctx(), doc, tools, world_pointer).or(feedback.take());
+        }
         // A drag of the Structures tool follows the pointer; let go, it
         // places, moves or resizes.
         if tools.structure.rt.gesture().is_some() {
@@ -1927,6 +2012,21 @@ impl MapView {
             let _ = tools::end_stroke(doc, stroke);
             doc.undo();
             *feedback = Some(tr!("Stroke cancelled").into());
+        }
+        // Restore a zone's chunks: a drag goes on as its press began.
+        if let Some(pick) = &mut tools.chunk_pick {
+            match world_pointer {
+                Some((x, z)) if down[0] && pick.drag.is_some() => pick.press(x.floor() as i32, z.floor() as i32, false, false, false),
+                _ if !down[0] => pick.drag = None,
+                _ => {}
+            }
+        }
+        if let Some(pick) = &mut tools.tile_pick {
+            match world_pointer {
+                Some((x, z)) if down[0] && pick.drag.is_some() => pick.press(x.floor() as i32, z.floor() as i32, false, false, false),
+                _ if !down[0] => pick.drag = None,
+                _ => {}
+            }
         }
         // Test Export's regions: a drag goes on taking or leaving them.
         if let Some(pick) = &mut tools.region_pick {
@@ -2097,7 +2197,7 @@ impl MapView {
                     self.select.update(at, self.zoom, &tools.brush);
                 }
                 ui.ctx().request_repaint();
-            } else if let Some(note) = self.select.finish(doc, tools.select_feather) {
+            } else if let Some(note) = self.select.finish(doc, tools.select_feather, &tools.filter) {
                 *feedback = Some(note);
             }
         }
@@ -2151,6 +2251,8 @@ impl MapView {
             palette: if self.mode == MapMode::TrueColour { crate::true_color::key(&doc.world.registry) } else { 0 },
             cut: self.cut,
             objects: self.objects_shown(tools.tool),
+            layered: doc.world.meta.smooth.on,
+            water: self.show_water,
         };
         let ppp = ui.ctx().pixels_per_point();
         let blocks_per_px = 1.0 / (self.zoom * ppp);
@@ -2250,7 +2352,9 @@ impl MapView {
 
             if let Some((tex, r)) = &overlay {
                 let rect = Rect::from_min_max(self.to_screen(canvas, r[0] as f64, r[1] as f64), self.to_screen(canvas, r[2] as f64, r[3] as f64));
-                painter.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                // Faint while chunks are picked to restore, under them.
+                let tint = if tools.chunk_pick.is_some() || tools.tile_pick.as_ref().is_some_and(|p| !p.tiles.is_empty()) { Color32::WHITE.gamma_multiply(0.4) } else { Color32::WHITE };
+                painter.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
             }
             // The terrain generator's Live preview, over the map as it is.
             for (tex, r, uv) in &self.live {
@@ -2280,7 +2384,35 @@ impl MapView {
                 }
             }
         }
-        if self.grid || tools.region_pick.is_some() {
+        // The chunks picked to restore from a version, or a review's tiles.
+        let picked_cells = tools.chunk_pick.as_ref().map(|p| (&p.chunks, 16.0, p.preview)).or(tools.tile_pick.as_ref().map(|p| (&p.tiles, massif_core::TILE_SIZE as f64, false)));
+        if let Some((cells, size, preview)) = picked_cells {
+            // In the ink of the text, over the comparison's accent.
+            let stroke = Line::new(2.0, pal.text);
+            let fill = pal.text.gamma_multiply(if preview { 0.06 } else { 0.22 });
+            let picked = |c: (i32, i32)| cells.contains(&c);
+            for &(cx, cz) in cells {
+                let r = Rect::from_min_max(self.to_screen(canvas, cx as f64 * size, cz as f64 * size), self.to_screen(canvas, (cx + 1) as f64 * size, (cz + 1) as f64 * size));
+                if !r.intersects(canvas) {
+                    continue;
+                }
+                painter.rect_filled(r, 0, fill);
+                // The outline of the zone only, not of each chunk.
+                if !picked((cx - 1, cz)) {
+                    painter.vline(r.min.x, r.y_range(), stroke);
+                }
+                if !picked((cx + 1, cz)) {
+                    painter.vline(r.max.x, r.y_range(), stroke);
+                }
+                if !picked((cx, cz - 1)) {
+                    painter.hline(r.x_range(), r.min.y, stroke);
+                }
+                if !picked((cx, cz + 1)) {
+                    painter.hline(r.x_range(), r.max.y, stroke);
+                }
+            }
+        }
+        if self.grid || tools.region_pick.is_some() || tools.chunk_pick.is_some() || tools.tile_pick.is_some() {
             self.draw_grid(&painter, canvas, pal);
         }
 
@@ -2297,6 +2429,7 @@ impl MapView {
             let mut areas = std::mem::take(&mut self.areas);
             areas.draw(ui, &painter, doc, self.zoom, &|x, z| self.to_screen(canvas, x, z));
             self.areas = areas;
+            crate::graph_areas::draw_terrain_scale(&painter, doc, &|x, z| self.to_screen(canvas, x, z));
         }
         // The measure, over the map.
         crate::measure::draw_map(ui, &painter, &|x, z| self.to_screen(canvas, x, z), doc, tools);
@@ -2438,6 +2571,11 @@ impl MapView {
         } else {
             self.river_bar = None;
         }
+        if crate::settlements_ui::is_settle(tools.tool) || !doc.dimension().settlements.is_empty() {
+            let screen = |a: f64, b: f64| self.to_screen(canvas, a, b);
+            let hover = pointer.filter(|_| response.hovered()).map(|p| self.to_world(canvas, p));
+            crate::settlements_ui::draw(ui, &painter, &screen, hover, doc, tools);
+        }
         if tools.tool == Tool::Building {
             let screen = |q: (f32, f32)| self.to_screen(canvas, q.0 as f64, q.1 as f64);
             let hover = pointer.filter(|_| response.hovered()).map(|p| self.to_world(canvas, p)).map(|(x, z)| (x.floor() as i32, z.floor() as i32));
@@ -2456,7 +2594,7 @@ impl MapView {
         if let Some(p) = pointer.filter(|p| canvas.contains(*p))
             && (response.hovered() || self.stroke.is_some())
         {
-            if tools.region_pick.is_some() && !panning {
+            if (tools.region_pick.is_some() || tools.chunk_pick.is_some() || tools.tile_pick.is_some()) && !panning {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             } else if tools.filter_pick.is_some() && !panning {
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);

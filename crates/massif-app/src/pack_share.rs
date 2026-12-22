@@ -638,7 +638,7 @@ fn picture(painter: &egui::Painter, rect: Rect, pack: &Pack, kind: ItemKind, i: 
         }
         ItemKind::Cover => {
             let c = &pack.content.covers[i];
-            crate::packs::swatch(painter, rect, c.color, if c.underwater { Icon::Waves } else { Icon::Sprout });
+            crate::packs::swatch(painter, rect, c.color, if c.underwater || c.on_water { Icon::Waves } else { Icon::Sprout });
         }
         ItemKind::Layer => {
             let l = &pack.content.object_layers[i];

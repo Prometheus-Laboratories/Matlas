@@ -451,9 +451,11 @@ impl<'l> Compiler<'l> {
                 if !(16.0..=1_048_576.0).contains(&n) {
                     return err(value.span(), "the terrain's size is in blocks a side, from 16");
                 }
-                self.terrain.size = Some(n as u32);
+                self.terrain.size = n as u32;
             }
+            "at_scale" => self.terrain.at_scale = matches!(v, Val::Bool(true)),
             "sea_level" => self.terrain.sea_level = Some(number(&v)? as f32),
+            "sea" => self.terrain.sea = !matches!(v, Val::Bool(false)),
             "title" | "name" => self.title = Some(text(&v)?),
             _ => {
                 let _ = span;

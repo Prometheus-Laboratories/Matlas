@@ -33,6 +33,12 @@ pub const LAYER_BYTES: usize = SIDE * SIDE * 4;
 /// One layer of the texture array.
 pub type Layer = [u8; LAYER_BYTES];
 
+/// The side of a fine layer: a mod's or a pack's texture larger than the
+/// game's, kept that sharp on the faces of models (Conquest Reforged's
+/// needles and leaves are 32 and 64 pixels, a haze at 16).
+pub const FINE: usize = 64;
+pub const FINE_BYTES: usize = FINE * FINE * 4;
+
 /// Air: nothing to draw.
 pub const AIR: u16 = 0;
 
@@ -81,17 +87,27 @@ impl Class {
 /// * 7: the box around its faces, in pixels: x0, y0, z0, x1, y1, z1, 5
 ///   bits each from the lowest
 /// * 8, 9: its roughness and how metallic it is, 0 to 1, as float bits
-/// * 10: a grass block under blades of grass (1); 11: unused
+/// * 10: a grass block under blades of grass (1)
+/// * 11: the neighbours whose models reach into this block, one bit each
+///   (see [`reach_bit`]): their faces are looked at here too
 pub type GpuMaterial = [u32; 12];
 
 /// A face of a shaped block as the shader reads it: sixteen words, the
 /// floats as their bits.
 ///
 /// * 0..3: its corner (the block's space, 0 to 1), its texture layer |
-///   the texture's turn << 16 | tinted << 18 | its texture has holes << 19
-/// * 4..6: the edge toward u1; 8..10: the edge toward v1
-/// * 12..15: the part of the texture it shows (u0, v0, u1, v1), 0 to 1
+///   tinted << 18 | its texture has holes << 19 | a triangle << 20 | its
+///   layer is a fine one (see [`FINE`]) << 21
+/// * 4..6: its first edge, 7: the texture's s at the corner
+/// * 8..10: its second edge, 11: the texture's t at the corner
+/// * 12..15: how far s and t go along the first edge, then the second
 pub type GpuQuad = [u32; 16];
+
+/// The bit of the neighbour `d` away (each of x, y, z from −1 to 1) in a
+/// mask of the 27 blocks around one.
+pub fn reach_bit(d: [i32; 3]) -> u32 {
+    1 << ((d[0] + 1) + 3 * (d[1] + 1) + 9 * (d[2] + 1))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Material {
@@ -116,16 +132,20 @@ struct Material {
     metal: f32,
     /// A grass block under blades of grass (see [`Materials::grow_blades`]).
     under: bool,
+    /// The blocks around a shaped block its model reaches into (see
+    /// [`reach_bit`]), and those around one whose models reach into it.
+    reach: u32,
+    ghosts: u32,
 }
 
 impl Material {
     fn gpu(&self) -> GpuMaterial {
         let flags = self.class as u32 | (self.axis as u32) << 3 | ((self.light > 0) as u32) << 5;
         let rgb = |c: [u8; 3]| c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16;
-        [self.top as u32 | (self.side as u32) << 16, self.bottom as u32 | flags << 16, rgb(self.top_tint), rgb(self.side_tint), rgb(self.glow) | (self.light as u32) << 24, self.first_quad, self.quads as u32, self.bounds, self.roughness.to_bits(), self.metal.to_bits(), self.under as u32, 0]
+        [self.top as u32 | (self.side as u32) << 16, self.bottom as u32 | flags << 16, rgb(self.top_tint), rgb(self.side_tint), rgb(self.glow) | (self.light as u32) << 24, self.first_quad, self.quads as u32, self.bounds, self.roughness.to_bits(), self.metal.to_bits(), self.under as u32, self.ghosts]
     }
 
-    const AIR: Material = Material { top: 0, side: 0, bottom: 0, class: Class::Air, axis: 0, light: 0, glow: [0; 3], top_tint: [255; 3], side_tint: [255; 3], first_quad: 0, quads: 0, bounds: 0, roughness: 0.9, metal: 0.0, under: false };
+    const AIR: Material = Material { top: 0, side: 0, bottom: 0, class: Class::Air, axis: 0, light: 0, glow: [0; 3], top_tint: [255; 3], side_tint: [255; 3], first_quad: 0, quads: 0, bounds: 0, roughness: 0.9, metal: 0.0, under: false, reach: 0, ghosts: 0 };
 
     /// A light without a block to draw yet (a torch, a lantern: their
     /// models come with milestone 3).
@@ -146,6 +166,11 @@ struct Inner {
     speculars: Vec<Layer>,
     pbr: bool,
     layer_of: HashMap<String, u16>,
+    /// The fine layers (see [`FINE`]), by texture, and the game-sized
+    /// layer of each (for the Diorama).
+    fine: Vec<Vec<u8>>,
+    fine_of: HashMap<String, u16>,
+    fine_small: Vec<u16>,
     /// Changes whenever a material or a layer is added.
     revision: u64,
 }
@@ -194,7 +219,7 @@ impl Materials {
 
     /// Materials whose models and packs come from `library`.
     pub fn with_library(cat: Option<Arc<Catalogue>>, library: Option<crate::models::Library>, most_layers: usize) -> Self {
-        let inner = Inner { by_state: HashMap::new(), list: vec![Material::AIR], quads: Vec::new(), layers: vec![[255; LAYER_BYTES]], normals: vec![FLAT], speculars: vec![[0; LAYER_BYTES]], pbr: false, layer_of: HashMap::new(), revision: 1 };
+        let inner = Inner { by_state: HashMap::new(), list: vec![Material::AIR], quads: Vec::new(), layers: vec![[255; LAYER_BYTES]], normals: vec![FLAT], speculars: vec![[0; LAYER_BYTES]], pbr: false, layer_of: HashMap::new(), fine: Vec::new(), fine_of: HashMap::new(), fine_small: Vec::new(), revision: 1 };
         Self { blades: RwLock::new(Blades::default()), cat, library, inner: Mutex::new(inner), classes: RwLock::new(vec![Class::Air]), lights: RwLock::new(vec![0]), most_layers: most_layers.clamp(1, u16::MAX as usize) }
     }
 
@@ -364,6 +389,35 @@ impl Materials {
         self.lights.read().unwrap().clone()
     }
 
+    /// The blocks around each material's block its model reaches into
+    /// (see [`reach_bit`]), by number; 0 for most.
+    pub fn reaches(&self) -> Vec<u32> {
+        self.inner.lock().unwrap().list.iter().map(|m| m.reach).collect()
+    }
+
+    /// The material `base` (air or a shaped block) with the faces of the
+    /// neighbours in `ghosts` (see [`reach_bit`]) reaching into its block;
+    /// `base` itself when it can show none (a whole block hides them).
+    pub fn with_ghosts(&self, base: u16, ghosts: u32) -> u16 {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(&m) = inner.list.get(base as usize) else { return base };
+        if !matches!(m.class, Class::Air | Class::Shaped) || m.ghosts & ghosts == ghosts {
+            return base;
+        }
+        let material = Material { class: Class::Shaped, ghosts: m.ghosts | ghosts, ..m };
+        if let Some(k) = inner.list.iter().position(|x| *x == material) {
+            return k as u16;
+        }
+        if inner.list.len() >= u16::MAX as usize {
+            return base;
+        }
+        inner.list.push(material);
+        inner.revision += 1;
+        self.classes.write().unwrap().push(material.class);
+        self.lights.write().unwrap().push(material.light);
+        (inner.list.len() - 1) as u16
+    }
+
     /// Changes whenever a material or a texture is added.
     pub fn revision(&self) -> u64 {
         self.inner.lock().unwrap().revision
@@ -396,13 +450,13 @@ impl Materials {
     pub fn top_view(&self, id: u16) -> TopView {
         let inner = self.inner.lock().unwrap();
         let Some(m) = inner.list.get(id as usize).copied() else { return TopView::AIR };
-        top_view(&m, &inner.quads, &inner.layers)
+        top_view(&m, &inner.quads, &inner.layers, &inner.fine_small)
     }
 
     /// How every material so far looks from above, by number.
     pub fn top_views(&self) -> Vec<TopView> {
         let inner = self.inner.lock().unwrap();
-        inner.list.iter().map(|m| top_view(m, &inner.quads, &inner.layers)).collect()
+        inner.list.iter().map(|m| top_view(m, &inner.quads, &inner.layers, &inner.fine_small)).collect()
     }
 
     fn resolve(&self, inner: &mut Inner, name: &str, properties: &[(&str, &str)]) -> Material {
@@ -515,50 +569,72 @@ impl Materials {
         let first = inner.quads.len() as u32;
         let count = quads.len().min(u16::MAX as usize);
         for q in quads.iter().take(count) {
-            let layer = self.layer(inner, &q.texture) as u32;
+            // A texture larger than the game's in a fine layer, if there is
+            // room.
+            let fine = self.fine_layer(inner, &q.texture);
+            let layer = fine.unwrap_or_else(|| self.layer(inner, &q.texture)) as u32;
             // Only a texture with holes needs looking at where a ray meets it.
-            let holes = inner.layers.get(layer as usize).is_some_and(|l| l.chunks(4).any(|p| p[3] < 128));
+            let holes = match fine {
+                Some(k) => inner.fine[k as usize].chunks(4).any(|p| p[3] < 128),
+                None => inner.layers.get(layer as usize).is_some_and(|l| l.chunks(4).any(|p| p[3] < 128)),
+            };
             let f = |x: f32| x.to_bits();
+            let [s0, s1, s2] = q.st;
             inner.quads.push([
                 f(q.origin[0]),
                 f(q.origin[1]),
                 f(q.origin[2]),
-                layer | (q.rotation as u32 & 3) << 16 | (q.tinted as u32) << 18 | (holes as u32) << 19,
+                layer | (q.tinted as u32) << 18 | (holes as u32) << 19 | (q.triangle as u32) << 20 | (fine.is_some() as u32) << 21,
                 f(q.u[0]),
                 f(q.u[1]),
                 f(q.u[2]),
-                0,
+                f(s0[0]),
                 f(q.v[0]),
                 f(q.v[1]),
                 f(q.v[2]),
-                0,
-                f(q.uv[0] / 16.0),
-                f(q.uv[1] / 16.0),
-                f(q.uv[2] / 16.0),
-                f(q.uv[3] / 16.0),
+                f(s0[1]),
+                f(s1[0] - s0[0]),
+                f(s1[1] - s0[1]),
+                f(s2[0] - s0[0]),
+                f(s2[1] - s0[1]),
             ]);
         }
         inner.revision += 1;
-        // The box around the faces, in whole pixels, within the block.
+        // The box around the faces, in whole pixels, within the block; the
+        // blocks around it they reach into.
         let (mut lo, mut hi) = ([16.0f32; 3], [0.0f32; 3]);
+        let (mut out_lo, mut out_hi) = ([0.0f32; 3], [1.0f32; 3]);
         for q in quads.iter().take(count) {
-            for (a, b) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            for c in q.corners() {
                 for k in 0..3 {
-                    let c = (q.origin[k] + q.u[k] * a + q.v[k] * b) * 16.0;
-                    lo[k] = lo[k].min(c);
-                    hi[k] = hi[k].max(c);
+                    lo[k] = lo[k].min(c[k] * 16.0);
+                    hi[k] = hi[k].max(c[k] * 16.0);
+                    out_lo[k] = out_lo[k].min(c[k]);
+                    out_hi[k] = out_hi[k].max(c[k]);
                 }
             }
         }
         let px = |c: f32, up: bool| (if up { c.ceil() } else { c.floor() }).clamp(0.0, 16.0) as u32;
         let bounds = px(lo[0], false) | px(lo[1], false) << 5 | px(lo[2], false) << 10 | px(hi[0], true) << 15 | px(hi[1], true) << 20 | px(hi[2], true) << 25;
+        // (Past a hair beyond the block; at most the blocks beside it.)
+        let span = |k: usize| (if out_lo[k] < -1e-3 { -1 } else { 0 })..=(if out_hi[k] > 1.0 + 1e-3 { 1 } else { 0 });
+        let mut reach = 0;
+        for dx in span(0) {
+            for dy in span(1) {
+                for dz in span(2) {
+                    if (dx, dy, dz) != (0, 0, 0) {
+                        reach |= reach_bit([dx, dy, dz]);
+                    }
+                }
+            }
+        }
         // The biome's tint of its tinted faces: the block's own.
         let tint = if block.top_tint != Tint::None { block.top_tint } else if block.side_tint != Tint::None { block.side_tint } else { Tint::Grass };
         let short = name.rsplit(':').next().unwrap_or(name);
         let glow = if light == 0 { [0; 3] } else { glow_color(short) };
         let full = if name.contains(':') { name.to_owned() } else { format!("minecraft:{name}") };
         let tinted = self.cat.as_ref().map_or(tint.color(), |c| c.tint_rgb(&full, tint, None, 64));
-        Some(Material { class: Class::Shaped, light, glow, top_tint: tinted, side_tint: tinted, first_quad: first, quads: count as u16, bounds, ..Material::AIR })
+        Some(Material { class: Class::Shaped, light, glow, top_tint: tinted, side_tint: tinted, first_quad: first, quads: count as u16, bounds, reach, ..Material::AIR })
     }
 
     fn fluid(&self, inner: &mut Inner, class: Class, key: &str, tint: [u8; 3]) -> Material {
@@ -566,6 +642,42 @@ impl Materials {
         let color = if layer == 0 { if class == Class::Water { [0x3f, 0x76, 0xe4] } else { [0xcf, 0x5b, 0x14] } } else { tint };
         let (light, glow) = if class == Class::Lava { (15, [255, 130, 40]) } else { (0, [0; 3]) };
         Material { top: layer, side: layer, bottom: layer, class, axis: 0, light, glow, top_tint: color, side_tint: color, ..Material::AIR }
+    }
+
+    /// The texture `key`: the catalogue's, or one it does not hold.
+    fn texture(&self, key: &str) -> Option<Texture> {
+        match self.cat.as_ref().and_then(|c| c.texture(key)) {
+            Some(t) => Some((**t).clone()),
+            None => self.library.as_ref().and_then(|l| l.texture(key)),
+        }
+    }
+
+    /// The fine layer of a texture larger than the game's, read once; none
+    /// for one of the game's size, one with a pack's LabPBR maps (made for
+    /// the game's layers), or past the room there is.
+    fn fine_layer(&self, inner: &mut Inner, key: &str) -> Option<u16> {
+        if let Some(&k) = inner.fine_of.get(key) {
+            return (k != u16::MAX).then_some(k);
+        }
+        let maps = self.library.as_ref().is_some_and(|l| l.has_texture(&format!("{key}_n")) || l.has_texture(&format!("{key}_s")));
+        let k = match self.texture(key) {
+            Some(tex) if tex.width as usize > SIDE && !maps && inner.fine.len() < self.most_layers.min(MOST_FINE) => {
+                let small = self.layer(inner, key);
+                inner.fine.push(make_fine(&tex));
+                inner.fine_small.push(small);
+                inner.revision += 1;
+                (inner.fine.len() - 1) as u16
+            }
+            _ => u16::MAX,
+        };
+        inner.fine_of.insert(key.to_owned(), k);
+        (k != u16::MAX).then_some(k)
+    }
+
+    /// The fine layers from the `from`th on (see [`FINE`]).
+    pub fn fine_layers(&self, from: usize) -> (usize, Vec<Vec<u8>>) {
+        let inner = self.inner.lock().unwrap();
+        (inner.fine.len(), inner.fine.iter().skip(from).cloned().collect())
     }
 
     /// The layer of a texture, read once.
@@ -711,6 +823,41 @@ pub fn make_layer(tex: &Texture) -> Layer {
                 }
             }
             let o = &mut out[(y * SIDE + x) * 4..][..4];
+            for k in 0..3 {
+                o[k] = sum[k].checked_div(alpha).unwrap_or(0) as u8;
+            }
+            o[3] = (alpha / n.max(1)) as u8;
+        }
+    }
+    out
+}
+
+/// The most fine layers (see [`FINE`]): 16 MB with their smaller levels.
+const MOST_FINE: usize = 768;
+
+/// A texture as a fine layer (see [`FINE`]): averaged down from a larger
+/// one by coverage (holes stay holes), or its pixels repeated up from a
+/// smaller one.
+pub fn make_fine(tex: &Texture) -> Vec<u8> {
+    let mut out = vec![0u8; FINE_BYTES];
+    let w = tex.width.max(1) as usize;
+    let h = (tex.height as usize).min(w).max(1);
+    for y in 0..FINE {
+        for x in 0..FINE {
+            let (x0, x1) = (x * w / FINE, ((x + 1) * w / FINE).max(x * w / FINE + 1));
+            let (y0, y1) = (y * h / FINE, ((y + 1) * h / FINE).max(y * h / FINE + 1));
+            let (mut sum, mut alpha, mut n) = ([0u32; 3], 0u32, 0u32);
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let p = &tex.rgba[(sy * w + sx) * 4..][..4];
+                    for k in 0..3 {
+                        sum[k] += p[k] as u32 * p[3] as u32;
+                    }
+                    alpha += p[3] as u32;
+                    n += 1;
+                }
+            }
+            let o = &mut out[(y * FINE + x) * 4..][..4];
             for k in 0..3 {
                 o[k] = sum[k].checked_div(alpha).unwrap_or(0) as u8;
             }
@@ -980,7 +1127,8 @@ impl TopView {
     pub const AIR: TopView = TopView { kind: TopKind::Air, layer: 0, tint: [255; 3], uv: [0.0, 0.0, 1.0, 1.0], area: [0.0, 0.0, 1.0, 1.0], mean: [0; 4], light: 0 };
 }
 
-fn top_view(m: &Material, quads: &[GpuQuad], layers: &[Layer]) -> TopView {
+/// `fine_small`: the game-sized layer of each fine layer.
+fn top_view(m: &Material, quads: &[GpuQuad], layers: &[Layer], fine_small: &[u16]) -> TopView {
     let mean = |layer: u16, tint: [u8; 3], uv: [f32; 4], cover: f32| -> [u8; 4] {
         let Some(px) = layers.get(layer as usize).filter(|_| layer != 0) else {
             return [tint[0], tint[1], tint[2], (cover * 255.0) as u8];
@@ -1041,11 +1189,13 @@ fn top_view(m: &Material, quads: &[GpuQuad], layers: &[Layer]) -> TopView {
     }
     up.sort_by(|a, b| f(b[1]).total_cmp(&f(a[1])));
     let tint_of = |q: &GpuQuad| if q[3] >> 18 & 1 == 1 { m.top_tint } else { [255; 3] };
-    let uv_of = |q: &GpuQuad| [f(q[12]), f(q[13]), f(q[14]), f(q[15])];
+    // From the corner's texture to the far corner's.
+    let uv_of = |q: &GpuQuad| [f(q[7]), f(q[11]), f(q[7]) + f(q[12]) + f(q[14]), f(q[11]) + f(q[13]) + f(q[15])];
     let Some(&first) = up.first().or(faces.first()) else {
         return TopView::AIR;
     };
     let layer = (first[3] & 0xffff) as u16;
+    let layer = if first[3] >> 21 & 1 == 1 { fine_small.get(layer as usize).copied().unwrap_or(0) } else { layer };
     // How much of the square the faces looking up cover, on a 16 × 16 grid.
     let mut covered = [false; 256];
     for q in &up {

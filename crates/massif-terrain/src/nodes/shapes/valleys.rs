@@ -145,7 +145,60 @@ pub(crate) fn seeded_course(seed: u32) -> Vec<Point> {
         .collect()
 }
 
+/// Version 3: where a side canyon of a network meets the main one, each
+/// cuts as deep as it does there, the deeper winning, where version 2 took
+/// all of one or the other and left a step through the wall along the
+/// line where they met.
+pub static CANYON_3: NodeSpec = NodeSpec { version: 3, kernel: Kernel::Point { cpu: canyon3_cpu, gpu: None }, ..CANYON_2 };
+
+/// Version 4: the plateau it cuts is no longer flat: low swells and
+/// lumps over the tops (Top relief, a tenth of Depth by default), fading
+/// down the walls, the canyons' floors kept flat.
+pub static CANYON_4: NodeSpec = NodeSpec {
+    version: 4,
+    help: "Draw the Path on the viewer for one canyon (each point can make it deeper or wider there). Left empty, Layout makes a network of canyons, Scale apart, winding across the terrain with side canyons (Branches), or one canyon whose course the seed sets. Width is the canyon's width at the rim, Floor the share of it that is flat bottom, Steps how many ledges the rock beds make in its walls, Top relief how much the tops between the canyons roll. Feed it a plateau (a Mesas node, a Constant) through Height.",
+    params: &[
+        ParamSpec::curve("path", "Path", PATH_FIELDS, false, "The canyon's course, drawn on the viewer; when not drawn, as Layout says."),
+        ParamSpec::choice("layout", "Layout", LAYOUTS, "network", "With no Path drawn: a network of canyons, or one whose course the seed sets."),
+        ParamSpec::float("depth", "Depth", Unit::Blocks, 55.0, 0.0, 2048.0, "How deep the canyon is, in blocks.").soft(0.0, 200.0).drivable(),
+        ParamSpec::float("width", "Width", Unit::Blocks, 260.0, 4.0, 16000.0, "How wide the canyon is at its rim, in blocks.").soft(10.0, 2000.0),
+        ParamSpec::float("floor", "Floor", Unit::Ratio, 0.22, 0.0, 0.95, "The share of the width that is flat floor.").section(Section::Shape),
+        ParamSpec::int("steps", "Steps", 3, 0, 16, "How many ledges the walls make.").section(Section::Shape),
+        ParamSpec::float("relief", "Top relief", Unit::Ratio, 0.1, 0.0, 1.0, "How much the tops between the canyons roll, in low swells and lumps, as a share of Depth: 0 leaves them as Height gives them.").section(Section::Shape),
+        ParamSpec::float("meander", "Meander", Unit::Ratio, 0.4, 0.0, 1.0, "How much the canyon winds.").section(Section::Shape),
+        ParamSpec::float("scale", "Scale", Unit::Blocks, 1600.0, 64.0, 32000.0, "How far apart the canyons of a network are, in blocks.").soft(200.0, 8000.0).section(Section::Shape),
+        ParamSpec::float("branches", "Branches", Unit::Ratio, 0.4, 0.0, 1.0, "How many side canyons a network has.").section(Section::Shape),
+        ParamSpec::float("tilt", "Tilt", Unit::Blocks, 0.0, -2048.0, 2048.0, "How much higher the ground stands at the end of the canyon's course than at its start, in blocks: negative for a river running towards the end. With no course, nothing.").soft(-200.0, 200.0).section(Section::Shape),
+        BASE,
+        ParamSpec::seed(),
+    ],
+    kernel: Kernel::Point { cpu: canyon4_cpu, gpu: None },
+    ..CANYON_3
+};
+
+fn canyon4_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    canyon_of(ctx, inputs, out, true);
+    let p = ctx.params;
+    let relief = p.f("relief");
+    if relief <= 0.0 {
+        return;
+    }
+    let rolls = Fbm::down_to(p.num("width") * 3.0, finest(ctx).max(6.0), 0.5, ctx.seed ^ 0x6c);
+    for (k, x, z) in samples(ctx) {
+        // Over the tops, fading down the walls to none on the floors.
+        out[0][k] += relief * ctx.num_at("depth", k) * rolls.at(x, z) * (1.0 - out[1][k]);
+    }
+}
+
+fn canyon3_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    canyon_of(ctx, inputs, out, true)
+}
+
 fn canyon_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    canyon_of(ctx, inputs, out, false)
+}
+
+fn canyon_of(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>], joined: bool) {
     let p = ctx.params;
     let seed = ctx.seed;
     let base = p.f("base");
@@ -192,18 +245,31 @@ fn canyon_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
             // shallower.
             let main = (network.zero_distance(wx, wz) as f64 / (width * 0.5)) as f32;
             let branch = if branches > 0.0 { (side.zero_distance(wx, wz) as f64 / (width * 0.35 * branches as f64)) as f32 } else { f32::MAX };
+            if joined {
+                // Each its own cut, the deeper winning.
+                let (a, b) = (carve_at(main, floor, steps), carve_at(branch, floor, steps));
+                out[0][k] = ground - ctx.num_at("depth", k) * a.max(0.6 * b);
+                out[1][k] = a.max(b);
+                continue;
+            }
             if main <= branch { (main, 1.0, 1.0) } else { (branch, 0.6, 0.7) }
         };
         let _ = wide;
-        let carve = if u < floor {
-            1.0
-        } else if u < 1.0 {
-            1.0 - stepped((u - floor) / (1.0 - floor), steps)
-        } else {
-            0.0
-        };
+        let carve = carve_at(u, floor, steps);
         out[0][k] = ground - ctx.num_at("depth", k) * deep * carve;
         out[1][k] = carve;
+    }
+}
+
+/// How deep a canyon cuts `u` half-widths from its axis, as a share of its
+/// depth: all of it over the floor, its walls stepped.
+fn carve_at(u: f32, floor: f32, steps: f32) -> f32 {
+    if u < floor {
+        1.0
+    } else if u < 1.0 {
+        1.0 - stepped((u - floor) / (1.0 - floor), steps)
+    } else {
+        0.0
     }
 }
 
@@ -290,6 +356,21 @@ pub static FAULT: NodeSpec = NodeSpec {
     ],
     kernel: Kernel::Point { cpu: fault_cpu, gpu: None },
     ..NodeSpec::BASE
+};
+
+/// Version 2: a throw of 60 blocks over a scarp 60 wide by default, rather
+/// than 30 over 40, clear on a terrain of 4,096 blocks.
+pub static FAULT_2: NodeSpec = NodeSpec {
+    version: 2,
+    params: &[
+        ParamSpec::curve("path", "Line", &[], false, "The fault's line, drawn on the viewer."),
+        ParamSpec::float("throw", "Throw", Unit::Blocks, 60.0, -1024.0, 1024.0, "How much higher the left side stands, in blocks (negative: the right side).").soft(-100.0, 100.0).drivable(),
+        ParamSpec::float("width", "Width", Unit::Blocks, 60.0, 1.0, 4000.0, "How wide the scarp is, in blocks.").soft(2.0, 300.0),
+        ParamSpec::float("ragged", "Ragged", Unit::Ratio, 0.5, 0.0, 1.0, "How broken the scarp's face and line are.").section(Section::Shape),
+        BASE,
+        ParamSpec::seed(),
+    ],
+    ..FAULT
 };
 
 fn fault_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {

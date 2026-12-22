@@ -179,6 +179,7 @@ impl<'a> Builder<'a> {
             source: massif_core::structures::StructureSource::User,
             recipe: None,
             ground: Vec::new(),
+            owner: None,
         };
         s.finish();
         s

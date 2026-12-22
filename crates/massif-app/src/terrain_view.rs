@@ -342,18 +342,23 @@ fn height_lerp(x: f32, z: f32) -> f32 {
 /// sample apart): the mesh may be coarser than the samples, the light
 /// never is.
 fn sample_normal(uv: vec2<f32>) -> vec3<f32> {
+    return sample_normal_over(uv, 1.0);
+}
+
+/// The slope at `uv` over `r` samples each way.
+fn sample_normal_over(uv: vec2<f32>, r: f32) -> vec3<f32> {
     let n = u.grid.x;
-    let spacing = u.grid.y / n;
+    let spacing = u.grid.y / n * r;
     let x = uv.x * n - 0.5;
     let z = uv.y * n - 0.5;
-    let a = height_lerp(x - 1.0, z - 1.0);
-    let b = height_lerp(x, z - 1.0);
-    let c = height_lerp(x + 1.0, z - 1.0);
-    let d = height_lerp(x - 1.0, z);
-    let f = height_lerp(x + 1.0, z);
-    let g = height_lerp(x - 1.0, z + 1.0);
-    let h = height_lerp(x, z + 1.0);
-    let k = height_lerp(x + 1.0, z + 1.0);
+    let a = height_lerp(x - r, z - r);
+    let b = height_lerp(x, z - r);
+    let c = height_lerp(x + r, z - r);
+    let d = height_lerp(x - r, z);
+    let f = height_lerp(x + r, z);
+    let g = height_lerp(x - r, z + r);
+    let h = height_lerp(x, z + r);
+    let k = height_lerp(x + r, z + r);
     let dx = ((c + 2.0 * f + k) - (a + 2.0 * d + g)) / (8.0 * spacing);
     let dz = ((g + 2.0 * h + k) - (a + 2.0 * b + c)) / (8.0 * spacing);
     return normalize(vec3<f32>(-dx, 1.0, -dz));
@@ -729,21 +734,27 @@ fn surface(base: vec3<f32>, wide: vec3<f32>, world: vec3<f32>, smooth_n: vec3<f3
     let rock = smoothstep(0.24, 0.5, 1.0 - n0.y + ragged * 0.22);
 
     // Rock: big lumps and hollows, finer grain, and beds across the face,
-    // wavering a little.
+    // wavering a little. Read where the face is drawn, not in blocks: a
+    // face drawn steeper than it is (the relief exaggerated) would have
+    // them stretched from top to bottom, in streaks.
+    let r = world;
     let octaves = select(2, 3, full);
-    let big = fbmd(p * 0.085, octaves);
+    let big = fbmd(r * 0.085, octaves);
     var grain = vec4<f32>(0.5, 0.0, 0.0, 0.0);
     if (fine > 0.001) {
-        grain = fbmd(p * 0.42 + 11.0, 2);
+        grain = fbmd(r * 0.42 + 11.0, 2);
     }
-    let waver = noise3(vec3<f32>(p.x * 0.025, 0.0, p.z * 0.025)) * 10.0;
-    let bed = fbmd(vec3<f32>(p.x * 0.01, (p.y + waver) * 0.32, p.z * 0.01), octaves - 1);
+    let waver = noise3(vec3<f32>(r.x * 0.025, 0.0, r.z * 0.025)) * 10.0;
+    let bed = fbmd(vec3<f32>(r.x * 0.01, (r.y + waver) * 0.32, r.z * 0.01), octaves - 1);
     var g_rock = big.yzw * 0.085 * 2.6 * medium + grain.yzw * 0.42 * 0.5 * fine;
     g_rock += vec3<f32>(0.0, bed.z * 0.32 * 1.4 * medium, 0.0);
     // The graph's own colour, a little greyed: a SatMap's brown or red
     // rock stays brown or red.
     let stone = mix(vec3<f32>(dot(wide, lum)), wide, 0.85) * 0.9;
-    let rock_albedo = stone * (0.62 + 0.66 * big.x) * mix(1.0, 0.84 + 0.32 * grain.x, fine) * (0.82 + 0.36 * bed.x);
+    // The beds and lumps only in the light (their relief, above): never
+    // painted in dark bands or blotches that would read as the shadows of
+    // ledges and hollows that are not there. A slight mottle is left.
+    let rock_albedo = stone * (0.9 + 0.2 * big.x) * mix(1.0, 0.95 + 0.1 * grain.x, fine);
 
     // Ground: the graph's colours, mottled; a forest where they are dark
     // green, its crowns standing out.
@@ -1021,7 +1032,16 @@ fn fs_main(in: In) -> @location(0) vec4<f32> {
         base = mix(vec3<f32>(0.10, 0.08, 0.065), base * 0.55, depth);
         c = lighting(base, normalize(in.normal), cloud_shadow(in.world), 0.8);
     } else {
-        let fine = sample_normal(in.uv);
+        var fine = sample_normal(in.uv);
+        // Samples finer than the mesh's vertices (4K and up): where a
+        // sample's slope disagrees with the mesh's around it, at a cliff's
+        // lip or foot, the mesh's, so that a flat sample is not lit on a
+        // drawn wall, in ticks along every ledge.
+        let step = (u.grid.x - 1.0) / max(u.sea.w - 1.0, 1.0);
+        if (step > 1.01) {
+            let mesh = sample_normal_over(in.uv, step);
+            fine = normalize(mix(fine, mesh, smoothstep(0.95, 0.7, dot(fine, mesh))));
+        }
         let s = surface(base, wide_color(colors, in.uv), in.world, fine, footprint);
         let spacing = u.grid.y / u.grid.x;
         let geo = fine;
@@ -2017,6 +2037,9 @@ pub struct TerrainView {
     /// What is shown.
     data: Option<Arc<ViewData>>,
     uploaded: Option<usize>,
+    /// The relief on the graphics card and its range, drawn while another
+    /// goes there band by band.
+    drawn: Option<(Arc<ViewData>, (f32, f32))>,
     /// Range of heights shown, for framing.
     range: (f32, f32),
     /// What the last image was made with.
@@ -2047,6 +2070,7 @@ impl Default for TerrainView {
             sea_level: 62.0,
             data: None,
             uploaded: None,
+            drawn: None,
             range: (0.0, 1.0),
             last: None,
             moved: None,
@@ -2071,10 +2095,22 @@ impl TerrainView {
         self.data.is_some()
     }
 
+    /// Whether a relief is still on its way to the graphics card, the one
+    /// before drawn meanwhile.
+    #[cfg(test)]
+    pub fn uploading(&self) -> bool {
+        self.data.as_ref().is_some_and(|d| self.uploaded != Some(Arc::as_ptr(d) as usize))
+    }
+
     /// The relief shown, for the tests.
     #[cfg(test)]
     pub fn data(&self) -> Option<&ViewData> {
         self.data.as_deref()
+    }
+
+    /// Whether the sea is drawn: asked for, and the graph has one.
+    fn sea(&self) -> bool {
+        self.render.sea && self.sea_level > massif_terrain::model::NO_SEA
     }
 
     fn uniforms(&self, data: &ViewData, aspect: f32, quality: Quality) -> Uniforms {
@@ -2181,6 +2217,7 @@ impl TerrainView {
         if self.renderer.as_ref().is_some_and(|r| r.samples != graphics.samples()) {
             self.renderer = None;
             self.uploaded = None;
+            self.drawn = None;
             self.last = None;
         }
         let mut renderer = self.renderer.take().unwrap_or_else(|| TerrainRenderer::with_samples(&state.device, &state.queue, graphics.samples()));
@@ -2264,6 +2301,7 @@ impl TerrainView {
         if self.uploaded != Some(Arc::as_ptr(&data) as usize) {
             if renderer.upload_some(&data, if as_before() { u64::MAX } else { UPLOAD_BUDGET }) {
                 self.uploaded = Some(Arc::as_ptr(&data) as usize);
+                self.drawn = Some((data.clone(), self.range));
                 fresh = true;
             } else {
                 ui.ctx().request_repaint();
@@ -2274,10 +2312,21 @@ impl TerrainView {
             self.renderer = Some(renderer);
             return false;
         }
-        let u = self.uniforms(&data, rect.width() / rect.height().max(1.0), quality);
-        let key = (bytemuck::bytes_of(&u).to_vec(), self.render.sea);
+        // Until the new relief is all there, the one before is drawn with
+        // its own samples, size and range: the new one's over its mesh
+        // drew a needle of it.
+        let u = match self.drawn.clone().filter(|_| self.uploaded != Some(Arc::as_ptr(&data) as usize)) {
+            Some((before, range)) => {
+                let now = std::mem::replace(&mut self.range, range);
+                let u = self.uniforms(&before, rect.width() / rect.height().max(1.0), quality);
+                self.range = now;
+                u
+            }
+            None => self.uniforms(&data, rect.width() / rect.height().max(1.0), quality),
+        };
+        let key = (bytemuck::bytes_of(&u).to_vec(), self.sea());
         if fresh || self.last.as_ref() != Some(&key) {
-            renderer.render(&u, self.render.sea, small);
+            renderer.render(&u, self.sea(), small);
             crate::graphics::drew_3d();
             self.last = Some(key);
         }
@@ -2377,11 +2426,13 @@ impl TerrainView {
         if self.uploaded != Some(Arc::as_ptr(&data) as usize) {
             renderer.upload(&data);
             self.uploaded = Some(Arc::as_ptr(&data) as usize);
+            self.drawn = Some((data.clone(), self.range));
         }
         let u = self.uniforms(&data, size[0] as f32 / size[1].max(1) as f32, quality);
+        let sea = self.sea();
         let renderer = self.renderer.as_mut()?;
         let target = renderer.make_target(size);
-        renderer.render_to(&target, &u, self.render.sea);
+        renderer.render_to(&target, &u, sea);
         let image = renderer.read(&target);
         // The viewport's own image must be drawn again.
         self.last = None;

@@ -23,7 +23,7 @@ fn main() {
     };
     let mut graph = Graph::from_json(&std::fs::read_to_string(input).expect("the graph reads")).expect("the graph parses");
     // Over 16384 blocks, whatever the graph says.
-    graph.terrain.size = Some(16384);
+    graph.terrain.size = 16384;
     let engine = Arc::new(match massif_terrain::gpu::Gpu::headless() {
         Some(g) => Engine::with_gpu(g, Default::default()),
         None => Engine::new(Default::default()),

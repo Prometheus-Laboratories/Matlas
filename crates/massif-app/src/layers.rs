@@ -1014,7 +1014,7 @@ fn row(ui: &mut Ui, e: &Entry, state: &mut LayersUi, names: &[String], actions: 
             actions.push(Action::Paint(e.kind, e.id));
             ui.close();
         }
-        if let Some(what) = e.find
+        if let Some(what) = e.find.clone()
             && crate::widgets::button(ui, theme::with_icon(Icon::Search, tr!("Find"))).on_hover_text(tr!("Move the map to the nearest place it is painted; again, to the next")).clicked()
         {
             actions.push(Action::Find(what));
@@ -1253,16 +1253,66 @@ pub fn unique_name<'a>(name: &str, taken: impl Iterator<Item = &'a str> + Clone)
 /// [`apply`], a removal as one step to undo (the map's layers as they
 /// were, an annotation layer's marks with them).
 fn apply_step(action: Action, tools: &mut ToolState, doc: &mut Document, state: &mut LayersUi, lists: &[(Kind, bool, Vec<Entry>)]) {
-    let undoable = matches!(action, Action::Remove(kind, _) if kind != Kind::Mix);
-    let before = undoable.then(|| doc.world.registry.clone());
+    let removed = match action {
+        Action::Remove(kind, n) if kind != Kind::Mix => Some(painted_as(&doc.world.registry, kind, n)),
+        _ => None,
+    };
+    let before = removed.is_some().then(|| doc.world.registry.clone());
     apply(action, tools, doc, state, lists);
     if let Some(before) = before
         && before != doc.world.registry
     {
+        // Only the layer's entry changes: one step of the registry alone,
+        // and only the tiles it was painted on drawn again (a step of the
+        // whole map cooled every tile and drew all of them again, seconds
+        // on a big map: Fenrir, 1.5.1).
         let after = std::mem::replace(&mut doc.world.registry, before);
-        let meta = doc.world.meta.clone();
-        doc.history.replace_settings(&mut doc.world, meta, after, tr!("Remove a layer"));
+        doc.history.set_registry(&mut doc.world, tr!("Remove a layer"), after);
+        if let Some(Some((plane, id))) = removed {
+            mark_painted(doc.dimension_mut(), plane, id);
+        }
         doc.mark_changed();
+    }
+}
+
+/// The plane layer `n` of `kind` is painted in and its number there;
+/// `None` for one not painted in a plane of its own.
+fn painted_as(reg: &massif_core::registry::Registry, kind: Kind, n: usize) -> Option<(massif_core::filter::Painted, u16)> {
+    use massif_core::filter::Painted;
+    let plane = match kind {
+        Kind::Cover => Painted::Cover,
+        Kind::Objects => {
+            if reg.object_layers.get(n.wrapping_sub(1))?.understory {
+                Painted::Understory
+            } else {
+                Painted::Objects
+            }
+        }
+        Kind::Pockets => Painted::Pockets,
+        Kind::Note => Painted::Annotation,
+        Kind::Mix | Kind::Combined => return None,
+    };
+    Some((plane, n as u16))
+}
+
+/// Mark the tiles where `id` is painted in `plane` changed, on every level,
+/// so that the views draw them again; read in parallel.
+fn mark_painted(dim: &mut massif_core::world::Dimension, plane: massif_core::filter::Painted, id: u16) {
+    use rayon::prelude::*;
+    for level in &mut dim.levels {
+        let positions: Vec<massif_core::TilePos> = level.positions().collect();
+        let read = &*level;
+        let painted: Vec<massif_core::TilePos> = positions
+            .into_par_iter()
+            .filter(|&pos| {
+                read.view(pos).is_some_and(|t| {
+                    let mut found = false;
+                    plane.plane(&t).for_each_run(|v, _| found |= v == id);
+                    found
+                })
+            })
+            .collect();
+        level.mark_dirty(painted);
     }
 }
 
@@ -1295,9 +1345,9 @@ fn apply(action: Action, tools: &mut ToolState, doc: &mut Document, state: &mut 
                 set_palette(&mut new, &mut tools.pattern.saved, kind, id, palette);
             }
             reorder(&mut new, kind, id, target, after);
-            if new != doc.world.registry {
-                let meta = doc.world.meta.clone();
-                doc.history.replace_settings(&mut doc.world, meta, new, tr!("Move a layer"));
+            // Its place in the list and its palette: nothing on the map
+            // changes, nothing is drawn again.
+            if doc.history.set_registry(&mut doc.world, tr!("Move a layer"), new) {
                 doc.mark_changed();
             }
         }
@@ -2401,5 +2451,71 @@ mod tests {
             h.run_steps(4);
             h.render().unwrap().save(dir.join(if dark { "layers-dark.png" } else { "layers-light.png" })).unwrap();
         }
+    }
+
+    /// Removing or moving a layer on a big map is a change of its list,
+    /// not of its land (Fenrir, 1.5.1: 5 to 15 s of freeze on each): the
+    /// map's tiles stay as they are, hot ones hot; a move draws none of
+    /// them again, a removal only those it was painted on, and the step
+    /// undoes and redoes as quickly. MASSIF_PERF: the timings, and the CPU
+    /// time the views take to draw again what the step left to draw.
+    #[test]
+    fn removing_or_moving_a_layer_on_a_big_map_is_quick() {
+        let side = 40;
+        let mut s = state();
+        s.doc.world = generate(&GenParams { tiles_x: side, tiles_z: side, ..GenParams::default() });
+        let reg = &mut s.doc.world.registry;
+        let a = reg.add_cover(massif_core::registry::CoverDef::new("Grass A", [90, 160, 60], &[("minecraft:short_grass", 1)], 0.5));
+        let b = reg.add_cover(massif_core::registry::CoverDef::new("Grass B", [60, 140, 40], &[("minecraft:fern", 1)], 0.5));
+        // Painted all over, every tile edited since it was last encoded.
+        let positions: Vec<massif_core::TilePos> = s.doc.world.dims[0].ground().positions().collect();
+        for &pos in &positions {
+            let t = s.doc.world.dims[0].ground_mut().tile_mut(pos).unwrap();
+            for i in 0..massif_core::TILE_AREA {
+                t.cover.set(i, if i % 2 == 0 { a } else { b });
+            }
+        }
+        s.doc.take_dirty();
+        let timed = |s: &mut State, f: &dyn Fn(&mut State)| {
+            let t = std::time::Instant::now();
+            f(s);
+            let spent = t.elapsed();
+            let dirty = s.doc.take_dirty();
+            // With MASSIF_PERF, what the views have to do after it: each
+            // tile to draw again read and built for the 2D map and the 3D
+            // view, the CPU time added up.
+            let mut redraw = std::time::Duration::ZERO;
+            if std::env::var_os("MASSIF_PERF").is_some() {
+                let (dim, reg) = (s.doc.dimension(), &s.doc.world.registry);
+                let style = crate::view3d::Style { mode: crate::map_render::MapMode::Terrain, water: true, lava: false, notes: None, caves: massif_core::compose::Caves::Openings, xray: false, objects: true, density: false };
+                for &pos in &dirty {
+                    let t = std::time::Instant::now();
+                    std::hint::black_box(crate::map_render::Columns::of(dim, pos));
+                    std::hint::black_box(crate::view3d::build_tile(dim, reg, 63.0, 1, pos, style));
+                    redraw += t.elapsed();
+                }
+            }
+            (spent, dirty.len(), redraw)
+        };
+        let target = s.doc.world.registry.covers.iter().position(|c| c.name == "Grass A").unwrap() + 1;
+        let moved = s.doc.world.registry.covers.iter().position(|c| c.name == "Grass B").unwrap() + 1;
+        type Step<'a> = (&'a str, &'a dyn Fn(&mut State));
+        let steps: [Step; 4] = [
+            ("move", &|s| apply_step(Action::Place(Kind::Cover, moved, target, false), &mut s.tools, &mut s.doc, &mut s.ui, &[])),
+            ("remove", &|s| apply_step(Action::Remove(Kind::Cover, target), &mut s.tools, &mut s.doc, &mut s.ui, &[])),
+            ("undo", &|s| assert_eq!(s.doc.undo().as_deref(), Some("Remove a layer"))),
+            ("redo", &|s| assert_eq!(s.doc.redo().as_deref(), Some("Remove a layer"))),
+        ];
+        for (what, step) in steps {
+            let (spent, dirty, redraw) = timed(&mut s, step);
+            if std::env::var_os("MASSIF_PERF").is_some() {
+                eprintln!("{what} on {side}x{side} tiles: {:.1} ms, {dirty} tiles to draw again, {:.0} ms of CPU to draw them", spent.as_secs_f64() * 1000.0, redraw.as_secs_f64() * 1000.0);
+            }
+            assert!(spent < std::time::Duration::from_millis(250), "{what}: {spent:?}");
+            if what == "move" {
+                assert_eq!(dirty, 0, "a move draws nothing again");
+            }
+        }
+        assert!(s.doc.world.registry.covers[target - 1].removed);
     }
 }

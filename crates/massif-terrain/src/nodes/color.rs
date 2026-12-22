@@ -7,7 +7,7 @@ use crate::registry::{Choice, Family, Kernel, NodeSpec, ParamSpec, PortKind, Por
 use crate::util::{hash_str, mix32};
 
 /// The node types of this family, in the library's order.
-pub static NODES: &[&NodeSpec] = &[&super::satmap::SATMAP, &RAMP, &GRADIENT, &SOLID, &MIX, &MIX_2, &ADJUST, &LAYERS, &LAYERS_2, &SELECT];
+pub static NODES: &[&NodeSpec] = &[&super::satmap::SATMAP, &super::satmap::SATMAP_2, &super::satmap::SATMAP_3, &RAMP, &GRADIENT, &SOLID, &MIX, &MIX_2, &ADJUST, &LAYERS, &LAYERS_2, &SELECT];
 
 const COLOR_OUT: PortSpec = PortSpec::new("color", "Colour", PortKind::Color, "The colours.");
 

@@ -12,7 +12,10 @@ use crate::registry::{Family, Kernel, NodeSpec, ParamSpec, PortKind, PortSpec, S
 use rayon::prelude::*;
 
 /// The node types of this family, in the library's order.
-pub static NODES: &[&NodeSpec] = &[&TEMPERATURE, &WIND, &RAINFALL, &HUMIDITY, &BIOMES];
+pub static NODES: &[&NodeSpec] = &[&real::TEMPERATURE_2, &TEMPERATURE, &real::WIND_2, &WIND, &RAINFALL, &real::HUMIDITY_2, &HUMIDITY, &real::BIOMES_2, &BIOMES];
+
+#[path = "climate_real.rs"]
+pub mod real;
 
 /// Degrees to the 0–1 of a temperature mask, and back.
 pub fn to_mask(celsius: f32) -> f32 {
@@ -322,13 +325,13 @@ biomes! {
     stony_peaks = "minecraft:stony_peaks", [123, 138, 128];
 }
 
-/// The biome of a place: its temperature (°C), humidity (0–1), height
-/// over the sea (blocks; `None` when unknown), whether water lies on it.
-pub fn classify(t: f32, humidity: f32, over_sea: Option<f32>, water: bool, peaks: f32, beach: f32) -> B {
+/// The biome of a place that is not plain land (sea, river, beach, peak or
+/// the slopes under it), or `None`.
+pub fn coast_biome(t: f32, over_sea: Option<f32>, water: bool, peaks: f32, beach: f32) -> Option<B> {
     if let Some(h) = over_sea {
         if h < -0.5 {
             let deep = h < -20.0;
-            return match (t, deep) {
+            return Some(match (t, deep) {
                 (t, false) if t < -2.0 => B::frozen_ocean,
                 (t, true) if t < -2.0 => B::deep_frozen_ocean,
                 (t, false) if t < 8.0 => B::cold_ocean,
@@ -338,20 +341,29 @@ pub fn classify(t: f32, humidity: f32, over_sea: Option<f32>, water: bool, peaks
                 (t, false) if t < 24.0 => B::lukewarm_ocean,
                 (t, true) if t < 24.0 => B::deep_lukewarm_ocean,
                 _ => B::warm_ocean,
-            };
+            });
         }
         if water {
-            return if t < 0.0 { B::frozen_river } else { B::river };
+            return Some(if t < 0.0 { B::frozen_river } else { B::river });
         }
         if h <= beach {
-            return if t < 0.0 { B::snowy_beach } else { B::beach };
+            return Some(if t < 0.0 { B::snowy_beach } else { B::beach });
         }
         if h > peaks {
-            return if t < -2.0 { B::frozen_peaks } else if t < 3.0 { B::jagged_peaks } else { B::stony_peaks };
+            return Some(if t < -2.0 { B::frozen_peaks } else if t < 3.0 { B::jagged_peaks } else { B::stony_peaks });
         }
         if h > peaks - 40.0 {
-            return if t < 2.0 { B::snowy_slopes } else if t < 8.0 { B::grove } else { B::meadow };
+            return Some(if t < 2.0 { B::snowy_slopes } else if t < 8.0 { B::grove } else { B::meadow });
         }
+    }
+    None
+}
+
+/// The biome of a place: its temperature (°C), humidity (0–1), height
+/// over the sea (blocks; `None` when unknown), whether water lies on it.
+pub fn classify(t: f32, humidity: f32, over_sea: Option<f32>, water: bool, peaks: f32, beach: f32) -> B {
+    if let Some(b) = coast_biome(t, over_sea, water, peaks, beach) {
+        return b;
     }
     let wet = humidity;
     let low = over_sea.is_some_and(|h| h < 12.0);

@@ -12,6 +12,9 @@ massif-objects.workspace = true
 rayon.workspace = true
 flate2.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+fastanvil = { version = "0.32", default-features = false }
+fastnbt = "2.6"
 
 [dev-dependencies]
 serde_json.workspace = true
@@ -19,6 +22,4 @@ massif-structures.workspace = true
 massif-assets.workspace = true
 massif-legacy.workspace = true
 massif-format.workspace = true
-fastanvil = { version = "0.32", default-features = false }
-fastnbt = "2.6"
 libc = "0.2"

@@ -44,7 +44,7 @@ fn building_blocks() {
         let g = Graph::from_json(json).unwrap();
         let (c, _) = compile(&g, Space::new(8192), 2048);
         let src = c.output("height").unwrap();
-        for lod in [3u8, 0] {
+        for lod in [3i8, 0] {
             let e = Engine::new(Settings::default());
             rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap().install(|| {
                 let started = Instant::now();

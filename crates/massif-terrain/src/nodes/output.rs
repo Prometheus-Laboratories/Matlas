@@ -22,6 +22,12 @@ const PALETTES: &[Choice] = &[
     Choice { value: "every", label: "Every block", help: "Every full block of the game." },
 ];
 
+/// How the Map Output lays the graph's heights in the world.
+const HEIGHTS: &[Choice] = &[
+    Choice { value: "proportions", label: "Keep proportions", help: "The terrain's heights shrunk about the sea level as much as its width when Apply lays it over a smaller map, so that its slopes stay as steep and what stood over the sea still does; never stretched taller than its own (a world stops at 320)." },
+    Choice { value: "range", label: "World range", help: "The terrain's height range from Ground from to Ground to, whatever the map's size (graphs made before 1.5.2: 0 to 320, a unit a block)." },
+];
+
 pub static MAP: NodeSpec = NodeSpec {
     id: "output.map",
     label: "Map output",
@@ -31,9 +37,9 @@ pub static MAP: NodeSpec = NodeSpec {
     keywords: &["output", "result", "final", "material", "map", "ground", "terrain"],
     inputs: &[
         input("height", "Height", PortKind::Height, "The ground's height, in blocks.", "the map's ground as it is"),
-        input("water", "Water", PortKind::Height, "The surface of rivers and lakes, in blocks: where it lies above the ground, water fills up to it.", "none: the world's sea only"),
-        input("albedo", "Albedo", PortKind::Color, "The colour of the ground, for the preview. When Terrain is left empty, Apply lays the blocks of the palette that made it (a SatMap's), else the blocks nearest to it.", "none"),
-        input("terrain", "Terrain", PortKind::Terrain, "The terrain (the block material) of each column.", "the blocks of Albedo's palette, else those nearest to Albedo's colours, else the map's terrains"),
+        input("water", "Water", PortKind::Height, "The surface of rivers and lakes, in blocks: where it lies above the ground, water fills up to it.", "none: the graph's sea, if it has one (its settings' Sea), else no water"),
+        input("albedo", "Albedo", PortKind::Color, "The colour of the ground, for the preview. When Terrain is left empty, Apply lays the blocks of the node that made it (a SatMap's Terrain), else the blocks nearest to it.", "none"),
+        input("terrain", "Terrain", PortKind::Terrain, "The terrain (the block material) of each column.", "the Terrain of the node feeding Albedo (a SatMap's blocks), else the blocks nearest to Albedo's colours, else the map's terrains"),
         input("biome", "Biome", PortKind::Biome, "The game's biome of each column.", "from Temperature and Humidity when given, else the map's biomes"),
         input("temperature", "Temperature", PortKind::Mask, "The climate's temperature: 0 is −30 °C, 1 is +45 °C.", "none"),
         input("humidity", "Humidity", PortKind::Mask, "How wet the climate is, from 0 to 1.", "none"),
@@ -57,6 +63,7 @@ pub static MAP: NodeSpec = NodeSpec {
         input("cave_biomes", "Cave biomes", PortKind::Layer, "Cave biomes (lush, dripstone, deep dark) between their heights, from Cave Biome nodes: its first plane is the key of a Cave Biome node's settings (or of two merged with Both), its second how much of the area takes them.", "the map's"),
         input("annotations", "Annotations", PortKind::Layer, "The annotation colour of each column.", "the map's"),
         input("structures", "Structures", PortKind::Instances, "Buildings, villages and the game's structures to place, each built on the generated ground; a re-Apply replaces those the graph placed, never those placed by hand.", "none"),
+        input("forest", "Forest", PortKind::Points, "Trees to stand, from a Forest node: Apply grows each species with the tree generator and stands them on the ground as written; a re-Apply replaces those the graph stood.", "none"),
         input("roads", "Roads", PortKind::Splines, "Roads and paths laid along their lines, with their width and kind.", "none"),
         input("volume.carve", "Volume carve", PortKind::Density, "A volume cut out of the ground: where its value (about the distance to its surface, in blocks) is negative, air, written into the map's sculpted blocks.", "none"),
         input("volume.add", "Volume add", PortKind::Density, "A volume of rock added: where its value (about the distance to its surface, in blocks) is negative, rock of the column's terrain (arches, overhangs, floating rock), written into the map's sculpted blocks.", "none"),
@@ -71,6 +78,9 @@ pub static MAP: NodeSpec = NodeSpec {
         ParamSpec::flag("active", "Active", true, "Whether the map takes this output, when the graph has several."),
         ParamSpec::choice("albedo_palette", "Albedo blocks", PALETTES, "natural", "The blocks Albedo and the levels' colours turn into."),
         ParamSpec::flag("paint_biomes", "Paint biomes", false, "Paints the ground to suit the biomes: sand in the deserts, snow in the tundra."),
+        ParamSpec::choice("heights", "Heights", HEIGHTS, "proportions", "How the graph's heights stand in the world. Its heights are shares of the terrain's height range, its lengths of its side, so that it keeps its look whatever the map's size."),
+        ParamSpec::float("y_min", "Ground from Y", crate::registry::Unit::Blocks, 0.0, -64.0, 320.0, "With World range: the world height the bottom of the terrain's height range (0 %) stands at.").soft(-64.0, 320.0),
+        ParamSpec::float("y_max", "Ground to Y", crate::registry::Unit::Blocks, 320.0, -64.0, 320.0, "With World range: the world height the top of the terrain's height range (100 %) stands at; lower it for a gentler relief.").soft(-64.0, 320.0),
     ],
     kernel: Kernel::Output,
     ..NodeSpec::BASE

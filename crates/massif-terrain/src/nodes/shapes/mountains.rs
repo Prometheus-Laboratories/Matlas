@@ -79,6 +79,21 @@ pub static MOUNTAIN: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
+/// Version 2: Scale 2,600 blocks by default, the mountain filling about
+/// two thirds of a terrain of 4,096 rather than a third.
+pub static MOUNTAIN_2: NodeSpec = NodeSpec {
+    version: 2,
+    params: &[
+        ParamSpec::float("scale", "Scale", Unit::Blocks, 2600.0, 32.0, 65536.0, "How wide the mountain is at its foot, in blocks.").soft(128.0, 8000.0),
+        ParamSpec::float("height", "Height", Unit::Blocks, 240.0, 0.0, 4096.0, "How high its summit rises, in blocks.").soft(0.0, 600.0).drivable(),
+        ParamSpec::choice("style", "Style", STYLES, "basic", "The mountain's character."),
+        ParamSpec::choice("bulk", "Bulk", BULK, "medium", "How massive it is, from a slender peak to a broad massif."),
+        ParamSpec::flag("reduce_details", "Reduce details", false, "Leaves out the finest relief: faster, and smoother for erosion to work on."),
+        ParamSpec::seed(),
+    ],
+    ..MOUNTAIN
+};
+
 fn mountain_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
     let p = ctx.params;
     let seed = ctx.seed;
@@ -483,7 +498,7 @@ fn default_spine() -> Vec<Point> {
     [(0.12, 0.68), (0.4, 0.42), (0.62, 0.38), (0.88, 0.22)].iter().map(|&(x, z)| Point { x, z, values: vec![1.0, 1.0] }).collect()
 }
 
-pub static RANGE: NodeSpec = NodeSpec {
+const RANGE_SPEC: NodeSpec = NodeSpec {
     id: "mountain.range",
     label: "Drawn range",
     family: Family::Shape,
@@ -514,6 +529,11 @@ pub static RANGE: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
+pub static RANGE: NodeSpec = RANGE_SPEC;
+
+/// Drawn range as version 1, with no straight seams across its flanks.
+pub static RANGE_2: NodeSpec = NodeSpec { version: 2, ..RANGE_SPEC };
+
 fn range_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
     let p = ctx.params;
     let seed = ctx.seed;
@@ -530,8 +550,16 @@ fn range_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
         out[1].fill(0.0);
         return;
     };
+    // Version 2 reads a smooth distance to the spine (Curve::nearest_smooth),
+    // the crest rounded over a few hundredths of Width: the true distance creases
+    // inside each bend, and version 1's blend dropped a segment's share at
+    // once, both drawing seams across the flanks.
+    let eased = p.spec().version >= 2;
+    let soft = width * 0.05;
+    let sigma = width * 0.16;
+    let more = if eased { Curve::SMOOTH_REACH * sigma } else { 0.0 };
     let (x0, z0, x1, z1) = bounds(ctx);
-    let segs = curve.segments_near(x0, z0, x1, z1, reach);
+    let segs = curve.segments_near(x0, z0, x1, z1, reach + more);
     if segs.is_empty() {
         out[0].fill(base);
         out[1].fill(0.0);
@@ -542,8 +570,7 @@ fn range_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
     const CELL: usize = 16;
     let step = ctx.spacing() * CELL as f64;
     let (nx, nz) = ((ctx.rect.w as usize).div_ceil(CELL), (ctx.rect.h as usize).div_ceil(CELL));
-    let soft = width * 0.05;
-    let cells = curve.cells(&segs, x0, z0, step, nx, nz, reach + wander, 4.0 * soft + 2.0 * wander);
+    let cells = curve.cells(&segs, x0, z0, step, nx, nz, reach + wander + more, if eased { more } else { 4.0 * soft } + 2.0 * wander);
     let warp = Warp::new(width * 0.8, wander, seed);
     let relief = Relief::new(p.num("detail"), p.num("roughness"), p.num("sharpness"), finest(ctx), seed);
     let (peak, saddles) = (p.num("peak_spacing"), p.f("saddles"));
@@ -558,7 +585,9 @@ fn range_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
     for (k, x, z) in samples(ctx) {
         let (wx, wz) = warp.at(x, z);
         let (i, j) = (k % ctx.rect.w as usize / CELL, k / ctx.rect.w as usize / CELL);
-        let Some(near) = curve.nearest_soft(&cells[j * nx + i], wx, wz, reach, soft) else {
+        let cell = &cells[j * nx + i];
+        let near = if eased { curve.nearest_smooth(cell, wx, wz, reach, sigma, width * 0.015) } else { curve.nearest_soft(cell, wx, wz, reach, soft) };
+        let Some(near) = near else {
             out[0][k] = base;
             out[1][k] = 0.0;
             continue;
@@ -570,14 +599,18 @@ fn range_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
             out[1][k] = 0.0;
             continue;
         }
+        // Version 2 eases the foot into the ground around (its slope from
+        // nothing over the outer twentieth), and rounds the spurs' crests.
+        let u = if eased { ease_foot(u) } else { u };
         let cross = p.profile("profile", u as f64) as f32;
         // Side ridges down the flanks, bending as they go, valleys between.
         let q = near.along / spur_spacing + 0.45 * spur_bend.at(wx, wz) as f64;
-        let ridge = (1.0 - noise1(q, seed ^ 0x3c6e).abs()).powf(2.0);
+        let n = noise1(q, seed ^ 0x3c6e);
+        let ridge = (1.0 - if eased { (n * n + 0.0036).sqrt() - 0.06 } else { n.abs() }).powf(2.0);
         let flank = 4.0 * u * (1.0 - u);
         let carved = cross * (1.0 - spurs * flank.powf(0.7) * (1.0 - ridge));
         // The crest: the network pulled up along the spine, summits and saddles.
-        let r = net.mountains(wx, wz, sharp);
+        let r = if eased { net.mountains_smooth(wx, wz, sharp) } else { net.mountains(wx, wz, sharp) };
         let main = r + (1.0 - r) * u.powi(3) * 0.3;
         let crest = 1.0 - saddles * (1.0 - (0.5 + 0.5 * summits.at(wx, wz)).powf(1.5));
         let d = relief.at(wx, wz);
@@ -586,6 +619,14 @@ fn range_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
         out[0][k] = base + ctx.num_at("height", k) * near.values[0] as f32 * shape.max(0.0) * fade;
         out[1][k] = cross * fade;
     }
+}
+
+/// `u` (0 at the foot, 1 at the crest) with its slope eased from nothing
+/// over the outer twentieth, and still 1 at the crest.
+fn ease_foot(u: f32) -> f32 {
+    const A: f32 = 0.05;
+    let e = if u < A { u * u / (2.0 * A) } else { u - A / 2.0 };
+    e / (1.0 - A / 2.0)
 }
 
 // ----------------------------------------------------------------- peaks --
@@ -598,6 +639,24 @@ const PEAK_FIELDS: &[Field] = &[
 fn default_peaks() -> Vec<Point> {
     vec![Point { x: 0.5, z: 0.5, values: vec![240.0, 700.0] }]
 }
+
+/// Version 2's, when none are placed: three summits around the middle,
+/// together about two thirds of a terrain of 4,096 blocks.
+fn default_peaks_2() -> Vec<Point> {
+    vec![Point { x: 0.5, z: 0.45, values: vec![260.0, 1500.0] }, Point { x: 0.3, z: 0.63, values: vec![180.0, 1000.0] }, Point { x: 0.71, z: 0.6, values: vec![200.0, 1100.0] }]
+}
+
+/// The summits a Peaks node of `version` stands when none are placed, as
+/// a graph writes them.
+pub fn implicit_peaks(version: u16) -> serde_json::Value {
+    let peaks = if version >= 2 { default_peaks_2() } else { default_peaks() };
+    peaks.iter().map(|p| serde_json::json!({ "x": p.x, "z": p.z, "height": p.values[0], "radius": p.values[1] })).collect()
+}
+
+const PEAK_FIELDS_2: &[Field] = &[
+    Field { name: "height", label: "Height", unit: Unit::Blocks, default: 240.0, min: 0.0, max: 4096.0, help: "The summit's height over Base, in blocks." },
+    Field { name: "radius", label: "Radius", unit: Unit::Blocks, default: 1100.0, min: 32.0, max: 32000.0, help: "How far its flanks reach, in blocks." },
+];
 
 pub static PEAKS: NodeSpec = NodeSpec {
     id: "mountain.peaks",
@@ -624,13 +683,61 @@ pub static PEAKS: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
-fn peaks_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+/// Version 2: three summits when none are placed rather than one of 1,400
+/// blocks, and a summit placed reaching 1,100 blocks.
+pub static PEAKS_2: NodeSpec = NodeSpec {
+    version: 2,
+    params: &[
+        ParamSpec::points("peaks", "Peaks", PEAK_FIELDS_2, 64, "The summits, placed on the viewer, each with its height and radius."),
+        BASE,
+        profile(FULL),
+        ParamSpec::int("aretes", "Arêtes", 4, 2, 8, "How many main ridges run down from each summit.").section(Section::Shape),
+        ParamSpec::float("arete_strength", "Arête strength", Unit::Ratio, 0.7, 0.0, 1.0, "How deep the faces between the ridges are hollowed: 0 a round cone, 1 sharp ridges over deep cirques.").section(Section::Shape),
+        sharpness(0.8),
+        roughness(0.5),
+        detail(120.0),
+        WARP,
+        ParamSpec::seed(),
+    ],
+    kernel: Kernel::Point { cpu: peaks_2_cpu, gpu: None },
+    ..PEAKS
+};
+
+fn peaks_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    peaks_from(ctx, inputs, out, default_peaks, false)
+}
+
+/// Version 2 also eases each summit's foot and ridges into the ground and
+/// blends summits that meet, where 1 left a ring at the foot and a crease
+/// between them.
+fn peaks_2_cpu(ctx: &Ctx, inputs: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
+    peaks_from(ctx, inputs, out, default_peaks_2, true)
+}
+
+/// The larger of `a` and `b` (both from 0), rounded where they are within
+/// `k` of each other; nothing added where either is 0.
+fn smooth_max(a: f32, b: f32, k: f32) -> f32 {
+    let k = k * ease(a.min(b), k);
+    if k <= 0.0 {
+        return a.max(b);
+    }
+    let s = (k - (a - b).abs()).max(0.0) / k;
+    a.max(b) + s * s * k * 0.25
+}
+
+/// 0 at 0, 1 from `w` on, with no kink at either end.
+fn ease(t: f32, w: f32) -> f32 {
+    let t = (t / w).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn peaks_from(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>], defaults: fn() -> Vec<Point>, smooth: bool) {
     let p = ctx.params;
     let seed = ctx.seed;
     let base = p.f("base");
     let size = ctx.space.size as f64;
     let given = p.points("peaks");
-    let peaks = if given.is_empty() { default_peaks() } else { given.to_vec() };
+    let peaks = if given.is_empty() { defaults() } else { given.to_vec() };
     let wander = p.num("warp") * 0.12;
     let (x0, z0, x1, z1) = bounds(ctx);
     // The peaks reaching this tile.
@@ -681,6 +788,9 @@ fn peaks_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
             // The summit: a cone, lower where the arêtes are strong, so that
             // the faces between them are hollowed into cirques.
             let mut v = p.profile("profile", (1.0 - dist).max(0.0) as f64) as f32 * (1.0 - 0.25 * strength);
+            if smooth {
+                v *= ease(1.0 - dist, 0.35);
+            }
             for &(cx, cz, len) in &arms[n] {
                 // Along the ridge, and across it; ridges broaden downhill
                 // and wander as they go.
@@ -690,13 +800,17 @@ fn peaks_cpu(ctx: &Ctx, _: &[Option<&[f32]>], out: &mut [Vec<f32>]) {
                 }
                 let across = (dx * cz - dz * cx) + 0.12 * t * noise1(t as f64 * 3.0, s) ;
                 let width = 0.1 + 0.45 * t / len;
-                let along = p.profile("profile", (1.0 - t / len) as f64) as f32;
+                let mut along = p.profile("profile", (1.0 - t / len) as f64) as f32;
+                if smooth {
+                    along *= ease(1.0 - t / len, 0.35);
+                }
                 let ridge = along * (-(across / width).powi(2)).exp();
-                v = v.max(ridge);
+                v = if smooth { smooth_max(v, ridge, 0.06) } else { v.max(ridge) };
             }
             let cross = v.min(1.0);
-            // The higher peak wins where they meet, with a saddle between.
-            best = best.max(h * cross);
+            // The higher peak wins where they meet, with a saddle between
+            // (blended over a tenth of the higher one's height in 2).
+            best = if smooth { smooth_max(best, h * cross, 0.1 * h.max(1.0)) } else { best.max(h * cross) };
             mask = mask.max(cross);
         }
         if best <= 0.0 {

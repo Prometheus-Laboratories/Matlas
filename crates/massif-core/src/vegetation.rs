@@ -56,7 +56,8 @@ fn is_zero(n: &u16) -> bool {
 /// What a member is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
-    /// A species of the tree pack, by its name ([`TreeKind::name`]).
+    /// A species of tree, by its id or name (see [`crate::species`]; a
+    /// tree pack kind's name, [`TreeKind::name`], before species).
     Tree(String),
     /// An object layer of the map, by its name: its objects, as weighed in
     /// it.
@@ -145,9 +146,9 @@ fn install_layer(group: &VegetationGroup, reg: &mut Registry) -> Option<u16> {
         let share = (m.weight * 1000.0).round().max(1.0);
         match &m.what {
             Source::Tree(name) => {
-                let Some(kind) = TreeKind::ALL.iter().copied().find(|k| k.name() == name) else { continue };
+                let Some(species) = crate::species::find(&reg.species, name) else { continue };
                 let first = reg.objects.len() as u32;
-                let trees = kind.trees_and_sizes();
+                let trees = species.trees_and_sizes(0x5eed);
                 // The full-grown first, then bushes, then small trees.
                 let size_of = |k: usize| if k < VARIANTS { 3 } else if k < VARIANTS + VARIANTS / 2 { 1 } else { 2 };
                 let (lo, hi) = (m.sizes[0].clamp(1, 3), m.sizes[1].clamp(1, 3));
@@ -157,7 +158,7 @@ fn install_layer(group: &VegetationGroup, reg: &mut Registry) -> Option<u16> {
                 let each = (share / picked.len().max(1) as f32).round().max(1.0) as u16;
                 objects.extend(picked.iter().map(|&k| (first + k as u32, each)));
                 spacing = Some(spacing.unwrap_or(u16::MAX).min(if m.spacing > 0 { m.spacing } else { ((reach as f32 * 1.3) as u16 + 2).clamp(3, 64) }));
-                color.get_or_insert(kind.color());
+                color.get_or_insert(species.color());
             }
             Source::Layer(name) => {
                 let Some(l) = reg.object_layers.iter().find(|l| !l.removed && &l.name == name) else { continue };

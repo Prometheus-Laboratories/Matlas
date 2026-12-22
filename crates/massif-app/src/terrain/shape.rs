@@ -253,7 +253,7 @@ pub fn exposed_spec(base: &'static ParamSpec, e: &Exposed) -> &'static ParamSpec
 
 fn unit_of(id: &str) -> Option<registry::Unit> {
     use registry::Unit;
-    [Unit::None, Unit::Blocks, Unit::Fraction, Unit::Degrees, Unit::Ratio, Unit::Count, Unit::Celsius, Unit::Percent].into_iter().find(|u| u.id() == id)
+    [Unit::None, Unit::Blocks, Unit::Fraction, Unit::Degrees, Unit::Ratio, Unit::Count, Unit::Celsius, Unit::Percent, Unit::Speed].into_iter().find(|u| u.id() == id)
 }
 
 /// The family a composite's category puts it in, by what it does: a

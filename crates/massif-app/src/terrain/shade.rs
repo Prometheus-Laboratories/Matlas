@@ -15,8 +15,8 @@ pub enum Surface {
     /// Neutral clay, as Gaea's default look: the shape alone.
     #[default]
     Clay,
-    /// The colours reaching the node (its Albedo), or tints by height when
-    /// there are none.
+    /// The colours reaching the node (its Albedo); the clay when there are
+    /// none.
     Colour,
 }
 

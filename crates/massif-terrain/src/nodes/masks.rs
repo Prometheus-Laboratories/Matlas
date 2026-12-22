@@ -142,7 +142,7 @@ fn sigma_of(scale: f64) -> f64 {
     scale * 0.5
 }
 
-fn curvature_footprint(p: &Params, lod: u8, _: usize) -> Footprint {
+fn curvature_footprint(p: &Params, lod: i8, _: usize) -> Footprint {
     let s = sigma_of(p.num("scale"));
     let work = work_lod(lod, s, 6.0);
     let reach = (3.0 * s / Space::spacing(work)).ceil() as u32;
@@ -270,7 +270,7 @@ pub static OCCLUSION: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
-fn occlusion_footprint(p: &Params, lod: u8, _: usize) -> Footprint {
+fn occlusion_footprint(p: &Params, lod: i8, _: usize) -> Footprint {
     let r = p.num("radius");
     let work = work_lod(lod, r, 24.0);
     Footprint { lod: work, halo: (r / Space::spacing(work)).ceil() as u32 + 3, map: None }
@@ -374,7 +374,7 @@ pub static WETNESS: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
-fn wetness_footprint(p: &Params, lod: u8, input: usize) -> Footprint {
+fn wetness_footprint(p: &Params, lod: i8, input: usize) -> Footprint {
     if input == 1 {
         return Footprint { lod, halo: 0, map: None };
     }
@@ -447,7 +447,7 @@ pub static REGION: NodeSpec = NodeSpec {
     label: "Region",
     family: Family::Mask,
     summary: "The basin around its seeds, grown up to the crest that rings it: its floor, its inside, its rim or what lies outside.",
-    help: "Place a seed or more on the viewer, in a crater, a caldera, a valley or a hollow: the region grows from them up to the surrounding crest, as water rising from the seeds would fill it, so it follows the basin's real outline rather than a circle. Keep says what the mask covers; Fade softens its edge (0 sharp). Worked over the whole terrain at the simulations' resolution.",
+    help: "Place a seed or more on the viewer, in a crater, a caldera, a valley or a hollow: the region grows from them up to the surrounding crest, as water rising from the seeds would fill it up to the rim's lowest saddle, then up the walls to the crest, so it follows the basin's real outline rather than a circle. Gullies and notches narrower than Rim width do not cut the rim. Keep says what the mask covers; Fade softens its edge (0 sharp). Worked over the whole terrain at the simulations' resolution.",
     keywords: &["region", "basin", "watershed", "crater", "caldera", "valley", "hollow", "rim", "crest", "floor", "fill", "catchment"],
     inputs: &[RELIEF],
     outputs: &[mask_out("1 on the part of the basin kept, 0 elsewhere.")],
@@ -478,55 +478,204 @@ impl Ord for Level {
 }
 
 /// Which samples of a relief `n_x` × `n_z` belong to the basins of `seeds`
-/// (sample indices): water rising from the seeds and from the terrain's
-/// edges at once, each sample taken by the first to reach it, so that the
-/// two meet along the crest between them (a marker watershed).
-pub fn basin(h: &[f32], n_x: usize, n_z: usize, seeds: &[usize]) -> Vec<bool> {
+/// (sample indices), `width` samples being the scale of the basin's rim
+/// (the Rim width): the relief is first closed and smoothed at that scale,
+/// so that gullies and notches narrower than the rim no longer cut it; the
+/// water rising from each seed fills its basin up to the pour point, the
+/// lowest saddle of that smoothed rim; and the basin is that lake and all
+/// that rises from it without going down, so it stops at the crest that
+/// rings it, its outer slopes left out. Its outline is then smoothed at the
+/// rim's scale and its holes filled: one closed piece around each seed.
+pub fn basin(h: &[f32], n_x: usize, n_z: usize, seeds: &[usize], width: f32) -> Vec<bool> {
     use std::collections::BinaryHeap;
+    let n = n_x * n_z;
+    let r = ((width * 0.5).round() as usize).clamp(1, n_x.max(n_z) / 4 + 1);
+    // Closed (a gully narrower than the rim filled), then smoothed.
+    let closed = running(&running(h, n_x, n_z, r, true), n_x, n_z, r, false);
+    let s = box_blur(&box_blur(&closed, n_x, n_z, r.div_ceil(2)), n_x, n_z, r.div_ceil(2));
+    let neighbours = |k: usize| {
+        let (x, z) = (k % n_x, k / n_x);
+        [(x > 0).then(|| k - 1), (x + 1 < n_x).then(|| k + 1), (z > 0).then(|| k - n_x), (z + 1 < n_z).then(|| k + n_x)].into_iter().flatten()
+    };
+    // Water rising from the seeds and from the terrain's edges at once,
+    // each sample taken by the first to reach it at the level it fills
+    // at: the lowest level where the two meet is the pour point, and the
+    // lake all the seeds' water stands under below it (what spills past
+    // the pour point beyond the rim is left out).
     // 0 not reached yet, 1 the seeds', 2 the edges'.
-    let mut label = vec![0u8; n_x * n_z];
+    let mut label = vec![0u8; n];
+    let mut filled = vec![0.0f32; n];
     let mut queue = BinaryHeap::new();
     let mut order = 0u32;
     for &k in seeds {
-        if k < label.len() && label[k] == 0 {
+        if k < n && label[k] == 0 {
             label[k] = 1;
-            queue.push(Level(h[k], order, k as u32));
+            filled[k] = s[k];
+            queue.push(Level(s[k], order, k as u32));
             order += 1;
         }
     }
-    for k in 0..n_x * n_z {
+    for k in 0..n {
         let (x, z) = (k % n_x, k / n_x);
         if (x == 0 || z == 0 || x + 1 == n_x || z + 1 == n_z) && label[k] == 0 {
             label[k] = 2;
-            queue.push(Level(h[k], order, k as u32));
+            filled[k] = s[k];
+            queue.push(Level(s[k], order, k as u32));
             order += 1;
         }
     }
+    let mut pour = f32::INFINITY;
     while let Some(Level(level, _, k)) = queue.pop() {
         let k = k as usize;
-        let (x, z) = (k % n_x, k / n_x);
-        let mut reach = |n: usize| {
-            if label[n] == 0 {
-                label[n] = label[k];
-                // A sample under the water's level fills at that level.
-                queue.push(Level(h[n].max(level), order, n as u32));
+        for m in neighbours(k) {
+            if label[m] == 0 {
+                label[m] = label[k];
+                filled[m] = s[m].max(level);
+                queue.push(Level(filled[m], order, m as u32));
                 order += 1;
+            } else if label[m] != label[k] {
+                pour = pour.min(level.max(filled[m]));
             }
-        };
-        if x > 0 {
-            reach(k - 1);
-        }
-        if x + 1 < n_x {
-            reach(k + 1);
-        }
-        if z > 0 {
-            reach(k - n_x);
-        }
-        if z + 1 < n_z {
-            reach(k + n_x);
         }
     }
-    label.into_iter().map(|l| l == 1).collect()
+    let mut inside: Vec<bool> = (0..n).map(|k| label[k] == 1 && filled[k] < pour).collect();
+    for &k in seeds {
+        if k < n {
+            inside[k] = true;
+        }
+    }
+    let mut climb: Vec<usize> = (0..n).filter(|&k| inside[k]).collect();
+    // Up from the lakes, never down: the walls, to the crest.
+    while let Some(k) = climb.pop() {
+        for m in neighbours(k) {
+            if !inside[m] && s[m] >= s[k] {
+                inside[m] = true;
+                climb.push(m);
+            }
+        }
+    }
+    // The outline opened (a tongue narrower than the rim, climbing an
+    // outer ridge, cut off) and smoothed at the rim's scale; a basin
+    // narrower than its rim keeps its own outline.
+    let hard: Vec<f32> = inside.iter().map(|&i| if i { 1.0 } else { 0.0 }).collect();
+    let opened = running(&running(&hard, n_x, n_z, r, false), n_x, n_z, r, true);
+    let opened = if seeds.iter().any(|&k| k < n && opened[k] > 0.5) { opened } else { hard };
+    let soft = box_blur(&box_blur(&opened, n_x, n_z, r.div_ceil(2)), n_x, n_z, r.div_ceil(2));
+    let smooth: Vec<bool> = soft.iter().map(|&v| v >= 0.5).collect();
+    // A basin the smoothing takes away from its seeds keeps its own outline.
+    let smooth = if seeds.iter().any(|&k| k < n && smooth[k]) { smooth } else { inside.clone() };
+    // One piece around each seed: what the seeds reach, its holes filled
+    // (what the terrain's edges do not reach).
+    let mut kept = vec![false; n];
+    let mut stack: Vec<usize> = seeds.iter().copied().filter(|&k| k < n && smooth[k]).collect();
+    for &k in &stack {
+        kept[k] = true;
+    }
+    while let Some(k) = stack.pop() {
+        for m in neighbours(k) {
+            if smooth[m] && !kept[m] {
+                kept[m] = true;
+                stack.push(m);
+            }
+        }
+    }
+    let mut out = vec![false; n];
+    let mut stack: Vec<usize> = (0..n).filter(|&k| {
+        let (x, z) = (k % n_x, k / n_x);
+        (x == 0 || z == 0 || x + 1 == n_x || z + 1 == n_z) && !kept[k]
+    }).collect();
+    for &k in &stack {
+        out[k] = true;
+    }
+    while let Some(k) = stack.pop() {
+        for m in neighbours(k) {
+            if !kept[m] && !out[m] {
+                out[m] = true;
+                stack.push(m);
+            }
+        }
+    }
+    out.into_iter().map(|o| !o).collect()
+}
+
+/// The highest (or lowest) of each sample's square of `2r + 1` samples a
+/// side, edges held: two passes of a running extreme (van Herk), in time
+/// independent of `r`.
+fn running(v: &[f32], n_x: usize, n_z: usize, r: usize, max: bool) -> Vec<f32> {
+    let pick = |a: f32, b: f32| if max { a.max(b) } else { a.min(b) };
+    let line = |src: &[f32], len: usize, out: &mut Vec<f32>| {
+        // Blocks of 2r + 1, their running extremes from either end.
+        let w = 2 * r + 1;
+        let at = |i: isize| src[i.clamp(0, len as isize - 1) as usize];
+        let total = len + 2 * r;
+        let mut fwd = vec![0.0f32; total];
+        let mut bwd = vec![0.0f32; total];
+        for i in 0..total {
+            let v = at(i as isize - r as isize);
+            fwd[i] = if i % w == 0 { v } else { pick(fwd[i - 1], v) };
+        }
+        for i in (0..total).rev() {
+            let v = at(i as isize - r as isize);
+            bwd[i] = if i % w == w - 1 || i + 1 == total { v } else { pick(bwd[i + 1], v) };
+        }
+        out.clear();
+        out.extend((0..len).map(|i| pick(bwd[i], fwd[i + 2 * r])));
+    };
+    let mut rows = vec![0.0f32; v.len()];
+    let mut buf = Vec::new();
+    for z in 0..n_z {
+        line(&v[z * n_x..][..n_x], n_x, &mut buf);
+        rows[z * n_x..][..n_x].copy_from_slice(&buf);
+    }
+    let mut out = vec![0.0f32; v.len()];
+    let mut col = vec![0.0f32; n_z];
+    for x in 0..n_x {
+        for z in 0..n_z {
+            col[z] = rows[z * n_x + x];
+        }
+        line(&col, n_z, &mut buf);
+        for z in 0..n_z {
+            out[z * n_x + x] = buf[z];
+        }
+    }
+    out
+}
+
+/// The mean of each sample's square of `2r + 1` samples a side, edges held.
+fn box_blur(v: &[f32], n_x: usize, n_z: usize, r: usize) -> Vec<f32> {
+    let line = |src: &[f32], len: usize, out: &mut Vec<f32>| {
+        let mut sums = vec![0.0f64; len + 1];
+        for i in 0..len {
+            sums[i + 1] = sums[i] + src[i] as f64;
+        }
+        out.clear();
+        out.extend((0..len).map(|i| {
+            let (a, b) = (i as isize - r as isize, i + r);
+            // Held edges: the samples beyond count as the end ones.
+            let lo = a.max(0) as usize;
+            let hi = b.min(len - 1);
+            let extra = (-a).max(0) as f64 * src[0] as f64 + (b.saturating_sub(len - 1)) as f64 * src[len - 1] as f64;
+            ((sums[hi + 1] - sums[lo] + extra) / (2 * r + 1) as f64) as f32
+        }));
+    };
+    let mut rows = vec![0.0f32; v.len()];
+    let mut buf = Vec::new();
+    for z in 0..n_z {
+        line(&v[z * n_x..][..n_x], n_x, &mut buf);
+        rows[z * n_x..][..n_x].copy_from_slice(&buf);
+    }
+    let mut out = vec![0.0f32; v.len()];
+    let mut col = vec![0.0f32; n_z];
+    for x in 0..n_x {
+        for z in 0..n_z {
+            col[z] = rows[z * n_x + x];
+        }
+        line(&col, n_z, &mut buf);
+        for z in 0..n_z {
+            out[z * n_x + x] = buf[z];
+        }
+    }
+    out
 }
 
 /// What a Region keeps of its basin: Keep's value, the Floor share, the
@@ -595,7 +744,7 @@ fn region_cpu(ctx: &Ctx, inputs: &[Option<&Grid>], _: &(dyn Fn() -> bool + Sync)
         seeds.push(cell(0.5, 0.5));
     }
     let h = &g.data[..n_x * n_z];
-    let inside = basin(h, n_x, n_z, &seeds);
+    let inside = basin(h, n_x, n_z, &seeds, p.f("rim_width") / spacing as f32);
     Some(vec![region_keep(h, n_x, n_z, &inside, Keep { keep: p.choice("keep"), floor: p.f("floor"), rim: p.f("rim_width"), fade: p.f("fade"), spacing: spacing as f32 })])
 }
 
@@ -661,7 +810,7 @@ pub static EXPAND: NodeSpec = NodeSpec {
     ..NodeSpec::BASE
 };
 
-fn expand_footprint(p: &Params, lod: u8, _: usize) -> Footprint {
+fn expand_footprint(p: &Params, lod: i8, _: usize) -> Footprint {
     let r = p.num("radius").abs();
     let work = work_lod(lod, r, 16.0);
     Footprint { lod: work, halo: (r / Space::spacing(work)).ceil() as u32 + 2, map: None }
@@ -694,13 +843,13 @@ mod region_tests {
                 if d < 60.0 { 40.0 + (crest - 40.0) * (d / 60.0).powi(3) + bumps } else { crest - (d - 60.0) * 3.0 }
             })
             .collect();
-        let inside = basin(&h, n, n, &[100 * n + 100]);
+        let inside = basin(&h, n, n, &[100 * n + 100], 10.0);
         for (k, &is) in inside.iter().enumerate() {
             let d = ((k % n) as f32 - 100.0).hypot((k / n) as f32 - 100.0);
-            if d < 58.0 {
+            if d < 56.0 {
                 assert!(is, "inside at {d}");
             }
-            if d > 62.0 {
+            if d > 66.0 {
                 assert!(!is, "outside at {d}");
             }
         }
@@ -713,5 +862,66 @@ mod region_tests {
         // Floor: the bottom only.
         let floor = region_keep(&h, n, n, &inside, Keep { keep: "floor", floor: 0.25, rim: 10.0, fade: 0.0, spacing: 1.0 });
         assert_eq!((floor[100 * n + 100], floor[100 * n + 155]), (1.0, 0.0));
+    }
+
+    /// A caldera of radius 80 samples on a terrain of 256: its rim cut by a
+    /// notch 60 lower and by narrow gullies right through it, gullies down
+    /// its outer slopes, a valley from the notch to the terrain's edge and a
+    /// plateau to the north as high as the rim's notch; a ripple of `wobble`
+    /// over all of it.
+    fn caldera(wobble: f32) -> Vec<f32> {
+        let n = 256;
+        (0..n * n)
+            .map(|k| {
+                let (x, z) = ((k % n) as f32 - 128.0, (k / n) as f32 - 128.0);
+                let (d, a) = (x.hypot(z), z.atan2(x));
+                let crest = 200.0 + 8.0 * (a * 5.0).sin();
+                let mut h = if d < 80.0 { 60.0 + (crest - 60.0) * (d / 80.0).powi(3) } else { (crest - (d - 80.0) * 2.0).max(100.0) };
+                // The notch, to the east, and the valley down from it.
+                if a.abs() < 0.1 && d > 70.0 {
+                    h = h.min(140.0 - (d - 80.0).max(0.0) * 0.6);
+                }
+                // Gullies 3 samples wide every 12°, through the rim and down
+                // the outer slope.
+                let g = (a.to_degrees().rem_euclid(12.0) - 6.0).abs();
+                if g < 1.0 && d > 76.0 {
+                    h -= 30.0 * (1.0 - g);
+                }
+                // A plateau to the north, beyond the rim.
+                if z < -100.0 {
+                    h = h.max(140.0);
+                }
+                h + wobble * (x * 0.37).sin() * (z * 0.29).cos()
+            })
+            .collect()
+    }
+
+    fn iou(a: &[bool], b: &[bool]) -> f64 {
+        let both = a.iter().zip(b).filter(|(a, b)| **a && **b).count();
+        let either = a.iter().zip(b).filter(|(a, b)| **a || **b).count();
+        both as f64 / either.max(1) as f64
+    }
+
+    /// The basin is the crater, its rim's notch, its gullies and the
+    /// valley beyond notwithstanding: the same, and stable under a ripple.
+    #[test]
+    fn the_basin_stops_at_a_notched_gullied_rim() {
+        let n = 256;
+        let crater: Vec<bool> = (0..n * n).map(|k| ((k % n) as f32 - 128.0).hypot((k / n) as f32 - 128.0) < 80.0).collect();
+        let h = caldera(0.0);
+        let inside = basin(&h, n, n, &[128 * n + 128], 24.0);
+        let score = iou(&inside, &crater);
+        assert!(score > 0.9, "the basin is the crater: IoU {score:.3}");
+        assert!(!inside[128 * n + 250] && !inside[5 * n + 128], "the valley and the plateau are outside");
+        assert_eq!(inside, basin(&h, n, n, &[128 * n + 128], 24.0), "the same twice");
+        let rippled = basin(&caldera(1.5), n, n, &[128 * n + 128], 24.0);
+        let moved = iou(&inside, &rippled);
+        eprintln!("IoU with the crater {score:.3}, with the rippled basin {moved:.3}");
+        assert!(moved > 0.97, "a ripple of 1.5 barely moves it: IoU {moved:.3}");
+        // One closed piece: no hole, and nothing that touches the edges.
+        let edges = (0..n).any(|i| inside[i] || inside[(n - 1) * n + i] || inside[i * n] || inside[i * n + n - 1]);
+        assert!(!edges);
+        let fade = region_keep(&h, n, n, &inside, Keep { keep: "inside", floor: 0.25, rim: 24.0, fade: 8.0, spacing: 1.0 });
+        assert!(fade[128 * n + 128] == 1.0 && fade[128 * n + 230] == 0.0);
     }
 }

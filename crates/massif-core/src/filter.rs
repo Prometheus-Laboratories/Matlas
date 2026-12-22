@@ -8,7 +8,6 @@
 
 use crate::compose::{Span, TileStack, block_top};
 use crate::coords::{BlockRect, TILE_SIZE, TilePos, local_index};
-use crate::tile::NO_FLUID;
 use crate::world::Dimension;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -17,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub const FADE: f32 = 4.0;
 
 /// Something a column can be "on".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Match {
     /// The terrain of the surface.
     Terrain(u16),
@@ -29,6 +28,54 @@ pub enum Match {
     Land,
     /// A layer painted on the column, by its number in its plane.
     Layer(Painted, u16),
+    /// Any layer of a palette of the Layers panel (its covers, object
+    /// layers, pockets and annotation layers), whatever it holds when the
+    /// brush paints (see [`Filter::resolve`]).
+    Palette(PaletteMatch),
+}
+
+/// A palette a filter asks for: saved by its name; the layers it holds
+/// are read from the registry before the filter weighs the columns.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PaletteMatch {
+    pub name: String,
+    /// The layers in the palette, as [`Filter::resolve`] last read them.
+    #[serde(skip)]
+    pub members: Vec<(Painted, u16)>,
+}
+
+impl PaletteMatch {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), members: Vec::new() }
+    }
+
+    /// The layers palette `name` holds in `reg`: its covers, object layers
+    /// (in the plane they are painted in), pockets and annotation layers,
+    /// leaving out those removed.
+    pub fn members_in(name: &str, reg: &crate::registry::Registry) -> Vec<(Painted, u16)> {
+        let mut out = Vec::new();
+        out.extend(reg.covers.iter().enumerate().filter(|(_, c)| !c.removed && c.palette == name).map(|(i, _)| (Painted::Cover, i as u16 + 1)));
+        out.extend(reg.object_layers.iter().enumerate().filter(|(_, l)| !l.removed && l.palette == name).map(|(i, l)| (if l.understory { Painted::Understory } else { Painted::Objects }, i as u16 + 1)));
+        out.extend(reg.pockets.iter().enumerate().filter(|(_, p)| !p.removed && p.palette == name).map(|(i, _)| (Painted::Pockets, i as u16 + 1)));
+        out.extend(reg.annotations.custom.iter().enumerate().filter(|(_, a)| !a.removed && a.palette == name).map(|(i, _)| (Painted::Annotation, i as u16 + 16)));
+        out
+    }
+}
+
+/// Palettes are the same by name, whatever was last read of them.
+impl PartialEq for PaletteMatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for PaletteMatch {}
+
+impl std::hash::Hash for PaletteMatch {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.name.hash(h);
+    }
 }
 
 /// A plane of layers painted on the columns, as [`crate::tile::Tile`] keeps
@@ -67,10 +114,15 @@ impl Painted {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Filter {
-    /// Act only at or above this height.
-    pub above: Option<i32>,
-    /// Act only at or below this height.
-    pub below: Option<i32>,
+    /// Act only at or above this height. A whole number is a block's
+    /// (see [`Filter::height_weight`]); with a fraction (19.375, layered
+    /// ground) the column's precise height is compared. Saved as an integer
+    /// when whole, as filters always were.
+    #[serde(with = "limit")]
+    pub above: Option<f32>,
+    /// Act only at or below this height (as [`Filter::above`]).
+    #[serde(with = "limit")]
+    pub below: Option<f32>,
     /// With both limits: act outside the band instead of inside it.
     pub beyond: bool,
     /// Soften the height limits over [`FADE`] blocks.
@@ -98,13 +150,22 @@ pub struct Filter {
     /// Do nothing near these blocks, layers or structures (see
     /// [`crate::keep_away`]).
     pub keep_away: Option<crate::keep_away::KeepAway>,
+    /// Act only near these blocks, layers or structures: within the
+    /// distance in full, fading out over the soft edge beyond (the
+    /// inverse of `keep_away`).
+    pub only_near: Option<crate::keep_away::KeepAway>,
+    /// Water judged as on a map smoothed with layers and slopes, as Flood
+    /// lays it (see [`crate::ops::under_water`]): set by
+    /// [`Filter::resolve`] from the map, never saved.
+    #[serde(skip)]
+    pub layered: bool,
 }
 
 /// Sharp height limits, as a height tool keeps to them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Band {
-    above: Option<i32>,
-    below: Option<i32>,
+    above: Option<f32>,
+    below: Option<f32>,
     /// Act outside the band (both limits set).
     beyond: bool,
 }
@@ -118,28 +179,61 @@ impl Band {
     /// whose top is not where the test acts (the brush reached it through
     /// another level) is left as the tool has it.
     pub fn hold(&self, old: f32, new: f32) -> f32 {
-        let y = block_top(old);
-        if self.beyond {
-            let (a, b) = (self.above.unwrap_or(i32::MIN), self.below.unwrap_or(i32::MAX));
-            return if y < a {
-                new.min((a - 1) as f32)
-            } else if y > b {
-                new.max((b + 1) as f32)
+        if self.beyond
+            && let (Some(a), Some(b)) = (self.above, self.below)
+        {
+            // Under the band, a block under it (a sixteenth under a limit
+            // with a fraction); over it, a block over it.
+            let step = |l: f32| if whole(l) { 1.0 } else { 1.0 / 16.0 };
+            return if at_limit(old, a) < a {
+                new.min(a - step(a))
+            } else if at_limit(old, b) > b {
+                new.max(b + step(b))
             } else {
                 new
             };
         }
-        if self.above.is_some_and(|a| y < a) || self.below.is_some_and(|b| y > b) {
+        if self.above.is_some_and(|a| at_limit(old, a) < a) || self.below.is_some_and(|b| at_limit(old, b) > b) {
             return new;
         }
         let mut h = new;
         if let Some(b) = self.below {
-            h = h.min(b as f32);
+            h = h.min(b);
         }
         if let Some(a) = self.above {
-            h = h.max(a as f32);
+            h = h.max(a);
         }
         h
+    }
+}
+
+/// A height limit of whole blocks, as filters had only those.
+fn whole(limit: f32) -> bool {
+    limit.fract() == 0.0
+}
+
+/// The height of a column at `h` as a height test with `limit` reads it:
+/// the block its top is in for a whole limit, its precise height for one
+/// with a fraction.
+fn at_limit(h: f32, limit: f32) -> f32 {
+    if whole(limit) { block_top(h) as f32 } else { h }
+}
+
+/// A height limit saved as filters always saved it, an integer, when it
+/// is whole; with its fraction otherwise. Either is read.
+mod limit {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<f32>, s: S) -> Result<S::Ok, S::Error> {
+        match *v {
+            Some(l) if super::whole(l) && l.abs() < 1e9 => s.serialize_some(&(l as i64)),
+            Some(l) => s.serialize_some(&l),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
+        Option::<f64>::deserialize(d).map(|v| v.map(|l| l as f32))
     }
 }
 
@@ -168,6 +262,8 @@ impl Default for Filter {
             facing: 180.0,
             facing_spread: 60.0,
             keep_away: None,
+            only_near: None,
+            layered: false,
         }
     }
 }
@@ -210,6 +306,7 @@ impl Filter {
             || self.bumps
             || self.facing_on
             || self.keeps_away()
+            || self.only_near.as_ref().is_some_and(|k| k.is_active())
     }
 
     /// The "Keep away from…" test, when it is on.
@@ -217,9 +314,25 @@ impl Filter {
         self.keep_away.as_ref().is_some_and(|k| k.is_active())
     }
 
+    /// Read the layers each palette of "only on" and "except on" holds in
+    /// `reg` now (see [`Match::Palette`]): before the filter weighs the
+    /// columns, after the palettes changed; and whether the map is smoothed
+    /// with layers, for its water.
+    pub fn resolve(&mut self, world: &crate::world::World) {
+        self.layered = world.meta.smooth.on;
+        let reg = &world.registry;
+        let near = [&mut self.keep_away, &mut self.only_near].into_iter().flatten().flat_map(|k| k.near.iter_mut()).filter_map(|n| if let crate::keep_away::Near::Column(m) = n { Some(m) } else { None });
+        let lists = [&mut self.only_on, &mut self.except_on].into_iter().flatten().flat_map(|l| l.iter_mut());
+        for m in lists.chain(near) {
+            if let Match::Palette(p) = m {
+                p.members = PaletteMatch::members_in(&p.name, reg);
+            }
+        }
+    }
+
     /// Whether a test asks for the layers painted on the columns.
     fn needs_layers(&self) -> bool {
-        let has = |l: &Option<Vec<Match>>| l.as_ref().is_some_and(|l| l.iter().any(|m| matches!(m, Match::Layer(..))));
+        let has = |l: &Option<Vec<Match>>| l.as_ref().is_some_and(|l| l.iter().any(|m| matches!(m, Match::Layer(..) | Match::Palette(_))));
         has(&self.only_on) || has(&self.except_on)
     }
 
@@ -248,23 +361,24 @@ impl Filter {
     /// The tests are in whole blocks, as the game has the land: a column is
     /// at the height of its top ([`block_top`]), whatever fraction of a
     /// block it carries (a map from WorldPainter keeps them) — at 63.2 it is
-    /// at 63, at or below 63 like one at 63.0.
+    /// at 63, at or below 63 like one at 63.0. A limit with a fraction of a
+    /// block (19.375, the top of three layers on block 19) is compared with
+    /// the column's precise height: layered ground in eighths of a block.
     pub fn height_weight(&self, h: f32) -> f32 {
-        let y = block_top(h);
         let fade = if self.fade { FADE } else { 0.0 };
         // How far inside a limit the column is, in blocks: 1 well inside, 0
         // outside.
-        let inside = |d: i32| {
+        let inside = |d: f32| {
             if fade > 0.0 {
-                (d as f32 / fade + 0.5).clamp(0.0, 1.0)
-            } else if d >= 0 {
+                (d / fade + 0.5).clamp(0.0, 1.0)
+            } else if d >= 0.0 {
                 1.0
             } else {
                 0.0
             }
         };
-        let lo = self.above.map(|a| inside(y - a));
-        let hi = self.below.map(|b| inside(b - y));
+        let lo = self.above.map(|a| inside(at_limit(h, a) - a));
+        let hi = self.below.map(|b| inside(b - at_limit(h, b)));
         match (lo, hi) {
             (None, None) => 1.0,
             (Some(w), None) | (None, Some(w)) => w,
@@ -284,13 +398,20 @@ impl Filter {
     }
 
     pub(crate) fn matches(c: &Column, m: &Match) -> bool {
-        match *m {
-            Match::Terrain(t) => c.terrain == t,
-            Match::Biome(b) => c.biome == b,
+        match m {
+            &Match::Terrain(t) => c.terrain == t,
+            &Match::Biome(b) => c.biome == b,
             Match::Water => c.wet,
             Match::Land => !c.wet,
-            Match::Layer(Painted::Annotation, n) => c.painted[Painted::Annotation as usize] == n || (n != 0 && c.notes.contains(&n)),
-            Match::Layer(p, n) => c.painted[p as usize] == n,
+            &Match::Layer(p, n) => Self::painted(c, p, n),
+            Match::Palette(p) => p.members.iter().any(|&(plane, n)| Self::painted(c, plane, n)),
+        }
+    }
+
+    fn painted(c: &Column, p: Painted, n: u16) -> bool {
+        match p {
+            Painted::Annotation => c.painted[Painted::Annotation as usize] == n || (n != 0 && c.notes.contains(&n)),
+            _ => c.painted[p as usize] == n,
         }
     }
 
@@ -300,13 +421,16 @@ impl Filter {
     /// together on a column (one terrain, one cover…), so any of them does.
     fn matches_all(c: &Column, only: &[Match]) -> bool {
         // The kinds: terrain, biome, water or land, then each plane.
-        let kind = |m: &Match| match *m {
+        // A palette's layers lie in several planes: palettes are a kind
+        // of their own, any of them doing.
+        let kind = |m: &Match| match m {
             Match::Terrain(_) => 0,
             Match::Biome(_) => 1,
             Match::Water | Match::Land => 2,
-            Match::Layer(p, _) => 3 + p as usize,
+            &Match::Layer(p, _) => 3 + p as usize,
+            Match::Palette(_) => 3 + Painted::ALL.len(),
         };
-        let mut asked = [false; 3 + Painted::ALL.len()];
+        let mut asked = [false; 4 + Painted::ALL.len()];
         let mut met = asked;
         for m in only {
             let k = kind(m);
@@ -377,7 +501,7 @@ impl Filter {
         let done: Vec<(BlockRect, Vec<u8>)> = parts
             .into_par_iter()
             .map(|part| {
-                let surface = Surface::gather(dim, part.expand(ring), self.needs_layers());
+                let surface = Surface::gather(dim, part.expand(ring), self.needs_layers(), self.layered);
                 let relief = self.needs_relief().then(|| surface.local_means(ring));
                 // The slope of every column, from the heights alone.
                 let (sw, sd) = (surface.rect.width() as usize, surface.rect.depth() as usize);
@@ -407,9 +531,15 @@ impl Filter {
                     }
                 });
                 if let Some(keep) = self.keep_away.as_ref().filter(|k| k.is_active()) {
-                    let far = keep.weights(dim, part);
+                    let far = keep.weights_on(dim, part, self.layered);
                     for (v, f) in out.iter_mut().zip(far) {
                         *v = ((*v as u32 * f as u32 + 127) / 255) as u8;
+                    }
+                }
+                if let Some(near) = self.only_near.as_ref().filter(|k| k.is_active()) {
+                    let far = near.weights_on(dim, part, self.layered);
+                    for (v, f) in out.iter_mut().zip(far) {
+                        *v = ((*v as u32 * (255 - f) as u32 + 127) / 255) as u8;
                     }
                 }
                 (part, out)
@@ -429,6 +559,35 @@ impl Filter {
 
 /// Blocks around a column the slope is measured over, each way.
 pub const SLOPE_REACH: i32 = 4;
+
+/// The height of the ground and its slope, in degrees, at every column of
+/// `rect` (row-major; NaN for both where there is no column, the slope NaN
+/// where the ground is under water), the slope measured as the slope filter
+/// and the Slope view of the map measure it.
+/// Without `slopes`, the heights alone (the slopes all NaN).
+pub fn heights_and_slopes(dim: &Dimension, rect: BlockRect, slopes: bool) -> (Vec<f32>, Vec<f32>) {
+    let ring = if slopes { SLOPE_REACH } else { 0 };
+    let surface = Surface::gather(dim, rect.expand(ring), false, false);
+    let (sw, sd) = (surface.rect.width() as usize, surface.rect.depth() as usize);
+    let all: Vec<f32> = surface.columns.iter().map(|c| c.map_or(f32::NAN, |c| c.height)).collect();
+    let gradients = slopes.then(|| trend_gradients(&all, sw, sd, SLOPE_REACH));
+    let (w, d) = (rect.width().max(0) as usize, rect.depth().max(0) as usize);
+    let (mut heights, mut out) = (vec![f32::NAN; w * d], vec![f32::NAN; w * d]);
+    heights.par_chunks_mut(w.max(1)).zip(out.par_chunks_mut(w.max(1))).enumerate().for_each(|(j, (hs, ss))| {
+        let z = rect.z0 + j as i32;
+        for (i, (h, s)) in hs.iter_mut().zip(ss.iter_mut()).enumerate() {
+            let at = surface.index(rect.x0 + i as i32, z);
+            *h = all[at];
+            if let Some(g) = &gradients
+                && surface.columns[at].is_some_and(|c| !c.wet)
+            {
+                let (gx, gz) = g[at];
+                *s = gx.hypot(gz).atan().to_degrees();
+            }
+        }
+    });
+    (heights, out)
+}
 
 /// The slope, in degrees, of the plane that best fits the heights around a
 /// point (least squares over a square of `2 r + 1` samples a side): the
@@ -579,7 +738,9 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
-    pub(crate) fn gather(dim: &Dimension, rect: BlockRect, layers: bool) -> Self {
+    /// The columns of `rect`; their layers read with `layers`, their water
+    /// as on a `layered` map or not (see [`crate::ops::under_water`]).
+    pub(crate) fn gather(dim: &Dimension, rect: BlockRect, layers: bool, layered: bool) -> Self {
         let width = rect.width() as usize;
         let mut columns: Vec<Option<Column>> = vec![None; width * rect.depth() as usize];
         // In bands, one per row of tiles, filled in parallel; the ground
@@ -645,7 +806,7 @@ impl Surface {
                             height,
                             terrain,
                             biome: biomes[cell],
-                            wet: fluid != NO_FLUID && fluid as f32 > height,
+                            wet: crate::ops::under_water(height, fluid, layered),
                             slope: 0.0,
                             relief: 0.0,
                             aspect: None,
@@ -867,7 +1028,7 @@ mod tests {
     fn the_facing_test_reads_the_map() {
         // A pyramid: each of its four sides faces its own way.
         let mut dim = Dimension::new(DimensionKind::Overworld, -64, 320);
-        let mut tile = Tile::ground(60.0, 1, NO_FLUID);
+        let mut tile = Tile::ground(60.0, 1, crate::tile::NO_FLUID);
         for z in 0..128i32 {
             for x in 0..128i32 {
                 let d = (x - 64).abs().max((z - 64).abs());
@@ -909,8 +1070,8 @@ mod tests {
     #[test]
     fn height_bands_with_and_without_fade() {
         let mut f = Filter {
-            above: Some(60),
-            below: Some(100),
+            above: Some(60.0),
+            below: Some(100.0),
             ..Filter::default()
         };
         assert_eq!(f.height_weight(59.0), 0.0);
@@ -927,7 +1088,7 @@ mod tests {
         assert!(f.height_weight(57.0) < 0.01);
         assert!(f.height_weight(63.0) > 0.99);
         let only_above = Filter {
-            above: Some(70),
+            above: Some(70.0),
             ..Filter::default()
         };
         assert_eq!(only_above.height_weight(500.0), 1.0);
@@ -935,7 +1096,7 @@ mod tests {
         // In whole blocks: 69.9 and 63.2 are at 70 and 63.
         assert_eq!(only_above.height_weight(69.9), 1.0);
         let at_or_below = Filter {
-            below: Some(63),
+            below: Some(63.0),
             ..Filter::default()
         };
         assert_eq!(at_or_below.height_weight(63.2), 1.0);
@@ -948,7 +1109,7 @@ mod tests {
     #[test]
     fn height_tools_stop_at_the_limits() {
         let at_or_below = Filter {
-            below: Some(63),
+            below: Some(63.0),
             ..Filter::default()
         }
         .band()
@@ -960,15 +1121,15 @@ mod tests {
         // Above the limit, the test does not act: left alone.
         assert_eq!(at_or_below.hold(70.0, 75.0), 75.0);
         let above = Filter {
-            above: Some(70),
+            above: Some(70.0),
             ..Filter::default()
         }
         .band()
         .unwrap();
         assert_eq!(above.hold(74.0, 66.0), 70.0);
         let beyond = Filter {
-            above: Some(60),
-            below: Some(80),
+            above: Some(60.0),
+            below: Some(80.0),
             beyond: true,
             ..Filter::default()
         }
@@ -978,11 +1139,41 @@ mod tests {
         assert_eq!(beyond.hold(90.0, 70.0), 81.0);
         // Faded limits soften the tests: no sharp limit to keep to.
         let faded = Filter {
-            below: Some(63),
+            below: Some(63.0),
             fade: true,
             ..Filter::default()
         };
         assert_eq!(faded.band(), None);
+    }
+
+    /// Jack (layered maps): "At or above" and "At or below" take a height
+    /// with its fraction, as the Info panel shows them (19.375, three
+    /// layers on block 19), compared with the column's precise height;
+    /// whole numbers keep their whole blocks, and are saved as before.
+    #[test]
+    fn height_limits_take_decimals() {
+        let above = Filter { above: Some(19.375), ..Filter::default() };
+        assert_eq!(above.height_weight(19.375), 1.0);
+        assert_eq!(above.height_weight(19.5), 1.0);
+        assert_eq!(above.height_weight(19.25), 0.0, "two layers lie under three");
+        // A whole 19 counts the layers on block 19 as at 19, or 20 from
+        // half a block up.
+        let whole = Filter { above: Some(20.0), ..Filter::default() };
+        assert_eq!((whole.height_weight(19.25), whole.height_weight(19.5)), (0.0, 1.0));
+        let below = Filter { below: Some(18.875), ..Filter::default() };
+        assert_eq!((below.height_weight(18.875), below.height_weight(18.9)), (1.0, 0.0));
+        let band = Filter { above: Some(19.125), below: Some(19.75), ..Filter::default() }.band().unwrap();
+        assert_eq!(band.hold(19.5, 20.4), 19.75);
+        assert_eq!(band.hold(19.5, 18.0), 19.125);
+        let outside = Filter { above: Some(19.125), below: Some(19.75), beyond: true, ..Filter::default() }.band().unwrap();
+        assert_eq!(outside.hold(18.0, 19.5), 19.0625);
+        // Saved: whole numbers as integers, as always; read either way.
+        let saved = serde_json::to_string(&Filter { above: Some(63.0), below: Some(19.375), ..Filter::default() }).unwrap();
+        assert!(saved.contains("\"above\":63,") && saved.contains("\"below\":19.375"), "{saved}");
+        let old: Filter = serde_json::from_str(r#"{"above":70,"below":90}"#).unwrap();
+        assert_eq!((old.above, old.below), (Some(70.0), Some(90.0)));
+        let back: Filter = serde_json::from_str(&saved).unwrap();
+        assert_eq!((back.above, back.below), (Some(63.0), Some(19.375)));
     }
 
     #[test]
@@ -1058,7 +1249,7 @@ mod tests {
         // A tile at 60 with a 10-block-high square plateau in it, half of it
         // under water.
         let mut dim = Dimension::new(DimensionKind::Overworld, -64, 320);
-        let mut tile = Tile::ground(60.0, 1, NO_FLUID);
+        let mut tile = Tile::ground(60.0, 1, crate::tile::NO_FLUID);
         for z in 40..60 {
             for x in 40..60 {
                 tile.top.set(local_index(x, z), 70.0);
@@ -1073,7 +1264,7 @@ mod tests {
         let rect = BlockRect::new(0, 0, 128, 128);
 
         let high = Filter {
-            above: Some(65),
+            above: Some(65.0),
             ..Filter::default()
         }
         .mask(&dim, rect);

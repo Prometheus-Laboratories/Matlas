@@ -114,6 +114,11 @@ pub struct Compiled {
     pub space: Space,
     /// Samples a side the simulations run at, at most.
     pub sim_res: u32,
+    /// The simulations may run finer than a block, when `sim_res` is more
+    /// than the terrain's size: the viewer's and the height maps' graphs.
+    /// Apply, Live and the map's own views keep them a sample a block at
+    /// most.
+    pub fine: bool,
     /// In an order where every node comes after its inputs.
     pub nodes: Vec<CNode>,
     index: HashMap<String, usize>,
@@ -130,7 +135,7 @@ impl std::fmt::Debug for dyn Env {
 impl Compiled {
     /// The context of node `n`'s kernel making `rect` at `lod`, with the
     /// fields driving its settings and where its inputs were read.
-    pub fn ctx<'a>(&'a self, n: usize, lod: u8, rect: Rect, driven: &'a [Option<&'a [f32]>], reads: &'a [Option<(u8, Rect)>]) -> Ctx<'a> {
+    pub fn ctx<'a>(&'a self, n: usize, lod: i8, rect: Rect, driven: &'a [Option<&'a [f32]>], reads: &'a [Option<(i8, Rect)>]) -> Ctx<'a> {
         let node = &self.nodes[n];
         Ctx { space: &self.space, lod, rect, seed: node.seed, params: &node.params, driven, reads, env: &*self.env, geos: &[], stats: &[] }
     }
@@ -174,11 +179,49 @@ impl Compiled {
         self.nodes[n].spec.outputs[port as usize].kind
     }
 
-    /// The level of detail simulations run at.
-    pub fn sim_lod(&self) -> u8 {
-        self.space.lod_for(self.sim_res)
+    /// The level of detail simulations run at: finer than a block only
+    /// for a graph made [`Self::fine`].
+    pub fn sim_lod(&self) -> i8 {
+        if self.fine { self.space.lod_for_fine(self.sim_res) } else { self.space.lod_for(self.sim_res) }
     }
 }
+
+/// Where the graph's heights stand in the world, as its active Map Output
+/// says, for a terrain stretched `scale` times over the map of sea level
+/// `sea`: the world's height of the graph's `h` is `y0 + h · gain` (see
+/// [`Space::ground`]). Keep proportions (a new graph's): shrunk about the
+/// sea level as much as the terrain is, never stretched taller, so that
+/// what stood over the sea still does; World range: the graph's
+/// [`HEIGHT_RANGE`] from Ground from to Ground to (a graph of before, 0 to
+/// 320: a unit a block).
+pub fn ground_range(graph: &Graph, scale: f64, sea: f32) -> (f32, f32) {
+    let out = graph.nodes.values().filter(|n| n.kind == "output.map").find(|n| n.params.get("active").and_then(|v| v.as_bool()) != Some(false));
+    let get = |name: &str, default: f64| out.and_then(|n| n.params.get(name)).and_then(|v| v.as_f64()).unwrap_or(default) as f32;
+    if out.and_then(|n| n.params.get("heights")).and_then(|v| v.as_str()) == Some("range") {
+        let lo = get("y_min", 0.0);
+        let gain = (get("y_max", HEIGHT_RANGE as f64) - lo) / HEIGHT_RANGE;
+        (lo, if gain.abs() < 1e-3 { 1e-3 } else { gain })
+    } else {
+        let gain = scale.min(1.0) as f32;
+        (sea * (1.0 - gain), gain)
+    }
+}
+
+/// The graph's ground range into `space` (see [`ground_range`]), its sea,
+/// a height of the world, brought into the graph's heights.
+/// `world_sea` is the world's sea level, which Keep proportions shrinks the
+/// heights about, the graph's sea or not.
+pub fn settle_ground(graph: &Graph, space: &mut Space, world_sea: f32) {
+    space.ground = ground_range(graph, space.scale, world_sea);
+    if space.has_sea() {
+        space.sea_level = space.graph_y(space.sea_level).max(crate::model::NO_SEA + 1.0);
+    }
+}
+
+/// The span of the graph's heights, 0 to 100 % of the terrain's height,
+/// in the graph's own units: what the Map Output's ground range spreads
+/// over the world.
+pub const HEIGHT_RANGE: f32 = 320.0;
 
 /// An input as written: the node and output it comes from, and what goes
 /// between.
@@ -189,8 +232,10 @@ struct Wire {
     conversion: Conversion,
 }
 
-/// Checks and orders `graph` over `space` (whose size, seed and sea level
-/// the graph's own `terrain` settings override), simulations running at
+/// Checks and orders `graph` over `space` (whose seed and sea level the
+/// graph's own `terrain` settings override, and its size too when the graph
+/// has one other than the default, the space covering the same blocks of
+/// the map; see [`crate::world::space_of`]), simulations running at
 /// up to `sim_res` samples a side, with no map and no files.
 pub fn compile(graph: &Graph, space: Space, sim_res: u32) -> (Compiled, Vec<Diagnostic>) {
     compile_in(graph, space, sim_res, Arc::new(NoEnv))
@@ -215,13 +260,18 @@ pub fn compile_in(graph: &Graph, mut space: Space, sim_res: u32, env: Arc<dyn En
     if newer {
         diags.push(Diagnostic::error("version", format!("made with a newer Massif (format version {}); this one reads up to {}", graph.version, crate::model::VERSION)));
     }
-    if let Some(size) = graph.terrain.size {
-        space.size = size.clamp(16, 1 << 17);
+    // The graph's own size, over the blocks the caller's space covers (the
+    // app's space has it already); a graph at the default size takes the
+    // caller's, as a test's or a bench's.
+    let own = graph.terrain.size.clamp(16, 1 << 17);
+    if own != crate::model::Terrain::DEFAULT_SIZE && own != space.size {
+        space.scale *= space.size as f64 / own as f64;
+        space.size = own;
     }
     space.seed = graph.terrain.seed;
-    if let Some(sea) = graph.terrain.sea_level {
-        space.sea_level = sea;
-    }
+    let world_sea = space.sea_level;
+    space.sea_level = graph.terrain.sea_in(space.sea_level);
+    settle_ground(graph, &mut space, world_sea);
 
     // Each node's type, settings and inputs.
     struct Pending {
@@ -464,7 +514,7 @@ pub fn compile_in(graph: &Graph, mut space: Space, sim_res: u32, env: Arc<dyn En
         MapOutput { node: n, inputs }
     });
     let Builder { space, nodes, index, .. } = b;
-    (Compiled { space, sim_res: sim_res.max(16), nodes, index, output, env }, diags)
+    (Compiled { space, sim_res: sim_res.max(16), fine: false, nodes, index, output, env }, diags)
 }
 
 /// What feeds a node.
@@ -489,6 +539,11 @@ impl Builder {
         let seed = mix32(params.seed().unwrap_or(0) ^ self.terrain_seed);
         let mut h = Fnv::default();
         h.write(spec.id.as_bytes());
+        // Two versions of a type given the same settings make different
+        // results (Peaks 2 stands three summits where 1 stood one).
+        if spec.version != 1 {
+            h.write_u16(spec.version);
+        }
         params.hash_into(&mut h);
         h.write_u32(seed);
         let feeds: Vec<Option<(usize, u8)>> = inputs.iter().copied().chain(open.iter().map(|o| Some(o.1))).chain(driven.iter().copied()).collect();
@@ -503,6 +558,10 @@ impl Builder {
         }
         h.write_u32(self.space.size);
         h.write_u32(self.space.sea_level.to_bits());
+        if self.space.ground != (0.0, 1.0) {
+            h.write_u32(self.space.ground.0.to_bits());
+            h.write_u32(self.space.ground.1.to_bits());
+        }
         if matches!(spec.kernel, Kernel::Global { .. } | Kernel::Stats { .. } | Kernel::Geometry { .. }) {
             h.write_u32(self.sim_res);
         }
@@ -512,6 +571,9 @@ impl Builder {
                 h.write_u64(self.env.map_revision());
                 h.write_i32(self.space.x0);
                 h.write_i32(self.space.z0);
+                if self.space.scale != 1.0 {
+                    h.write_u64(self.space.scale.to_bits());
+                }
             }
             Reads::Files => {
                 for (p, v) in spec.params.iter().zip(params.values()) {

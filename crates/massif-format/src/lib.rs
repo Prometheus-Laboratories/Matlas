@@ -166,6 +166,14 @@ struct DimDoc {
     /// Id of the `AREA` section holding the graph areas, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     areas: Option<u32>,
+    /// Its villages, districts, buildings and walls (1.6 on), kept in the
+    /// metadata: a few numbers each.
+    #[serde(default, skip_serializing_if = "massif_core::settlements::Settlements::is_empty")]
+    settlements: massif_core::settlements::Settlements,
+    /// The trees of Forest nodes (1.5 on): where each stands, packed (see
+    /// [`massif_core::forest`]).
+    #[serde(default, skip_serializing_if = "massif_core::forest::Forest::is_empty")]
+    forest: massif_core::forest::Forest,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -375,6 +383,8 @@ impl Layout {
                 caves: dim.caves.to_vec(),
                 structures,
                 areas,
+                settlements: (*dim.settlements).clone(),
+                forest: (*dim.forest).clone(),
             });
         }
         Ok(dims)
@@ -963,6 +973,12 @@ fn read_dims(parsed: &Parsed, docs: &[DimDoc], frames: &mut Frames, keep: bool) 
             };
             dimension.areas = massif_core::areas::decode(raw).map_err(FormatError::Corrupt)?;
         }
+        if !dim.settlements.is_empty() {
+            dimension.settlements = std::sync::Arc::new(dim.settlements.clone());
+        }
+        if !dim.forest.is_empty() {
+            dimension.forest = std::sync::Arc::new(dim.forest.clone());
+        }
         dims.push(dimension);
     }
     if dims.is_empty() {
@@ -983,6 +999,8 @@ fn read_from(src: &dyn Source) -> Result<World> {
     let mut parsed = parse(src)?;
     let mut frames = Frames::new();
     let dims = read_dims(&parsed, &parsed.meta.dimensions, &mut frames, !parsed.points.is_empty())?;
+    // The built-in species of a map of before 1.5.1 keep their grand trees.
+    massif_core::species::migrate(&mut parsed.meta.registry);
     let mut points: Vec<SavePoint> = Vec::with_capacity(parsed.points.len());
     for (i, doc) in std::mem::take(&mut parsed.points).into_iter().enumerate() {
         // A point saved before versions had identifiers: its identifier is
@@ -994,7 +1012,10 @@ fn read_from(src: &dyn Source) -> Result<World> {
         meta.head = Some(id);
         let world = World {
             meta,
-            registry: doc.registry.unwrap_or_else(|| parsed.meta.registry.clone()),
+            registry: doc.registry.map(|mut r| {
+                massif_core::species::migrate(&mut r);
+                r
+            }).unwrap_or_else(|| parsed.meta.registry.clone()),
             dims: read_dims(&parsed, &doc.dimensions, &mut frames, true)?,
             points: Vec::new(),
         };
@@ -1017,6 +1038,12 @@ fn read_from(src: &dyn Source) -> Result<World> {
     // A map saved before versions stands on its last point.
     if meta.head.is_none() {
         meta.head = points.last().map(|p| p.id);
+    }
+    let mut dims = dims;
+    // The streams of 1.4 and 1.5 were cut into the land: it is given back,
+    // the streams made on export.
+    for dim in &mut dims {
+        massif_core::streams::migrate(dim, &parsed.meta.registry.streams);
     }
     Ok(World {
         meta,
@@ -1218,6 +1245,7 @@ pub(crate) mod tests {
             source: massif_core::structures::StructureSource::User,
             recipe: None,
             ground: Vec::new(),
+            owner: None,
         };
         hut.finish();
         hist.edit(&mut world, 0).structures_mut().push(std::sync::Arc::new(hut));
@@ -1336,6 +1364,27 @@ pub(crate) mod tests {
         assert_eq!(back.dims[0].caves, world.dims[0].caves);
         let mut ground = back.dims[0].ground().clone();
         assert_eq!(ground.tile_mut(pos).unwrap().caves.get(5), 1);
+    }
+
+    /// A dimension's villages and buildings are saved with it; a map
+    /// without any is written as before.
+    #[test]
+    fn settlements_round_trip() {
+        use massif_core::settlements::*;
+        let mut world = sample_world();
+        let plain = to_bytes(&mut world);
+        assert!(!String::from_utf8_lossy(&plain).contains("\"settlements\""), "nothing written for no village");
+        let mut s = Settlements::default();
+        let id = s.take_id();
+        s.villages.push(Village { id, name: "Northbrook".into(), outline: vec![[0, 0], [40, 0], [40, 40], [0, 40]], districts: Vec::new(), pack: None, seed: 3, locked: true });
+        let b = s.take_id();
+        s.buildings.push(Building::new(b, [4, 64, 4], BuildingSource::Architecture { pack: "preview".into(), style: "House".into() }));
+        s.settle(b);
+        world.dims[0].settlements = std::sync::Arc::new(s);
+        let bytes = to_bytes(&mut world);
+        let back = read(&bytes).unwrap();
+        assert_eq!(back.dims[0].settlements, world.dims[0].settlements);
+        assert_eq!(back.dims[0].settlements.buildings[0].village, Some(id));
     }
 
     #[test]

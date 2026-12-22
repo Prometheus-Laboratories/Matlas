@@ -6,7 +6,7 @@ Every type of node a terrain graph of Massif can use, with its inputs, outputs, 
 
 ## How a graph is built
 
-- A graph is a JSON object: `{ "format": "massif.terrain-graph", "version": 3, "terrain": { … }, "nodes": { … } }`. Only `nodes` is needed; `terrain` may give the terrain's `size` (blocks a side, the map's own when left out), its `seed` and its `sea_level`.
+- A graph is a JSON object: `{ "format": "massif.terrain-graph", "version": 3, "terrain": { … }, "nodes": { … } }`. Only `nodes` is needed; `terrain` may give the terrain's `size` (blocks a side, the map's own when left out), its `seed`, its `sea_level`, and `sea`: false for a graph without a sea (no water but the Map Output's Water).
 - Each node has an id of its own (letters, digits, `_` and `-`), by which the others refer to it and which never changes, and a `type` from this catalogue. `name` is what the editor shows, free to change. Their order does not matter.
 - An input names what feeds it: a node's name (its first output), or `name.output` for another of its outputs. An optional input left out stands for what the catalogue says; a required one left out breaks the node, and what follows it.
 - Settings left out take their defaults; a number outside a setting's range is brought back into it, with a warning.
@@ -63,7 +63,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "map": { "type": "input.map" },
     "out": { "type": "output.map", "inputs": { "height": "map" } }
@@ -99,7 +98,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "heightmap": { "type": "input.heightmap", "params": { "file": "heightmap.png" } },
     "out": { "type": "output.map", "inputs": { "height": "heightmap" } }
@@ -136,7 +134,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "image": { "type": "input.image", "params": { "file": "heightmap.png" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "image" } },
@@ -162,7 +159,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "baked": { "type": "input.baked", "params": { "file": "file.mbake" } },
     "out": { "type": "output.map", "inputs": { "height": "baked" } }
@@ -193,7 +189,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "file_input": { "type": "legacy.file_input", "params": { "path": "heightmap.png" } },
     "out": { "type": "output.map", "inputs": { "height": "file_input" } }
@@ -217,7 +212,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "constant": { "type": "pattern.constant" },
     "out": { "type": "output.map", "inputs": { "height": "constant" } }
@@ -248,7 +242,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "fbm": { "type": "noise.fbm" },
     "out": { "type": "output.map", "inputs": { "height": "fbm" } }
@@ -275,7 +268,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "eroded": { "type": "noise.eroded" },
     "out": { "type": "output.map", "inputs": { "height": "eroded" } }
@@ -302,7 +294,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "cells": { "type": "noise.cells" },
     "out": { "type": "output.map", "inputs": { "height": "cells" } }
@@ -328,7 +319,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "gradient": { "type": "pattern.gradient", "params": { "ends": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.value": "gradient" } },
@@ -356,7 +346,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "shape" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -384,7 +373,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "rocks" } },
     "rocks": { "type": "legacy.rocks" }
@@ -394,7 +382,7 @@ Outputs:
 
 ## Shapes
 
-### Mountain — `mountain.single`
+### Mountain — `mountain.single@2`
 
 One mountain in the middle of the terrain, a summit with ridges running down its flanks: light, fast, and a base for erosion. Scale is how wide the mountain is at its foot, Height how high its summit rises; Style gives it its character and Bulk how massive it is. It stands in the middle of the terrain and rises from 0: move, turn and copy it with Transform, set several side by side with Combine (Max), and give it its valleys with erosion. Reduce details leaves out the finest relief, for a faster preview or for erosion to make it.
 
@@ -405,7 +393,7 @@ Outputs:
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
-| `scale` | number | 1500 | 32 to 65536 blocks | How wide the mountain is at its foot, in blocks. Usually 128 to 8000. |
+| `scale` | number | 2600 | 32 to 65536 blocks | How wide the mountain is at its foot, in blocks. Usually 128 to 8000. |
 | `height` | number | 240 | 0 to 4096 blocks | How high its summit rises, in blocks. Usually 0 to 600. A field connected to the input `@height` drives it place by place. |
 | `style` | choice | `basic` | `basic`, `eroded`, `old`, `alpine`, `strata` | The mountain's character. `basic`: A summit with ridges running down from it. `eroded`: Gullies between the ridges, as water would wear them. `old`: Worn down: a rounded top and broad shoulders. `alpine`: Sharp crests and steep faces around a pointed summit. `strata`: Laid in beds of rock: ledges along its flanks. |
 | `bulk` | choice | `medium` | `low`, `medium`, `high` | How massive it is, from a slender peak to a broad massif. `low`: A slender peak: the flanks fall away from the summit. `medium`: Between the two. `high`: A massive mountain: high all the way to its edges. |
@@ -414,10 +402,9 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "single" } },
-    "single": { "type": "mountain.single" }
+    "single": { "type": "mountain.single@2" }
   }
 }
 ```
@@ -450,7 +437,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "alpine": { "type": "mountain.alpine" },
     "out": { "type": "output.map", "inputs": { "height": "alpine" } }
@@ -486,7 +472,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "rounded" } },
     "rounded": { "type": "mountain.rounded" }
@@ -514,7 +499,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "full_range": { "type": "mountain.full_range" },
     "out": { "type": "output.map", "inputs": { "height": "full_range" } }
@@ -522,7 +506,7 @@ Outputs:
 }
 ```
 
-### Drawn range — `mountain.range`
+### Drawn range — `mountain.range@2`
 
 A range of mountains along a line drawn on the terrain: a crest of summits and saddles, with side ridges running down to its feet. Draw the Spine on the viewer: the crest follows it, summits about Peak spacing apart with saddles between (Saddles: how deep), and side ridges (Spurs) run down the flanks every Spur spacing, valleys between them. Width is the range's width from foot to foot; each point of the spine can make it higher or wider there. Asymmetry makes one side steeper (positive: the left of the way the spine runs). Edges can ease the relief down before the terrain's edges. Combine with a coastline or a plain with Max, or Add with Base 0.
 
@@ -552,15 +536,14 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "range" } },
-    "range": { "type": "mountain.range", "params": { "spine": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }] } }
+    "range": { "type": "mountain.range@2", "params": { "spine": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }] } }
   }
 }
 ```
 
-### Peaks — `mountain.peaks`
+### Peaks — `mountain.peaks@2`
 
 Summits placed by hand, each with its height and reach: horns with ridges (arêtes) running down from the top. Place the peaks on the viewer; each has its own height and radius. Arêtes is how many main ridges run down from each summit (3 or 4 for a horn like the Matterhorn), Arête strength how deep the faces between them are cut. Where peaks meet, the higher one wins, with a saddle between. Add them to a range or a massif for the mountain everyone must recognise.
 
@@ -584,17 +567,16 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "peaks" } },
-    "peaks": { "type": "mountain.peaks", "params": { "peaks": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } }
+    "peaks": { "type": "mountain.peaks@2", "params": { "peaks": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } }
   }
 }
 ```
 
-### Volcano — `mountain.volcano@2`
+### Volcano — `mountain.volcano@4`
 
-Volcanoes placed by hand, worn as real ones are: ravines and gullies down their flanks, lava flows standing over them, a crater with a broken rim, smaller cones on their sides. Place each volcano on the viewer with its height and radius; with none placed, one stands in the middle of the terrain. The kind sets its profile. Crater is the crater's width as a share of the radius, Crater depth how far below the rim its floor lies; Breach how deeply its rim is broken on one side. Gullies is how deeply ravines cut the flanks and Gully count how many run down each volcano; Lava flows how many young flows stand over them; Cones the smaller vents on the flanks; Erosion wears the flanks further. Size scales every radius; Lake fills the crater with water, its surface out of Water. It looks worn with no Erosion node after it. On an island, take the Max with the sea floor.
+Volcanoes placed by hand, worn as real ones are: ravines and gullies down their flanks, lava flows standing over them, a crater with a broken rim, smaller cones on their sides. With none placed, one volcano stands in the middle of the terrain: Size sets how wide its foot is (at 1 it spans the terrain) and Height how high its summit rises over Ground level, the plain around it. Place volcanoes on the viewer for more, each with its own height and radius, Size scaling their radii. The kind sets its profile. Crater is the crater's width as a share of the radius, Crater depth how far below the rim its floor lies; Breach how deeply its rim is broken on one side. Gullies is how deeply ravines cut the flanks and Gully count how many run down each volcano; Lava flows how many young flows stand over them; Cones the smaller vents on the flanks; Erosion wears the flanks further. Lake fills the crater with water, its surface out of Water. On an island, take the Max with the sea floor.
 
 Outputs:
 
@@ -605,32 +587,32 @@ Outputs:
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
 | `volcanoes` | points | none | up to 16; each `x`, `z`, `height`, `radius` | The volcanoes, placed on the viewer, each with its height and radius. |
-| `kind` | choice | `strato` | `strato`, `shield`, `cinder`, `collapsed` | The kind of volcano: its profile and its crater. `strato`: Steep and concave, a small crater at the top, ravines down its flanks: Fuji, Mayon, Etna. `shield`: Broad and gentle, its top a wide dome with a pit, lava flows down its sides: Mauna Loa. `cinder`: A small, straight-sided cone with a deep crater. `collapsed`: A caldera worn by time: an irregular, notched rim, steep walls down to a flat floor, deep gullies between sharp ridges outside. |
-| `base` | number | 70 | -2048 to 4096 blocks | The height of the ground around it, in blocks (0 to add it to another relief). Usually -64 to 320. |
-| `size` | number | 1 | 0.05 to 4 | How large every volcano is drawn: its radius times this. Usually 0.1 to 1.5. |
+| `kind` | choice | `strato` | `strato`, `shield`, `cinder` | The kind of volcano: its profile and its crater. `strato`: Steep and concave, a small crater at the top, ravines down its flanks: Fuji, Mayon, Etna. `shield`: Broad and gentle, its top a wide dome with a pit, lava flows down its sides: Mauna Loa. `cinder`: A small, straight-sided cone with a deep crater. |
+| `size` | number | 0.8 | 0.05 to 4 | How wide the volcano's foot is when none is placed: at 1 it spans the whole terrain. Placed volcanoes: their radius times this. Usually 0.1 to 1.5. |
+| `height` | number | 180 | 0 to 4096 blocks | How high the summit rises over the ground around it when none is placed. In blocks. Usually 0 to 1024. |
+| `base` | number | 70 | -2048 to 4096 blocks | The height of the plain the volcano stands on: it raises or lowers the whole volcano (0 to add it to another relief). In blocks. Usually -64 to 320. |
 | `crater` | number | 0.1 | 0 to 0.6 | How wide the crater is, as a share of the radius. |
-| `crater_depth` | number | 30 | 0 to 1024 blocks | How far below the rim the crater's floor lies, in blocks. Usually 0 to 200. |
-| `breach` | number | 0.5 | 0 to 1 | How deeply the crater's rim is broken on one side, a ravine running down from the gap. |
+| `crater_depth` | number | 30 | 0 to 1024 blocks | How far below the rim the crater's floor lies. In blocks. Usually 0 to 200. |
+| `breach` | number | 0 | 0 to 1 | How deeply the crater's rim is broken on one side, a ravine running down from the gap. |
 | `gullies` | number | 0.6 | 0 to 1 | How deeply ravines and gullies cut the flanks. |
 | `gully_count` | integer | 18 | 3 to 96 | How many ravines run down each volcano; finer gullies branch between them. |
-| `flows` | integer | 3 | 0 to 16 | How many young lava flows stand over the flanks of each volcano. |
+| `flows` | integer | 0 | 0 to 16 | How many young lava flows stand over the flanks of each volcano. |
 | `erosion` | number | 0 | 0 to 1 | How worn the flanks are: deeper gullies and sharper ridges between them. |
-| `lake` | number | 0 | 0 to 1024 blocks | How deep the water stands over the crater's floor, in blocks (0: dry); its surface comes out of Water, for the Map's Water. Usually 0 to 120. |
-| `cones` | integer | 4 | 0 to 16 | How many smaller cones stand on each volcano's flanks. |
+| `lake` | number | 0 | 0 to 1024 blocks | How deep the water stands over the crater's floor (0: dry); its surface comes out of Water, for the Map's Water. In blocks. Usually 0 to 120. |
+| `cones` | integer | 0 | 0 to 16 | How many smaller cones stand on each volcano's flanks. |
 | `roughness` | number | 0.4 | 0 to 1 | How much small relief it carries. |
 | `seed` | seed | — | 0 to 4294967295 | Another seed gives another variation of the same settings. Left out, it comes from the node's name. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "volcano" } },
-    "volcano": { "type": "mountain.volcano@2", "params": { "volcanoes": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } }
+    "volcano": { "type": "mountain.volcano@4", "params": { "volcanoes": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } }
   }
 }
 ```
 
-### Mesas and buttes — `plateau.mesa`
+### Mesas and buttes — `plateau.mesa@2`
 
 Flat-topped tablelands cut by cliffs: mesas, buttes standing alone, stepped walls of rock layers, talus at their feet. Coverage is the share of the ground left high, Scale the size of the mesas: small ones stand alone as buttes. Cliff is how sheer their walls are, Layers how many steps the rock beds make in them, Talus how far the scree spreads at their feet. Dissection cuts canyons into the tablelands. Connect a mask to Area to say where they rise.
 
@@ -645,30 +627,29 @@ Outputs:
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
-| `height` | number | 60 | 0 to 2048 blocks | How high the tops stand over Base, in blocks. Usually 0 to 200. A field connected to the input `@height` drives it place by place. |
+| `height` | number | 60 | 0 to 2048 blocks | How high the tops stand over Base. In blocks. Usually 0 to 164. A field connected to the input `@height` drives it place by place. |
 | `base` | number | 70 | -2048 to 4096 blocks | The height of the ground around it, in blocks (0 to add it to another relief). Usually -64 to 320. |
-| `scale` | number | 900 | 32 to 32000 blocks | The size of the mesas, in blocks. Usually 100 to 4000. |
+| `scale` | number | 900 | 32 to 32000 blocks | The size of the mesas. In blocks. Usually 100 to 4000. |
 | `coverage` | number | 0.45 | 0 to 1 | The share of the ground left high. |
 | `cliff` | number | 0.85 | 0 to 1 | How sheer the walls are. |
 | `layers` | integer | 3 | 0 to 16 | How many steps the rock beds make in the walls. |
-| `talus` | number | 0.5 | 0 to 1 | How far scree spreads at the feet of the walls. |
+| `talus` | number | 0.5 | 0 to 1 | How far scree spreads at the feet of the walls, easing down into the ground. |
 | `dissection` | number | 0.35 | 0 to 1 | How much canyons cut into the tablelands. |
 | `roughness` | number | 0.4 | 0 to 1 | How much small relief it carries. |
 | `seed` | seed | — | 0 to 4294967295 | Another seed gives another variation of the same settings. Left out, it comes from the node's name. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
-    "mesa": { "type": "plateau.mesa" },
+    "mesa": { "type": "plateau.mesa@2" },
     "out": { "type": "output.map", "inputs": { "height": "mesa" } }
   }
 }
 ```
 
-### Canyon — `valley.canyon@2`
+### Canyon — `valley.canyon@4`
 
-A canyon cut into the relief: along a line drawn on the terrain, or a network of them winding across it, with a flat floor and stepped walls. Draw the Path on the viewer for one canyon (each point can make it deeper or wider there). Left empty, Layout makes a network of canyons, Scale apart, winding across the terrain with side canyons (Branches), or one canyon whose course the seed sets. Width is the canyon's width at the rim, Floor the share of it that is flat bottom, Steps how many ledges the rock beds make in its walls. Feed it a plateau (a Mesas node, a Constant) through Height.
+A canyon cut into the relief: along a line drawn on the terrain, or a network of them winding across it, with a flat floor and stepped walls. Draw the Path on the viewer for one canyon (each point can make it deeper or wider there). Left empty, Layout makes a network of canyons, Scale apart, winding across the terrain with side canyons (Branches), or one canyon whose course the seed sets. Width is the canyon's width at the rim, Floor the share of it that is flat bottom, Steps how many ledges the rock beds make in its walls, Top relief how much the tops between the canyons roll. Feed it a plateau (a Mesas node, a Constant) through Height.
 
 Inputs:
 
@@ -687,6 +668,7 @@ Outputs:
 | `width` | number | 260 | 4 to 16000 blocks | How wide the canyon is at its rim, in blocks. Usually 10 to 2000. |
 | `floor` | number | 0.22 | 0 to 0.95 | The share of the width that is flat floor. |
 | `steps` | integer | 3 | 0 to 16 | How many ledges the walls make. |
+| `relief` | number | 0.1 | 0 to 1 | How much the tops between the canyons roll, in low swells and lumps, as a share of Depth: 0 leaves them as Height gives them. |
 | `meander` | number | 0.4 | 0 to 1 | How much the canyon winds. |
 | `scale` | number | 1600 | 64 to 32000 blocks | How far apart the canyons of a network are, in blocks. Usually 200 to 8000. |
 | `branches` | number | 0.4 | 0 to 1 | How many side canyons a network has. |
@@ -696,9 +678,8 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
-    "canyon": { "type": "valley.canyon@2", "params": { "path": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }] } },
+    "canyon": { "type": "valley.canyon@4", "params": { "path": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }] } },
     "out": { "type": "output.map", "inputs": { "height": "canyon" } }
   }
 }
@@ -731,7 +712,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "glacial": { "type": "valley.glacial", "params": { "path": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }] } },
     "out": { "type": "output.map", "inputs": { "height": "glacial" } }
@@ -739,7 +719,7 @@ Outputs:
 }
 ```
 
-### Fault — `fault.scarp`
+### Fault — `fault.scarp@2`
 
 A fault along a line drawn on the terrain: the ground on one side lifted, a scarp between the two. Draw the fault's line on the viewer. Throw is how much higher the left side (of the way the line runs) stands; a negative throw lifts the right side. Width is the scarp's width, Ragged how broken its face is. Feed it the relief to break through Height.
 
@@ -755,23 +735,22 @@ Outputs:
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
 | `path` | curve | none | each `x`, `z` | The fault's line, drawn on the viewer. |
-| `throw` | number | 30 | -1024 to 1024 blocks | How much higher the left side stands, in blocks (negative: the right side). Usually -100 to 100. A field connected to the input `@throw` drives it place by place. |
-| `width` | number | 40 | 1 to 4000 blocks | How wide the scarp is, in blocks. Usually 2 to 300. |
-| `ragged` | number | 0.4 | 0 to 1 | How broken the scarp's face and line are. |
+| `throw` | number | 60 | -1024 to 1024 blocks | How much higher the left side stands, in blocks (negative: the right side). Usually -100 to 100. A field connected to the input `@throw` drives it place by place. |
+| `width` | number | 60 | 1 to 4000 blocks | How wide the scarp is, in blocks. Usually 2 to 300. |
+| `ragged` | number | 0.5 | 0 to 1 | How broken the scarp's face and line are. |
 | `base` | number | 140 | -2048 to 4096 blocks | The height of the ground cut into when Height is unconnected, in blocks. Usually -64 to 320. |
 | `seed` | seed | — | 0 to 4294967295 | Another seed gives another variation of the same settings. Left out, it comes from the node's name. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "scarp" } },
-    "scarp": { "type": "fault.scarp", "params": { "path": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }] } }
+    "scarp": { "type": "fault.scarp@2", "params": { "path": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }] } }
   }
 }
 ```
 
-### Dunes — `land.dunes`
+### Dunes — `land.dunes@3`
 
 Sand shaped by the wind: transverse crests, linear ridges, crescent barchans or star dunes, with ripples over them. Direction is where the wind blows to (0 east, 90 south); Wavelength how far apart the crests are; Height how tall they stand. Irregularity breaks and bends the crests. Connect a mask to Sand to say where there is sand (the dunes fade where there is less). Ripples add the wind's small waves where the samples are fine enough to hold them.
 
@@ -788,8 +767,8 @@ Outputs:
 |---|---|---|---|---|
 | `kind` | choice | `transverse` | `transverse`, `linear`, `barchan`, `star` | The kind of dunes. `transverse`: Long crests across the wind, a gentle slope up and a steep one down: sand seas. `linear`: Long ridges along the wind (seifs), sharp crests between corridors. `barchan`: Crescents scattered on hard ground, their horns pointing downwind. `star`: Pyramids of sand with arms in three directions, where the wind turns. |
 | `direction` | number | 20 | -180 to 180 degrees | Where the wind blows to, in degrees from east (90: south). |
-| `wavelength` | number | 140 | 8 to 8000 blocks | How far apart the crests are, in blocks. Usually 20 to 800. |
-| `height` | number | 14 | 0 to 512 blocks | How tall the dunes stand, in blocks. Usually 0 to 60. A field connected to the input `@height` drives it place by place. |
+| `wavelength` | number | 64 | 8 to 8000 blocks | How far apart the crests are, in blocks. Usually 12 to 400. |
+| `height` | number | 8 | 0 to 512 blocks | How tall the dunes stand, in blocks. Usually 0 to 30. A field connected to the input `@height` drives it place by place. |
 | `base` | number | 70 | -2048 to 4096 blocks | The height of the ground around it, in blocks (0 to add it to another relief). Usually -64 to 320. |
 | `irregularity` | number | 0.5 | 0 to 1 | How much the crests bend, break and vary. |
 | `ripples` | number | 0.3 | 0 to 1 | How strong the wind's small waves are. |
@@ -797,9 +776,8 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
-    "dunes": { "type": "land.dunes" },
+    "dunes": { "type": "land.dunes@3" },
     "out": { "type": "output.map", "inputs": { "height": "dunes" } }
   }
 }
@@ -827,7 +805,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "karst": { "type": "land.karst" },
     "out": { "type": "output.map", "inputs": { "height": "karst" } }
@@ -862,7 +839,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "field": { "type": "crater.field", "params": { "craters": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } },
     "out": { "type": "output.map", "inputs": { "height": "field" } }
@@ -897,7 +873,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "island": { "type": "coast.island", "params": { "center": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } },
     "out": { "type": "output.map", "inputs": { "height": "island" } }
@@ -933,7 +908,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "archipelago": { "type": "coast.archipelago", "params": { "chain": [{ "x": 0.2, "z": 0.55 }, { "x": 0.5, "z": 0.45 }, { "x": 0.8, "z": 0.5 }], "islands": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } },
     "out": { "type": "output.map", "inputs": { "height": "archipelago" } }
@@ -973,7 +947,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "coastline": { "type": "coast.coastline", "params": { "outline": [{ "x": 0.5, "z": 0.25 }, { "x": 0.74, "z": 0.42 }, { "x": 0.65, "z": 0.7 }, { "x": 0.35, "z": 0.7 }, { "x": 0.26, "z": 0.42 }] } },
     "out": { "type": "output.map", "inputs": { "height": "coastline" } }
@@ -1004,7 +977,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "floating_islands": { "type": "legacy.floating_islands" },
     "out": { "type": "output.map", "inputs": { "height": "floating_islands" } }
@@ -1035,7 +1007,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "tectonic" } },
     "tectonic": { "type": "legacy.tectonic" }
@@ -1067,7 +1038,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "levels": { "type": "adjust.levels", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "levels" } },
@@ -1099,7 +1069,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "curve": { "type": "adjust.curve", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "curve" } },
@@ -1131,7 +1100,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "terrace" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1161,7 +1129,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "stratify" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1189,7 +1156,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "clamp": { "type": "adjust.clamp", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "clamp" } },
@@ -1217,7 +1183,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "fold": { "type": "adjust.fold", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "fold" } },
@@ -1240,7 +1205,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "invert": { "type": "adjust.invert", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "invert" } },
@@ -1268,7 +1232,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "normalize": { "type": "adjust.normalize", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "normalize" } },
@@ -1295,7 +1258,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "blur": { "type": "adjust.blur", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "blur" } },
@@ -1323,7 +1285,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "sharpen" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1353,7 +1314,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "warp" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1388,7 +1348,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "transform" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1420,7 +1379,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "swirl" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1454,7 +1412,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "overhang" } },
     "overhang": { "type": "legacy.overhang", "inputs": { "in": "relief" } },
@@ -1465,7 +1422,7 @@ Outputs:
 
 ## Simulate
 
-### Erosion — `erosion.stream@3`
+### Erosion — `erosion.stream@6`
 
 Rivers cut valleys that branch up into every slope, leaving sharp ridges between them; the slopes creep and slide, and what the water carries settles on valley floors and in fans at their feet. The erosion that makes mountains look like mountains, worked out coarse to fine over the whole terrain, the large valleys winding as rivers do: water gathers into rivers that cut their beds by stream power (the more water and the steeper, the deeper), carry what they cut and lay it down where they slow, while the slopes between them creep and slide back to the talus angle. Use it after shapes and noise: Duration is how long the land has eroded, Downcutting how much the rivers cut down rather than wear the land broad, Erosion scale the size of the smallest valleys, Sediment removal how much of what is cut leaves the terrain rather than filling the valleys, Rock softness how easily the rock gives. Hardness keeps some rock standing; Rainfall gives more water where it falls. The Flow, Wear and Deposition masks colour rivers, gullies and alluvium.
 
@@ -1483,32 +1440,32 @@ Outputs:
 - `flow` (mask) — Where water runs: 1 in the largest rivers, fading up the smallest rills.
 - `wear` (mask) — Where the water wore the ground away, the most where it cut the most: river beds, gullies.
 - `deposition` (mask) — Where what was worn away came to rest: fans, valley floors, deltas.
-- `sediment` (mask) — How much sediment the water carries at the end: muddy rivers, gravel beds.
+- `sediment` (mask) — How much sediment the water still carries at the end (not where it settled: that is Deposition): muddy rivers, gravel beds.
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
-| `duration` | number | 1 | 0 to 20 | How long the land has eroded: longer, valleys cut deeper and reaching further up into the land. Usually 0 to 4. |
+| `duration` | number | 3 | 0 to 20 | How long the land has eroded: longer, valleys cut deeper and reaching further up into the land. Usually 0 to 8. |
 | `downcutting` | number | 0.35 | 0 to 1 | How much the large rivers cut down rather than the slopes wear back: high, deep narrow valleys and sharp ridges; low, broad valleys and rounded hills. |
-| `scale` | number | 64 | 4 to 4096 blocks | How wide the smallest valleys and rivers are: under it the ground only creeps and slides. Wider also works coarser, and quicker. In blocks. Usually 8 to 512. |
-| `removal` | number | 0.2 | 0 to 1 | How much of what the rivers cut leaves the terrain: 0 fills the valley floors and spreads fans; 1 carries it all out. |
-| `softness` | number | 0.5 | 0 to 1 | How easily the rock gives to the water and creeps. |
+| `scale` | number | 32 | 4 to 4096 blocks | How wide the smallest valleys and rivers are: under it the ground only creeps and slides. Wider also works coarser, and quicker. In blocks. Usually 4 to 512. |
+| `removal` | number | 0.9 | 0 to 1 | How much of what the rivers cut leaves the terrain: 0 fills the valley floors and spreads fans; 1 carries it all out. |
+| `softness` | number | 0.75 | 0 to 1 | How easily the rock gives to the water and creeps. |
+| `caprock` | number | 0.5 | 0 to 1 | How hard flat ground standing over the land around it is: the tops of mesas, buttes and plateaus stay flat while their rims are cut back into gullies and spurs. 0: as soft as the rest. |
 | `base` | number | -64 | -64 to 512 blocks | The height under which the water has left: nothing is cut below it (the sea, when higher). In blocks. |
-| `talus` | number | 42 | 10 to 80 degrees | The steepest the slopes stand: lower, wider valleys and rounder ridges. In degrees. |
+| `talus` | number | 35 | 10 to 80 degrees | The steepest the slopes stand: lower, wider valleys and rounder ridges. In degrees. |
 | `steps` | integer | 24 | 4 to 400 | Steps at each level of the simulation: more, a finer result, slower. |
 | `seed` | seed | — | 0 to 4294967295 | Another seed gives another variation of the same settings. Left out, it comes from the node's name. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "stream" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
-    "stream": { "type": "erosion.stream@3", "inputs": { "height": "relief" } }
+    "stream": { "type": "erosion.stream@6", "inputs": { "height": "relief" } }
   }
 }
 ```
 
-### Micro erosion — `erosion.micro@2`
+### Micro erosion — `erosion.micro@3`
 
 Fine rills and gullies cut down every slope, side by side and branching, their debris laid at the slopes' feet: the last texture of an eroded relief. Gives an eroded relief its fine texture: on every slope the rain gathers into rills a few blocks apart that run straight down, join and cut gullies, while what they wear away settles where the slope eases. It leaves the large valleys as they are, so use it after Erosion (or on any relief already shaped). Scale is how far apart the gullies are; Strength how deep they cut; Debris how much of what they cut stays at the slopes' feet rather than going down the rivers. Hardness keeps some rock smooth; Mask says where it acts.
 
@@ -1525,7 +1482,7 @@ Outputs:
 - `height` (height) — The relief with its gullies.
 - `flow` (mask) — Where water runs: 1 in the largest rivers, fading up the smallest rills.
 - `wear` (mask) — Where the rills and gullies cut, the most in the deepest.
-- `deposition` (mask) — Where what they cut came to rest: the feet of slopes, hollows.
+- `deposition` (mask) — Where what they cut came to rest: debris at the feet of slopes, in hollows.
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
@@ -1538,16 +1495,15 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
-    "micro": { "type": "erosion.micro@2", "inputs": { "height": "relief" } },
+    "micro": { "type": "erosion.micro@3", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "micro" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } }
   }
 }
 ```
 
-### Rock slide — `erosion.rockslide@2`
+### Rock slide — `erosion.rockslide@3`
 
 Steep faces shed rock down their chutes, left bare and sharp above aprons and cones of scree at the angle of repose. What frost and gravity do to mountains: slopes steeper than Cliff angle are bare rock that sheds, more down the hollows of the faces (chutes) than off their ribs. The rock falls while the ground is steeper than the talus angle, then gathers at the faces' feet into aprons and cones standing at that angle, burying the foot of the cliffs. Amount is how much rock the faces shed, in blocks of retreat; Reach how far the scree may spread. Use it after Erosion and Micro erosion; colour the Scree and Rock masks as gravel and stone.
 
@@ -1563,7 +1519,7 @@ Outputs:
 - `height` (height) — The relief, its faces worn back over their scree.
 - `scree` (mask) — Where the scree lies, by how deep (a half at a block and a half).
 - `rock` (mask) — The bare faces steeper than Cliff angle.
-- `wear` (mask) — Where the faces shed the most rock.
+- `wear` (mask) — Where the faces shed the most rock: their chutes.
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
@@ -1577,11 +1533,10 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "rockslide" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
-    "rockslide": { "type": "erosion.rockslide@2", "inputs": { "height": "relief" } }
+    "rockslide": { "type": "erosion.rockslide@3", "inputs": { "height": "relief" } }
   }
 }
 ```
@@ -1600,7 +1555,7 @@ Inputs:
 Outputs:
 
 - `height` (height) — The relief, its valleys scoured into troughs.
-- `ice` (mask) — Where the ice scoured, the most on the troughs' floors.
+- `ice` (mask) — Where the ice scoured, the most on the troughs' floors (not the ice itself: a Glaciers node's Ice).
 - `wear` (mask) — Where the water wore the ground away, the most where it cut the most: river beds, gullies.
 
 | Setting | Kind | Default | Range | What it does |
@@ -1615,7 +1570,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "valleys" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1656,7 +1610,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "particle" } },
     "particle": { "type": "erosion.particle", "inputs": { "height": "relief" } },
@@ -1667,7 +1620,7 @@ Outputs:
 
 ### Thermal erosion — `erosion.thermal`
 
-Loose rock slides down slopes steeper than its angle of repose, and gathers at their feet as scree. Wears cliffs back and fills the feet of slopes with talus, the way frost and gravity do: what is steeper than Talus angle sheds material to the lower neighbours until it is stable. More iterations go further towards that angle; Strength is how much moves at each; Hardness keeps cliffs of hard rock standing while soft beds crumble. The Talus output is where material came to rest: scree, gravel, rubble.
+Loose rock slides down slopes steeper than its angle of repose, and gathers at their feet as scree. Wears cliffs back and fills the feet of slopes with talus, the way frost and gravity do: what is steeper than Talus angle sheds material to the lower neighbours until it is stable. More iterations go further towards that angle; Strength is how much moves at each; Hardness keeps cliffs of hard rock standing while soft beds crumble. The Scree output is where material came to rest: scree, gravel, rubble.
 
 A simulation: it works over the whole terrain at the simulations' resolution.
 
@@ -1679,7 +1632,7 @@ Inputs:
 Outputs:
 
 - `height` (height) — The relief worn.
-- `talus` (mask) — Where material came to rest, by how much (1 for 2 blocks and more).
+- `scree` (mask) — Where loose rock came to rest, by how much (1 for 2 blocks and more).
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
@@ -1694,7 +1647,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "thermal" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1719,7 +1671,7 @@ Outputs:
 - `height` (height) — The relief with its sediment laid down.
 - `deposition` (mask) — Where what was worn away came to rest: fans, valley floors, deltas.
 - `wear` (mask) — Where the material came from.
-- `sediment` (mask) — How much sediment the water carries at the end: muddy rivers, gravel beds.
+- `sediment` (mask) — How much sediment the water still carries at the end (not where it settled: that is Deposition): muddy rivers, gravel beds.
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
@@ -1731,7 +1683,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "deposit": { "type": "sediment.deposit", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "deposit" } },
@@ -1769,7 +1720,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "glacier": { "type": "ice.glacier", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "glacier" } },
@@ -1808,7 +1758,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "erosion": { "type": "wind.erosion", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "erosion" } },
@@ -1839,7 +1788,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "flow": { "type": "water.flow", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.flow": "flow" } },
@@ -1878,7 +1826,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "rivers" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1910,7 +1857,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "lakes": { "type": "water.lakes", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "lakes" } },
@@ -1943,7 +1889,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "sea" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -1981,7 +1926,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "erosion": { "type": "legacy.erosion", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "erosion" } },
@@ -2018,7 +1962,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "rivers" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2050,7 +1993,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "lakes": { "type": "legacy.lakes", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "lakes" } },
@@ -2082,7 +2024,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "sea" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2111,7 +2052,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "flow": { "type": "legacy.flow", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "flow" } },
@@ -2122,13 +2062,15 @@ Outputs:
 
 ## Climate
 
-### Temperature — `climate.temperature`
+### Temperature — `climate.temperature@2`
 
-How warm each place is: warmer toward one side of the terrain, colder with height, milder by the sea. Toward is the warm side (90 for the south, as in the northern hemisphere); the temperature goes from Cold on the far side to Warm on that one. Lapse takes degrees off for every 100 blocks over the sea, so that summits freeze; Sea moderation pulls the sea toward a mild 12 °C. Variation adds slow warmer and colder patches. Feed Biomes with it, and the Map Output's Temperature.
+How warm each place is: warmer toward one side of the terrain, 6.5 °C colder a kilometre up, warmer on slopes facing the sun and over hot ground. Toward is the warm side, the equator's (90 for the south, as in the northern hemisphere): the temperature goes from Cold on the far side to Warm on that one, at the sea's level, and the sun shines from that side. Lapse takes degrees off for every kilometre over the sea, and Block height says how many metres a block of height stands for (Minecraft's mountains are low: at 8, a summit 250 blocks up is 13 °C colder). Sun warms the slopes facing the sun and cools those facing away, by about that many degrees on a slope of 30°. Connect Heat for hot ground (volcanic land, geysers, hot springs): 1 is Ground heat degrees warmer. Connect Humidity for its one feedback: dry air is warmer by day, by up to Dry warmth. Sea moderation pulls the sea toward a mild 12 °C; Variation adds slow warmer and colder patches.
 
 Inputs:
 
-- `height` (height, optional) — The relief (flat at the sea level when unconnected).
+- `height` (height, optional) — The relief (flat at the sea level when unconnected). Left empty: flat.
+- `heat` (mask, optional) — Hot ground: volcanic land, geysers, hot springs (none when unconnected). Left empty: none.
+- `humidity` (mask, optional) — The humidity, as Humidity gives it: dry air is warmer. Left empty: none.
 
 Outputs:
 
@@ -2138,50 +2080,61 @@ Outputs:
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
 | `toward` | number | 90 | -360 to 360 degrees | The warm side, in degrees (0 east, 90 south). |
-| `warm` | number | 28 | -30 to 45 °C | The temperature at the warm edge, in °C. A field connected to the input `@warm` drives it place by place. |
-| `cold` | number | -8 | -30 to 45 °C | The temperature at the cold edge, in °C. A field connected to the input `@cold` drives it place by place. |
-| `lapse` | number | 5 | 0 to 30 °C | How many degrees colder for every 100 blocks over the sea. In °C. |
+| `warm` | number | 26 | -30 to 45 °C | The temperature at the warm edge, at the sea's level, in °C. A field connected to the input `@warm` drives it place by place. |
+| `cold` | number | 4 | -30 to 45 °C | The temperature at the cold edge, at the sea's level, in °C. A field connected to the input `@cold` drives it place by place. |
+| `lapse` | number | 6.5 | 0 to 15 °C | How many degrees colder for every kilometre over the sea (6.5 in the air we breathe). In °C. |
+| `block_height` | number | 8 | 1 to 50 | How many metres a block of height stands for. Usually 1 to 20. |
+| `sun` | number | 3 | 0 to 15 °C | How much warmer a slope of 30° facing the sun is, and colder one facing away, in °C. |
+| `ground_heat` | number | 20 | 0 to 80 °C | How much warmer hot ground (Heat at 1) is, in °C. |
+| `dry_warmth` | number | 2 | 0 to 10 °C | How much warmer bone-dry air is than soaked air, in °C, when Humidity is connected. |
+| `sun_height` | number | 40 | 5 to 90 degrees | How high the sun stands, in degrees: lower, sunny and shaded slopes differ more. |
 | `sea_moderation` | number | 0.3 | 0 to 1 | How much the sea pulls toward a mild 12 °C. |
-| `variation` | number | 2 | 0 to 20 °C | How much slow warmer and colder patches vary it, in °C. |
+| `variation` | number | 1.5 | 0 to 20 °C | How much slow warmer and colder patches vary it, in °C. |
 | `variation_scale` | number | 3000 | 32 to 65536 blocks | The size of those patches, in blocks. Usually 200 to 10000. |
 | `seed` | seed | — | 0 to 4294967295 | Another seed gives another variation of the same settings. Left out, it comes from the node's name. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "temperature": "temperature" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
-    "temperature": { "type": "climate.temperature" }
+    "temperature": { "type": "climate.temperature@2" }
   }
 }
 ```
 
-### Wind — `climate.wind`
+### Wind — `climate.wind@2`
 
-The prevailing wind over the terrain, bent around high ground. Direction is where the wind blows to (0 east, 90 south): the westerlies of Europe blow to the east. Deflection is how much the relief turns it aside instead of letting it climb. The output is a direction and a strength at each place, for dunes, rain and wind erosion.
+The prevailing wind as the relief shapes it: round hills, fast along valleys that lie with it and over ridges, calm in their lee. Direction is where the wind blows to (0 east, 90 south): the westerlies of Europe blow to the east; Speed is how fast it blows over open flat land. Scale is the size of the relief that steers it, in blocks: hills smaller than a tenth of it hardly do. Deflection turns the wind round high ground rather than over it; Channelling lines it up with the valleys and speeds it along those that lie with it (slower in those across it); Ridges speeds it over crests; Lee calms it behind them, out to about twice Scale. It blows a fifth faster over the sea. The Wind output gives its way and speed (1 for Speed) for Rain, dunes and Wind erosion; Speed is from 0 to 1 for 150 km/h, km/h in km/h.
+
+A simulation: it works over the whole terrain at the simulations' resolution.
 
 Inputs:
 
-- `height` (height, optional) — The relief (flat at the sea level when unconnected).
+- `height` (height, optional) — The relief the wind crosses (flat when unconnected). Left empty: flat.
 
 Outputs:
 
-- `wind` (vector) — Where the wind blows, and how strongly.
+- `wind` (vector) — Where the wind blows, its length the speed (1 for the Speed setting).
+- `speed` (mask) — How fast it blows: 1 for 150 km/h.
+- `kmh` (height) — How fast it blows, in km/h.
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
 | `direction` | number | 0 | -360 to 360 degrees | Where the wind blows to, in degrees (0 east, 90 south). |
-| `strength` | number | 1 | 0 to 10 | How strong it is. |
-| `deflection` | number | 0.5 | 0 to 1 | How much the relief turns it aside. |
+| `speed` | number | 30 | 0 to 300 km/h | How fast it blows over open flat land, in km/h. Usually 0 to 120. |
+| `scale` | number | 600 | 32 to 16384 blocks | The size of the relief that steers it, in blocks. Usually 100 to 4000. |
+| `deflection` | number | 0.6 | 0 to 1 | How much it goes round high ground rather than over it. |
+| `channelling` | number | 0.7 | 0 to 1 | How much the valleys line it up and speed it along them. |
+| `ridges` | number | 0.6 | 0 to 2 | How much faster it blows over crests. |
+| `lee` | number | 0.7 | 0 to 1 | How calm it is behind high ground. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
-    "wind": { "type": "climate.wind" }
+    "wind": { "type": "climate.wind@2" }
   }
 }
 ```
@@ -2210,7 +2163,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.rain": "rainfall" } },
     "rainfall": { "type": "climate.rainfall", "inputs": { "height": "relief" } },
@@ -2219,55 +2171,61 @@ Outputs:
 }
 ```
 
-### Humidity — `climate.humidity`
+### Humidity — `climate.humidity@2`
 
-How humid each place is: damp by the sea, drying inland, wetter where rain falls. Inland is how far from the sea the air stays damp. Connect Rainfall for rain shadows and wet windward slopes; Rain weight is how much it counts against the sea's nearness. Variation adds slow patches; Irregularity lets the damp band by the coast widen and narrow along it, so that forests do not follow the shore at one width. Feed Biomes with it, and the Map Output's Humidity.
+How humid each place is: the wind brings moisture from the sea and the lakes, rains it out on the slopes it climbs, leaves the land behind mountains dry, and rivers keep their banks damp. Connect Wind for the way the air goes, bent by the relief (the Direction setting when unconnected). Moisture is how wet the air comes in from the terrain's edges; Inland how far over flat land it carries before it has rained out, in blocks. Orographic is how much rising air sheds: high, wet windward slopes and deep rain shadows behind ranges. Connect Water for lakes and rivers that give moisture back (the sea always does); Rivers is how much the banks of large rivers stay damp, from the water's flow over the relief (or the Flow input, as Erosion gives it). The result is from 0 (bone dry) to 1 (soaked): about 3,000 mm of rain a year for Biomes. Rain is where it falls, the most on slopes facing the wind.
 
 A simulation: it works over the whole terrain at the simulations' resolution.
 
 Inputs:
 
 - `height` (height) — The relief: where it is under the sea level is sea.
-- `rainfall` (mask, optional) — How much rain falls (the sea's nearness alone, when unconnected).
+- `wind` (vector, optional) — Where the wind blows, as Wind gives it (the Direction setting when unconnected). Left empty: Direction.
+- `water` (height, optional) — The water's surface, for lakes and rivers. Left empty: the sea only.
+- `flow` (mask, optional) — Where rivers run, as Erosion gives it (worked out from the relief when unconnected). Left empty: from the relief.
 
 Outputs:
 
-- `humidity` (mask) — From 0 (dry) to 1 (humid).
+- `humidity` (mask) — From 0 (dry) to 1 (soaked).
+- `rain` (mask) — Where rain falls, from 0 to 1.
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
-| `inland` | number | 1500 | 1 to 65536 blocks | How far from the sea the air stays damp, in blocks. Usually 100 to 8000. |
-| `rain_weight` | number | 0.6 | 0 to 1 | How much rainfall counts against the sea's nearness. |
-| `variation` | number | 0.1 | 0 to 1 | How much slow patches vary it. |
-| `irregularity` | number | 0.5 | 0 to 1 | How much the damp coastal band widens and narrows along the coast instead of keeping one width. |
+| `direction` | number | 0 | -360 to 360 degrees | Where the wind blows to when Wind is unconnected, in degrees (0 east, 90 south). |
+| `moisture` | number | 0.8 | 0 to 1 | How wet the air comes in from the terrain's edges. |
+| `inland` | number | 3000 | 50 to 65536 blocks | How far over flat land the air carries its moisture, in blocks. Usually 300 to 12000. |
+| `orographic` | number | 1 | 0 to 10 | How much rising air sheds. Usually 0 to 4. |
+| `rivers` | number | 0.3 | 0 to 1 | How damp the banks of large rivers stay. |
+| `refill` | number | 400 | 10 to 65536 blocks | Over how many blocks of water the air takes its moisture back. Usually 50 to 4000. |
+| `variation` | number | 0.05 | 0 to 1 | How much slow patches vary it. |
 | `seed` | seed | — | 0 to 4294967295 | Another seed gives another variation of the same settings. Left out, it comes from the node's name. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
-    "humidity": { "type": "climate.humidity", "inputs": { "height": "relief" } },
+    "humidity": { "type": "climate.humidity@2", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "humidity": "humidity" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } }
   }
 }
 ```
 
-### Biomes — `climate.biomes`
+### Biomes — `climate.biomes@2`
 
-The game's biomes from the climate: oceans by their warmth, beaches, rivers, peaks and meadows by height, and on land a table of temperature against humidity. Connect Temperature and Humidity (and Height, Water for oceans, beaches, rivers and peaks). Above Peaks blocks over the sea lie frozen, jagged or stony peaks, meadows and groves just under them; within Beach blocks of the sea level, beaches. On land: snowy plains and taiga in the cold, plains and forests in the mild, savanna and swamp in the warm, desert, badlands and jungle in the hot. The Biome output goes to the Map Output; the Colour output shows them as maps do.
+The game's biomes from the climate, on Whittaker's diagram of temperature against rain: tundra, taiga, steppe, forests, deserts, savanna and jungle, with oceans, beaches, rivers and peaks by height. Connect Temperature and Humidity (and Height, Water for oceans, beaches, rivers and peaks). Humidity is read as rain, up to 3,000 mm a year. On land, as on Whittaker's diagram: under −5 °C tundra (snowy plains); to 3 °C the boreal taiga, snowy where it freezes; to 18 °C the temperate lands, steppe where it is dry, forests where it rains, dark forests and swamps where it pours; above, deserts (badlands up high), savanna, sparse jungle and jungle. The dry limit rises with the warmth, as evaporation does. Above Peaks blocks over the sea lie frozen, jagged or stony peaks, meadows and groves just under them; within Beach blocks of the sea level, beaches. Trees is how densely trees grow, from 0 to 1, for a forest: none in deserts and tundra, the most in rainforests.
 
 Inputs:
 
 - `temperature` (mask) — The temperature, as a Temperature node gives it.
 - `humidity` (mask) — The humidity, from 0 to 1.
-- `height` (height, optional) — The relief, for oceans, beaches and peaks (land everywhere when unconnected).
-- `water` (height, optional) — The water's surface, for rivers and lakes.
+- `height` (height, optional) — The relief, for oceans, beaches and peaks (land everywhere when unconnected). Left empty: land everywhere.
+- `water` (height, optional) — The water's surface, for rivers and lakes. Left empty: the sea only.
 
 Outputs:
 
 - `biome` (biome) — The biome of each place.
 - `color` (color) — Each biome's colour, as maps show it.
+- `trees` (mask) — How densely trees grow, from 0 to 1.
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
@@ -2279,9 +2237,8 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
-    "biomes": { "type": "climate.biomes", "inputs": { "humidity": "slopes", "temperature": "slopes" } },
+    "biomes": { "type": "climate.biomes@2", "inputs": { "humidity": "slopes", "temperature": "slopes" } },
     "out": { "type": "output.map", "inputs": { "biome": "biomes", "height": "relief" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
     "slopes": { "type": "mask.slope", "inputs": { "height": "relief" } }
@@ -2311,7 +2268,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "height": { "type": "mask.height", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "height" } },
@@ -2340,7 +2296,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "slope" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2369,7 +2324,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "curvature": { "type": "mask.curvature", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "curvature" } },
@@ -2398,7 +2352,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "facing": { "type": "mask.facing", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "facing" } },
@@ -2426,7 +2379,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "exposure": { "type": "mask.exposure", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "exposure" } },
@@ -2454,7 +2406,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "occlusion": { "type": "mask.occlusion", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "occlusion" } },
@@ -2489,7 +2440,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "snow" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2518,7 +2468,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "wetness" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2549,7 +2498,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "distance": { "type": "mask.distance", "inputs": { "mask": "slopes" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "distance" } },
@@ -2561,7 +2509,7 @@ Outputs:
 
 ### Region — `mask.region`
 
-The basin around its seeds, grown up to the crest that rings it: its floor, its inside, its rim or what lies outside. Place a seed or more on the viewer, in a crater, a caldera, a valley or a hollow: the region grows from them up to the surrounding crest, as water rising from the seeds would fill it, so it follows the basin's real outline rather than a circle. Keep says what the mask covers; Fade softens its edge (0 sharp). Worked over the whole terrain at the simulations' resolution.
+The basin around its seeds, grown up to the crest that rings it: its floor, its inside, its rim or what lies outside. Place a seed or more on the viewer, in a crater, a caldera, a valley or a hollow: the region grows from them up to the surrounding crest, as water rising from the seeds would fill it up to the rim's lowest saddle, then up the walls to the crest, so it follows the basin's real outline rather than a circle. Gullies and notches narrower than Rim width do not cut the rim. Keep says what the mask covers; Fade softens its edge (0 sharp). Worked over the whole terrain at the simulations' resolution.
 
 A simulation: it works over the whole terrain at the simulations' resolution.
 
@@ -2583,7 +2531,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "region" } },
     "region": { "type": "mask.region", "inputs": { "height": "relief" }, "params": { "seeds": [{ "x": 0.35, "z": 0.4 }, { "x": 0.65, "z": 0.6 }] } },
@@ -2611,7 +2558,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "threshold" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2635,7 +2581,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "invert": { "type": "mask.invert", "inputs": { "mask": "slopes" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "invert" } },
@@ -2663,7 +2608,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "expand": { "type": "mask.expand", "inputs": { "mask": "slopes" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "expand" } },
@@ -2675,18 +2619,18 @@ Outputs:
 
 ## Colours
 
-### SatMap — `color.satmap`
+### SatMap — `color.satmap@3`
 
-Colours the ground as satellite pictures of mountains do: by height and slope, darker in gullies and where water runs, sediment in the valleys, from a palette. Connect the relief to Height; connect an Erosion or Micro erosion node's Flow, Wear and Deposition masks too, and a Rock slide's Scree and Rock, for colours that follow its gullies, fans, scree and faces. The palette gives the ground's colours over the height (soil, grass, snow) and the rock's: slopes steeper than Rock from take the rock's, frayed by Variation. Hollows and the water's paths darken toward the gully colour, crests lighten (Cavity, Flow), worn ground shows rock (Wear), deposits take the sediment's colour (Deposition), scree a paler broken rock (Scree), and bare faces the rock's (Cliffs). Detail darkens and lightens the finest rills and ribs; Tones gives the rock beds and grain and the colours warmer and cooler patches. Auto spreads the palette from the relief's lowest to its highest ground. Custom uses the gradients and colours of Custom palette: start from a palette you like and change them. The colours are the preview's; the blocks follow the palette: Terrain gives each place the palette's block for its zone (the ground's by height, rock, thin beds of terracotta for Badlands, scree, deposits, the water's paths), in areas with organic edges. Feed the Map Output's Albedo with the colours: when its Terrain is left empty, Apply lays this palette's blocks (Custom lays those its Blocks names, by default the blocks nearest to its colours). Palettes installed from the Workshop are in the Palette list too: picking one sets Custom to its colours and its blocks. The Rock output is a mask of where rock shows, for Terrain layers.
+Colours the ground as satellite pictures of mountains do: by height and slope, darker in gullies and where water runs, sediment in the valleys, from a palette. Connect the relief to Height; connect an Erosion or Micro erosion node's Flow, Wear and Deposition masks too, and a Rock slide's (or Thermal erosion's) Scree and Rock, for colours that follow its gullies, fans, scree and faces. Without them, the slope and the hollows come from the relief itself, and so do deposits: the gentle floors of valleys take the sediment's colour. The palette gives the ground's colours over the height (soil, grass, snow) and the rock's: slopes steeper than Rock from take the rock's, frayed by Variation. Hollows and the water's paths darken toward the gully colour, crests lighten (Cavity, Flow), worn ground shows rock (Wear), deposits take the sediment's colour (Deposition), scree a paler broken rock (Scree), and bare faces the rock's (Rock). Detail darkens and lightens the finest rills and ribs; Tones gives the rock beds and grain and the colours warmer and cooler patches. Auto spreads the palette from the relief's lowest to its highest ground. Custom uses the gradients and colours of Custom palette: start from a palette you like and change them. The colours are the preview's; the blocks follow the palette: Terrain gives each place the palette's block for its zone, chosen by the ground's shape more than by its height: the rock's lighter blocks on crests and spurs and its darker ones in gullies, scree in steep hollows, the ground's zones (by height) climbing the crests and coming down the hollows, thin beds of terracotta for Badlands, deposits, the water's paths; where zones meet by height, they mingle over many blocks rather than along a contour. Feed the Map Output's Albedo with the colours: when its Terrain is left empty, it takes this node's Terrain: Apply lays this palette's blocks (Custom lays those its Blocks names, by default for each zone the block nearest to its colour). Palettes installed from the Workshop are in the Palette list too: picking one sets Custom to its colours and its blocks. The Rock output is a mask of where rock shows, for Terrain layers.
 
 Inputs:
 
 - `height` (height) — The relief to colour.
-- `flow` (mask, optional) — Where water runs (an Erosion node's Flow): darkened toward the gully colour.
-- `wear` (mask, optional) — Where the ground was worn away (an Erosion node's Wear): rock shows.
-- `deposition` (mask, optional) — Where sediment settled (an Erosion node's Deposition): the sediment colour.
-- `scree` (mask, optional) — Where scree lies (a Rock slide's Scree): broken rock, paler than the faces.
-- `cliffs` (mask, optional) — Bare faces (a Rock slide's Rock): the rock's colours, whatever the slope.
+- `flow` (mask, optional) — Where water runs (an Erosion node's Flow): darkened toward the gully colour. Left empty: none: hollows darken by Cavity alone.
+- `wear` (mask, optional) — Where the ground was worn away (an Erosion node's Wear): rock shows. Left empty: none: the slope alone shows rock.
+- `deposition` (mask, optional) — Where sediment settled (an Erosion node's Deposition): the sediment colour. Left empty: worked out from the relief: gentle valley floors.
+- `scree` (mask, optional) — Where scree lies (a Rock slide's or Thermal erosion's Scree): broken rock, paler than the faces. Left empty: none.
+- `cliffs` (mask, optional) — Bare faces (a Rock slide's Rock): the rock's colours, whatever the slope. Left empty: none: the slope alone shows rock.
 
 Outputs:
 
@@ -2723,11 +2667,10 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "albedo": "satmap", "height": "relief" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
-    "satmap": { "type": "color.satmap", "inputs": { "height": "relief" } }
+    "satmap": { "type": "color.satmap@3", "inputs": { "height": "relief" } }
   }
 }
 ```
@@ -2753,7 +2696,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "albedo": "ramp", "height": "relief" } },
     "ramp": { "type": "color.ramp", "inputs": { "height": "relief" } },
@@ -2787,7 +2729,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "gradient": { "type": "color.gradient", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "albedo": "gradient", "height": "relief" } },
@@ -2810,7 +2751,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "albedo": "solid", "height": "relief" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2836,7 +2776,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "colours": { "type": "color.gradient", "inputs": { "in": "relief" } },
     "mix": { "type": "color.mix@2", "inputs": { "in.1": "colours", "in.2": "colours", "mask.2": "slopes" } },
@@ -2868,7 +2807,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "adjust": { "type": "color.adjust", "inputs": { "color": "colours" } },
     "colours": { "type": "color.gradient", "inputs": { "in": "relief" } },
@@ -2900,7 +2838,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "layers": { "type": "terrain.layers@2", "inputs": { "layer.1": "slopes", "layer.2": "slopes" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "terrain": "layers" } },
@@ -2928,7 +2865,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "select" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -2961,7 +2897,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "auto_color": { "type": "legacy.auto_color", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "albedo": "auto_color", "height": "relief" } },
@@ -2984,12 +2919,11 @@ Outputs:
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
-| `mode` | choice | `max` | `blend`, `add`, `subtract`, `max`, `min`, `multiply`, `average`, `difference`, `screen`, `overlay`, `power` | How each input combines with the ones before it. `blend`: Each input laid over the ones before, through its mask: where the mask is 1, the input. `add`: Each input raised on top of the ones before. `subtract`: Each input dug out of the ones before. `max`: The highest of the inputs: landforms side by side. `min`: The lowest of the inputs: one relief cut down by the others. `multiply`: The inputs multiplied: masks cutting each other. `average`: The mean of the inputs, each weighted by its mask. `difference`: How far each input lies from the ones before. `screen`: 1 − (1 − A)(1 − B), for masks: any of them. `overlay`: For masks: each input deepens the contrast of the ones before. `power`: For masks: the ones before raised to the power of each input, which darkens them where it is high. |
+| `mode` | choice | `max` | `blend`, `add`, `subtract`, `max`, `min`, `multiply`, `average`, `difference`, `screen`, `overlay`, `power` | How each input combines with the ones before it. `blend`: Each input laid over the ones before, through its mask: where the mask is 1, the input. `add`: Each input raised on top of the ones before. `subtract`: Each input dug out of the ones before. `max`: The highest of the inputs: landforms side by side. `min`: The lowest of the inputs: one relief cut down by the others. `multiply`: The inputs multiplied: masks cutting each other. `average`: The mean of the inputs, each weighted by its mask. `difference`: \|input − the ones before\|: how far apart they lie, never below 0, low where both are high. To set one landform into another, use Max or Blend. `screen`: 1 − (1 − A)(1 − B), for masks: any of them. `overlay`: For masks: each input deepens the contrast of the ones before. `power`: For masks: the ones before raised to the power of each input, which darkens them where it is high. |
 | `strength` | number | 1 | 0 to 1 | How much of each input after the first is taken: 0 leaves In 1. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "layers": { "type": "combine.layers", "inputs": { "in.1": "relief", "in.2": "relief", "mask.2": "slopes" } },
     "out": { "type": "output.map", "inputs": { "height": "layers" } },
@@ -3011,12 +2945,11 @@ Outputs:
 
 | Setting | Kind | Default | Range | What it does |
 |---|---|---|---|---|
-| `mode` | choice | `add` | `add`, `subtract`, `multiply`, `max`, `min`, `average`, `difference`, `screen`, `overlay`, `replace` | How each input combines with the ones above it, unless it has a mode of its own. `add`: A + B: B raised on top of A. `subtract`: A − B: B dug out of A. `multiply`: A × B: with a mask, A where the mask is 1 and 0 where it is 0. `max`: The higher of A and B: two landforms side by side. `min`: The lower of A and B: one relief cut down by another. `average`: Halfway between A and B. `difference`: How far A and B lie apart. `screen`: 1 − (1 − A)(1 − B), for masks: either one. `overlay`: For masks: B deepens A's contrast. `replace`: B: with a mask, B where the mask is 1 and A elsewhere. |
+| `mode` | choice | `add` | `add`, `subtract`, `multiply`, `max`, `min`, `average`, `difference`, `screen`, `overlay`, `replace` | How each input combines with the ones above it, unless it has a mode of its own. `add`: A + B: B raised on top of A. `subtract`: A − B: B dug out of A. `multiply`: A × B: with a mask, A where the mask is 1 and 0 where it is 0. `max`: The higher of A and B: two landforms side by side, a caldera set into a range. `min`: The lower of A and B: one relief cut down by another. `average`: Halfway between A and B. `difference`: \|A − B\|: how far A and B lie apart, never below 0. Where both are high it is low: two reliefs give a third, not one set into the other (use Max, or Replace through a mask). `screen`: 1 − (1 − A)(1 − B), for masks: either one. `overlay`: For masks: B deepens A's contrast. `replace`: B: with a mask, B where the mask is 1 and A elsewhere. |
 | `strength` | number | 1 | 0 to 1 | How much of each input after A is taken: 0 leaves A. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "blend": { "type": "combine.blend@2", "inputs": { "in.1": "relief", "in.2": "relief", "mask.2": "slopes" } },
     "out": { "type": "output.map", "inputs": { "height": "blend" } },
@@ -3051,7 +2984,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -3079,11 +3011,99 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "mask": { "type": "points.mask", "inputs": { "points": "places" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "mask.mask": "mask" } },
     "places": { "type": "points.scatter", "inputs": { "height": "relief" }, "params": { "spacing": 256 } },
+    "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } }
+  }
+}
+```
+
+### Forest — `points.forest`
+
+Trees stood over the terrain: where a density mask asks, a species each by the climate, off the water and steep slopes; Apply grows them as blocks. Trunks are spread by Poisson disks, never closer than Spacing blocks, then kept where a random draw falls under the Density there (Biomes' Trees, a painted mask) and outside Exclude, on dry ground no steeper than Max slope between Lowest and Highest. Apply keeps a trunk only on the ground Grows on allows, read from the block at the top of the ground it writes (Only these blocks: Soil blocks, every soil at first; never on Never on), with Soil around that share of the ground within its crown's reach allowed too. Each takes one of up to four species, by their Shares among those whose temperature, humidity and biome ranges hold there. Trees gives the trunks (their species, size and turn) for the Map Output's Forest; Coverage is the ground under their crowns. Apply also lays the forest floor around the trees: Undergrowth of its floor plants (tall grass, ferns, flowers: ground covers, in patches, each where the humidity suits it) and Bushes under them, never in water nor on ground steeper than Max slope. Apply grows Variants trees of each species with the tree generator and stands them at their trunks on the ground as it is. The same seed gives the same forest at any resolution.
+
+It makes geometry over the whole terrain at once, reading reliefs and masks at the simulations' resolution.
+
+Inputs:
+
+- `density` (mask, optional) — How densely trees grow, from 0 to 1 (Biomes' Trees). Left empty: 1 everywhere.
+- `height` (height, optional) — The relief: the trees' heights, slopes, and the sea under the sea level. Left empty: the sea level.
+- `water` (height, optional) — The surface of rivers and lakes: no tree where it lies over the ground. Left empty: the sea only.
+- `temperature` (mask, optional) — The temperature, as Temperature gives it, for the species' ranges. Left empty: any species.
+- `humidity` (mask, optional) — The humidity, from 0 to 1, for the species' ranges. Left empty: any species.
+- `biome` (biome, optional) — The biomes, as Biomes gives them, for the species' biomes. Left empty: any species.
+- `exclude` (mask, optional) — Where no tree stands (a village's ground, a road): over a half. Left empty: nowhere.
+
+Outputs:
+
+- `trees` (points) — The trunks: each tree's species, size and turn.
+- `coverage` (mask) — 1 under the trees' crowns.
+
+| Setting | Kind | Default | Range | What it does |
+|---|---|---|---|---|
+| `spacing` | number | 8 | 2 to 512 blocks | The least distance between two trunks, in blocks: a dense forest at 6, open woodland at 16. Usually 3 to 48. |
+| `slope` | number | 38 | 0 to 90 degrees | No tree stands on ground steeper than this. In degrees. |
+| `low` | number | -64 | -64 to 2048 blocks | No tree stands lower than this height, in blocks. Usually -64 to 320. |
+| `high` | number | 320 | -64 to 2048 blocks | No tree stands higher than this height, in blocks: the tree line. Usually -64 to 320. |
+| `variation` | number | 0.25 | 0 to 0.9 | How much the trees' sizes differ, more or less than their species' size. |
+| `variants` | integer | 12 | 8 to 16 | How many trees Apply grows for each species, each turned and mirrored four ways as it stands. |
+| `seed` | seed | — | 0 to 4294967295 | Another seed gives another variation of the same settings. Left out, it comes from the node's name. |
+| `species.1` | text | `oak` |  | The species of tree, by its id (oak, spruce, tall_spruces, or one of the map's own made in Grow trees); empty: none. Its trees grow as the species says, wherever the map uses it; `oak@grand`, `oak@game+detailed` make its Scale and Blocks there, and `oak@dead`, `oak@fallen`, `oak@stump` its form. |
+| `share.1` | number | 1 | 0 to 1 | How many of the trees where it may grow are of this species, against the others that may grow there. |
+| `size.1` | number | 1 | 0.2 to 3 | Its height, times its kind's (an oak is 22 blocks). |
+| `cold.1` | number | 4 | -30 to 45 °C | The coldest it grows at, when a temperature is given. In °C. |
+| `warm.1` | number | 26 | -30 to 45 °C | The warmest it grows at, when a temperature is given. In °C. |
+| `dry.1` | number | 0.3 | 0 to 1 | The driest it grows at, when a humidity is given. |
+| `wet.1` | number | 1 | 0 to 1 | The wettest it grows at, when a humidity is given. |
+| `biomes.1` | text | `` |  | The biomes it grows in, by their names (forest, taiga…), when a biome is given; empty: any. |
+| `species.2` | text | `spruce` |  | The species of tree, by its id (oak, spruce, tall_spruces, or one of the map's own made in Grow trees); empty: none. Its trees grow as the species says, wherever the map uses it; `oak@grand`, `oak@game+detailed` make its Scale and Blocks there, and `oak@dead`, `oak@fallen`, `oak@stump` its form. |
+| `share.2` | number | 1 | 0 to 1 | How many of the trees where it may grow are of this species, against the others that may grow there. |
+| `size.2` | number | 1 | 0.2 to 3 | Its height, times its kind's (an oak is 22 blocks). |
+| `cold.2` | number | -25 | -30 to 45 °C | The coldest it grows at, when a temperature is given. In °C. |
+| `warm.2` | number | 12 | -30 to 45 °C | The warmest it grows at, when a temperature is given. In °C. |
+| `dry.2` | number | 0.2 | 0 to 1 | The driest it grows at, when a humidity is given. |
+| `wet.2` | number | 1 | 0 to 1 | The wettest it grows at, when a humidity is given. |
+| `biomes.2` | text | `` |  | The biomes it grows in, by their names (forest, taiga…), when a biome is given; empty: any. |
+| `species.3` | text | `birch` |  | The species of tree, by its id (oak, spruce, tall_spruces, or one of the map's own made in Grow trees); empty: none. Its trees grow as the species says, wherever the map uses it; `oak@grand`, `oak@game+detailed` make its Scale and Blocks there, and `oak@dead`, `oak@fallen`, `oak@stump` its form. |
+| `share.3` | number | 1 | 0 to 1 | How many of the trees where it may grow are of this species, against the others that may grow there. |
+| `size.3` | number | 1 | 0.2 to 3 | Its height, times its kind's (an oak is 22 blocks). |
+| `cold.3` | number | 0 | -30 to 45 °C | The coldest it grows at, when a temperature is given. In °C. |
+| `warm.3` | number | 18 | -30 to 45 °C | The warmest it grows at, when a temperature is given. In °C. |
+| `dry.3` | number | 0.35 | 0 to 1 | The driest it grows at, when a humidity is given. |
+| `wet.3` | number | 1 | 0 to 1 | The wettest it grows at, when a humidity is given. |
+| `biomes.3` | text | `` |  | The biomes it grows in, by their names (forest, taiga…), when a biome is given; empty: any. |
+| `species.4` | text | `` |  | The species of tree, by its id (oak, spruce, tall_spruces, or one of the map's own made in Grow trees); empty: none. Its trees grow as the species says, wherever the map uses it; `oak@grand`, `oak@game+detailed` make its Scale and Blocks there, and `oak@dead`, `oak@fallen`, `oak@stump` its form. |
+| `share.4` | number | 1 | 0 to 1 | How many of the trees where it may grow are of this species, against the others that may grow there. |
+| `size.4` | number | 1 | 0.2 to 3 | Its height, times its kind's (an oak is 22 blocks). |
+| `cold.4` | number | -30 | -30 to 45 °C | The coldest it grows at, when a temperature is given. In °C. |
+| `warm.4` | number | 45 | -30 to 45 °C | The warmest it grows at, when a temperature is given. In °C. |
+| `dry.4` | number | 0 | 0 to 1 | The driest it grows at, when a humidity is given. |
+| `wet.4` | number | 1 | 0 to 1 | The wettest it grows at, when a humidity is given. |
+| `biomes.4` | text | `` |  | The biomes it grows in, by their names (forest, taiga…), when a biome is given; empty: any. |
+| `undergrowth` | number | 0.5 | 0 to 1 | How much of the floor of a dense wood grows small plants (tall grass, ferns, flowers), thinning out where the trees stand apart; 0 for a bare floor. Apply lays them as ground covers around the trees. |
+| `bushes` | number | 0.2 | 0 to 1 | How many bushes stand under the trees, as the Bushes species' sub-canopy layer. |
+| `floor.1` | text | `Tall grass` |  | A plant of the forest floor: one of the ground covers Populate lays (Tall grass, Ferns, Flowers…) or a plant preset, by its name; empty: none. |
+| `floor_share.1` | number | 1 | 0 to 1 | How much of the floor grows this plant, against the others. |
+| `floor_wet.1` | number | 0.5 | 0 to 1 | The humidity it likes best, when a humidity is given: ferns where it is wet, flowers where it is dry. |
+| `floor.2` | text | `Ferns` |  | A plant of the forest floor: one of the ground covers Populate lays (Tall grass, Ferns, Flowers…) or a plant preset, by its name; empty: none. |
+| `floor_share.2` | number | 0.6 | 0 to 1 | How much of the floor grows this plant, against the others. |
+| `floor_wet.2` | number | 0.8 | 0 to 1 | The humidity it likes best, when a humidity is given: ferns where it is wet, flowers where it is dry. |
+| `floor.3` | text | `Flowers` |  | A plant of the forest floor: one of the ground covers Populate lays (Tall grass, Ferns, Flowers…) or a plant preset, by its name; empty: none. |
+| `floor_share.3` | number | 0.3 | 0 to 1 | How much of the floor grows this plant, against the others. |
+| `floor_wet.3` | number | 0.35 | 0 to 1 | The humidity it likes best, when a humidity is given: ferns where it is wet, flowers where it is dry. |
+| `grows_on` | choice | `soil` | `soil`, `any` | The ground trees stand on, read at Apply from the block at the top of the ground where each trunk stands: only the soil blocks listed, or any ground. Forests of graphs saved before it grow on any ground. `soil`: Trees grow only on the blocks listed in Soil blocks (grass, dirt, podzol, moss, mud… by default), never on rock or sand. `any`: Trees grow on any ground, rock included, but the blocks in Never on. |
+| `soil` | text | `#soil` |  | The blocks trees grow on with Only these blocks, by their ids (podzol, minecraft:moss_block, conquest:forest_floor), separated by commas; #soil stands for every soil: grass blocks (snowy too), dirt, coarse and rooted dirt, podzol, mycelium, moss, mud, and the mods' grounds by their names. |
+| `soil_exclude` | text | `` |  | Blocks no tree grows on, whatever Grows on says, by their ids, separated by commas. |
+| `soil_around` | number | 0.5 | 0 to 1 | How much of the ground around a trunk, within Soil radius, must be blocks it grows on: a lone patch of dirt in the rock grows no tree. 0: the trunk's block alone. |
+| `soil_radius` | number | 0 | 0 to 32 blocks | How far around the trunk Soil around looks, in blocks; 0: as far as the tree's crown reaches. |
+
+```json
+{
+  "nodes": {
+    "forest": { "type": "points.forest" },
+    "out": { "type": "output.map", "inputs": { "height": "relief" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } }
   }
 }
@@ -3114,7 +3134,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -3152,7 +3171,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "roads": "roads" } },
     "places": { "type": "points.scatter", "inputs": { "height": "relief" }, "params": { "spacing": 256 } },
@@ -3194,7 +3212,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief" } },
     "places": { "type": "points.scatter", "inputs": { "height": "relief" }, "params": { "spacing": 256 } },
@@ -3232,7 +3249,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief" } },
     "places": { "type": "points.scatter", "inputs": { "height": "relief" }, "params": { "spacing": 256 } },
@@ -3280,7 +3296,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "buildings": { "type": "village.buildings", "inputs": { "plots": "lots", "roads": "streets", "squares": "places" } },
     "lots": { "type": "village.plots", "inputs": { "roads": "streets", "squares": "places" } },
@@ -3324,7 +3339,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "houses": { "type": "village.buildings", "inputs": { "height": "relief", "plots": "lots", "roads": "streets", "squares": "places" } },
     "lots": { "type": "village.plots", "inputs": { "roads": "streets", "squares": "places" } },
@@ -3355,7 +3369,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "ground": { "type": "village.ground", "inputs": { "buildings": "houses" } },
     "houses": { "type": "village.buildings", "inputs": { "height": "relief", "plots": "lots", "roads": "streets", "squares": "places" } },
@@ -3384,7 +3397,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "from_height": { "type": "volume.from_height", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "volume.carve": "from_height" } },
@@ -3416,7 +3428,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "volume.carve": "sphere" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -3446,7 +3457,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "box": { "type": "volume.box" },
     "out": { "type": "output.map", "inputs": { "height": "relief", "volume.carve": "box" } },
@@ -3478,7 +3488,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "out": { "type": "output.map", "inputs": { "height": "relief", "volume.carve": "tube" } },
     "relief": { "type": "noise.fbm", "params": { "height": 250, "scale": 1500 } },
@@ -3504,7 +3513,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "noise": { "type": "volume.noise" },
     "out": { "type": "output.map", "inputs": { "height": "relief", "volume.carve": "noise" } },
@@ -3537,7 +3545,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "caves": { "type": "volume.caves" },
     "out": { "type": "output.map", "inputs": { "height": "relief", "volume.carve": "caves" } },
@@ -3562,7 +3569,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "combine": { "type": "volume.combine@2", "inputs": { "in.1": "ground", "in.2": "ground" } },
     "ground": { "type": "volume.from_height", "inputs": { "height": "relief" } },
@@ -3593,7 +3599,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "ground": { "type": "volume.from_height", "inputs": { "height": "relief" } },
     "out": { "type": "output.map", "inputs": { "height": "relief", "volume.carve": "shape" } },
@@ -3627,7 +3632,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "ground": { "type": "volume.from_height", "inputs": { "height": "relief" } },
     "limit": { "type": "volume.limit", "inputs": { "volume": "ground" } },
@@ -3681,7 +3685,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "layer": { "type": "caves.layer" },
     "out": { "type": "output.map", "inputs": { "caves": "layer", "height": "relief" } },
@@ -3711,7 +3714,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "biome": { "type": "caves.biome" },
     "out": { "type": "output.map", "inputs": { "cave_biomes": "biome", "height": "relief" } },
@@ -3735,7 +3737,6 @@ Outputs:
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "caves": { "type": "caves.layer" },
     "merge": { "type": "caves.merge@2", "inputs": { "in.1": "caves", "in.2": "caves" } },
@@ -3754,9 +3755,9 @@ What the graph gives the map: its ground, water, surface, climate, life, undergr
 Inputs:
 
 - `height` (height, optional) — The ground's height, in blocks. Left empty: the map's ground as it is.
-- `water` (height, optional) — The surface of rivers and lakes, in blocks: where it lies above the ground, water fills up to it. Left empty: none: the world's sea only.
-- `albedo` (color, optional) — The colour of the ground, for the preview. When Terrain is left empty, Apply lays the blocks of the palette that made it (a SatMap's), else the blocks nearest to it. Left empty: none.
-- `terrain` (terrain, optional) — The terrain (the block material) of each column. Left empty: the blocks of Albedo's palette, else those nearest to Albedo's colours, else the map's terrains.
+- `water` (height, optional) — The surface of rivers and lakes, in blocks: where it lies above the ground, water fills up to it. Left empty: none: the graph's sea, if it has one (its settings' Sea), else no water.
+- `albedo` (color, optional) — The colour of the ground, for the preview. When Terrain is left empty, Apply lays the blocks of the node that made it (a SatMap's Terrain), else the blocks nearest to it. Left empty: none.
+- `terrain` (terrain, optional) — The terrain (the block material) of each column. Left empty: the Terrain of the node feeding Albedo (a SatMap's blocks), else the blocks nearest to Albedo's colours, else the map's terrains.
 - `biome` (biome, optional) — The game's biome of each column. Left empty: from Temperature and Humidity when given, else the map's biomes.
 - `temperature` (mask, optional) — The climate's temperature: 0 is −30 °C, 1 is +45 °C. Left empty: none.
 - `humidity` (mask, optional) — How wet the climate is, from 0 to 1. Left empty: none.
@@ -3780,6 +3781,7 @@ Inputs:
 - `cave_biomes` (layer, optional) — Cave biomes (lush, dripstone, deep dark) between their heights, from Cave Biome nodes: its first plane is the key of a Cave Biome node's settings (or of two merged with Both), its second how much of the area takes them. Left empty: the map's.
 - `annotations` (layer, optional) — The annotation colour of each column. Left empty: the map's.
 - `structures` (instances, optional) — Buildings, villages and the game's structures to place, each built on the generated ground; a re-Apply replaces those the graph placed, never those placed by hand. Left empty: none.
+- `forest` (points, optional) — Trees to stand, from a Forest node: Apply grows each species with the tree generator and stands them on the ground as written; a re-Apply replaces those the graph stood. Left empty: none.
 - `roads` (splines, optional) — Roads and paths laid along their lines, with their width and kind. Left empty: none.
 - `volume.carve` (density, optional) — A volume cut out of the ground: where its value (about the distance to its surface, in blocks) is negative, air, written into the map's sculpted blocks. Left empty: none.
 - `volume.add` (density, optional) — A volume of rock added: where its value (about the distance to its surface, in blocks) is negative, rock of the column's terrain (arches, overhangs, floating rock), written into the map's sculpted blocks. Left empty: none.
@@ -3794,10 +3796,12 @@ Inputs:
 | `active` | boolean | true |  | Whether the map takes this output, when the graph has several. |
 | `albedo_palette` | choice | `natural` | `natural`, `rock`, `desert`, `snowy`, `every` | The blocks Albedo and the levels' colours turn into. `natural`: Soils, stone, sand, snow: the blocks of a natural landscape. `rock`: Stones only. `desert`: Sands, sandstones, terracottas. `snowy`: Snow, ice, pale stone. `every`: Every full block of the game. |
 | `paint_biomes` | boolean | false |  | Paints the ground to suit the biomes: sand in the deserts, snow in the tundra. |
+| `heights` | choice | `proportions` | `proportions`, `range` | How the graph's heights stand in the world. Its heights are shares of the terrain's height range, its lengths of its side, so that it keeps its look whatever the map's size. `proportions`: The terrain's heights shrunk about the sea level as much as its width when Apply lays it over a smaller map, so that its slopes stay as steep and what stood over the sea still does; never stretched taller than its own (a world stops at 320). `range`: The terrain's height range from Ground from to Ground to, whatever the map's size (graphs made before 1.5.2: 0 to 320, a unit a block). |
+| `y_min` | number | 0 | -64 to 320 blocks | With World range: the world height the bottom of the terrain's height range (0 %) stands at. In blocks. |
+| `y_max` | number | 320 | -64 to 320 blocks | With World range: the world height the top of the terrain's height range (100 %) stands at; lower it for a gentler relief. In blocks. |
 
 ```json
 {
-  "terrain": { "seed": 0, "size": 4096 },
   "nodes": {
     "colours": { "type": "color.gradient", "inputs": { "in": "relief" } },
     "out": { "type": "output.map", "inputs": { "albedo": "colours", "height": "relief", "mask.rock": "slopes" } },

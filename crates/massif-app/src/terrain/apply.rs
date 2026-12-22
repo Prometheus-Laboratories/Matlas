@@ -10,7 +10,7 @@ use super::panel::TerrainPanel;
 use crate::doc::Document;
 use crate::theme::Palette;
 use crate::widgets;
-use massif_core::geometry::{Instances, Splines};
+use massif_core::geometry::{Instances, Points, Splines};
 use massif_core::graph::{ClimateTable, Extent, GroundWrite, Outputs, Painting};
 use massif_core::{BlockRect, TILE_SIZE, TerrainId, TilePos};
 use massif_terrain::compile::Compiled;
@@ -31,8 +31,9 @@ enum Msg {
     /// A window of the terrain made: where its samples lie, what they are,
     /// the tiles of the map it writes.
     Window(Extent, Box<Outputs>, Vec<TilePos>),
-    /// The Map Output's structures and roads, once every window is sent.
-    Geometry(Option<Instances>, Option<Splines>),
+    /// The Map Output's structures, roads and trees, once every window is
+    /// sent.
+    Geometry(Option<Instances>, Option<Splines>, Option<Points>),
     Failed(String),
 }
 
@@ -52,6 +53,8 @@ pub enum Phase {
 struct Gauge {
     meter: Arc<massif_terrain::engine::Meter>,
     first: (std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64),
+    /// Nanoseconds the first window took.
+    first_ns: std::sync::atomic::AtomicU64,
 }
 
 /// An Apply under way.
@@ -63,6 +66,11 @@ pub struct Applying {
     gauge: Arc<Gauge>,
     /// Nanoseconds the thread took making the windows.
     making: Arc<std::sync::atomic::AtomicU64>,
+    /// The share of the simulations' work that is refined window by window
+    /// (0 when the map is no finer than the simulations).
+    refined: f64,
+    /// The most progress shown, in millionths: the bar never goes back.
+    shown: std::sync::atomic::AtomicU32,
     timings: Timings,
     /// When the phase underground began.
     under_from: Option<Instant>,
@@ -76,6 +84,8 @@ pub struct Applying {
     folder: PathBuf,
     revision: u64,
     geometry: Option<(Option<Instances>, Option<Splines>)>,
+    /// The Map Output's trees, from a Forest.
+    trees: Option<Points>,
     /// What Apply has to say once done.
     notes: Vec<String>,
     /// Whether the graph makes heights (sculpted chunks on the old ground
@@ -99,6 +109,9 @@ pub struct Applying {
     /// The part of the map written, when not all of it: a graph area's,
     /// or the map less its protected areas.
     clip: Option<Clip>,
+    /// The engine's cache budget before Apply raised it, given back when
+    /// Apply ends.
+    budget: usize,
 }
 
 /// Where an Apply writes, when not over the whole map (see
@@ -128,13 +141,34 @@ pub fn protected(areas: &[Arc<massif_core::areas::GraphArea>], but: u32) -> Opti
     out
 }
 
+/// How far round a placed building or wall Apply's land fades into the
+/// land kept under it.
+pub const SETTLEMENT_FADE: u32 = 6;
+
+/// The weights Apply keeps the land of: the protected areas but `but`,
+/// and the villages' buildings and walls (a locked village whole), each
+/// with a fade of [`SETTLEMENT_FADE`] blocks round it.
+pub fn kept(doc: &Document, but: u32) -> Option<massif_core::areas::Weights> {
+    let dim = doc.dimension();
+    let areas = protected(&dim.areas, but);
+    let fade = SETTLEMENT_FADE as i32;
+    let built = dim.settlements.coverage(fade).map(|c| massif_core::areas::Weights::of(&c, SETTLEMENT_FADE, massif_core::areas::Falloff::Smooth));
+    match (areas, built) {
+        (Some(a), Some(b)) => {
+            let lets = massif_core::areas::Weights::everywhere().without(&a).without(&b);
+            Some(massif_core::areas::Weights::everywhere().without(&lets))
+        }
+        (a, b) => a.or(b),
+    }
+}
+
 /// The weights area `id` of `doc`'s map writes with: its own, less the
-/// protected areas.
+/// protected areas and what the villages keep.
 pub fn area_weights(doc: &Document, id: u32) -> Option<massif_core::areas::Weights> {
     let areas = &doc.dimension().areas;
     let area = areas.iter().find(|a| a.id == id)?;
     let w = area.weights();
-    Some(match protected(areas, id) {
+    Some(match kept(doc, id) {
         Some(p) => w.without(&p),
         None => w,
     })
@@ -160,8 +194,9 @@ const BORDER: &str = "area_border_";
 /// taken whole across the border band (the Map node's Border), fading to
 /// nothing at the outline and where the area is whole: the graph's own
 /// relief in the middle, valleys going on from it across the border. The
-/// graph unchanged when it makes no height.
-pub fn border_graph(graph: &massif_terrain::model::Graph) -> massif_terrain::model::Graph {
+/// graph unchanged when it makes no height. The valleys' widths are the
+/// map's blocks: `scale` is the map's blocks a block of the terrain.
+pub fn border_graph(graph: &massif_terrain::model::Graph, scale: f64) -> massif_terrain::model::Graph {
     use massif_terrain::model::Node;
     let mut g = graph.clone();
     let outs: Vec<String> = g.nodes.iter().filter(|(_, n)| n.kind == "output.map" && n.inputs.contains_key("height")).map(|(k, _)| k.clone()).collect();
@@ -179,11 +214,11 @@ pub fn border_graph(graph: &massif_terrain::model::Graph) -> massif_terrain::mod
         // The graph's relief set in the map's, by the area's falloff.
         g.nodes.insert(id("set"), node("combine.blend", &[("a", format!("{map}.height")), ("b", src.clone()), ("mask", format!("{map}.area"))], &[("mode", "replace".into())]));
         // Carved by rivers, down from the relief as it is (nothing rebuilt).
-        g.nodes.insert(id("carved"), node("erosion.stream", &[("height", id("set"))], &[("rebuild", 0.0.into()), ("strength", 6.0.into()), ("iterations", 400.into()), ("channel", 8.0.into()), ("talus", 40.0.into())]));
+        g.nodes.insert(id("carved"), node("erosion.stream", &[("height", id("set"))], &[("rebuild", 0.0.into()), ("strength", 6.0.into()), ("iterations", 400.into()), ("channel", (8.0 / scale).into()), ("talus", 40.0.into())]));
         // What the water cut, less the broad lowering around (its blur):
         // the valleys alone, never a rise.
         g.nodes.insert(id("cut"), node("combine.blend", &[("a", id("carved")), ("b", id("set"))], &[("mode", "subtract".into())]));
-        g.nodes.insert(id("broad"), node("adjust.blur", &[("in", id("cut"))], &[("radius", 24.0.into())]));
+        g.nodes.insert(id("broad"), node("adjust.blur", &[("in", id("cut"))], &[("radius", (24.0 / scale).into())]));
         g.nodes.insert(id("valleys"), node("combine.blend", &[("a", id("cut")), ("b", id("broad"))], &[("mode", "subtract".into())]));
         g.nodes.insert(id("zero"), node("pattern.constant", &[], &[("value", 0.0.into())]));
         g.nodes.insert(id("below"), node("combine.blend", &[("a", id("valleys")), ("b", id("zero"))], &[("mode", "min".into())]));
@@ -202,15 +237,15 @@ pub fn erodes(doc: &Document, area: Option<u32>) -> bool {
     area.and_then(|id| doc.dimension().areas.iter().find(|a| a.id == id)).is_some_and(|a| a.erode && a.border > 0)
 }
 
-/// The square of the world a graph covers: area `area`'s (see
-/// [`massif_core::areas::GraphArea::square`]) or, without one, the map's.
+/// Where a graph's terrain lies: over area `area`'s square (see
+/// [`massif_core::areas::GraphArea::square`]) or, without one, the map's,
+/// stretched over it or at its own scale (see
+/// [`massif_terrain::world::place`]). Its size is its own either way.
 pub fn space_for(doc: &Document, graph: &massif_terrain::model::Graph, area: Option<u32>) -> massif_terrain::space::Space {
     let mut space = massif_terrain::world::space_of(&doc.world, doc.dim, graph);
     if let Some(a) = area.and_then(|id| doc.dimension().areas.iter().find(|a| a.id == id)) {
-        let (x0, z0, size) = a.square();
-        space.x0 = x0;
-        space.z0 = z0;
-        space.size = size;
+        let (x0, z0, side) = a.square();
+        massif_terrain::world::place(&mut space, x0, z0, x0 + side as i32, z0 + side as i32, graph.terrain.at_scale);
     }
     space
 }
@@ -224,6 +259,8 @@ pub struct Timings {
     pub write: f64,
     pub underground: f64,
     pub villages: f64,
+    /// Growing and standing the trees of a Forest.
+    pub forest: f64,
     pub commit: f64,
 }
 
@@ -235,6 +272,8 @@ pub struct Done {
     pub timings: Timings,
     pub caves: massif_terrain::underground::Applied,
     pub villages: usize,
+    /// Trees a Forest stood.
+    pub trees: usize,
     pub notes: Vec<String>,
 }
 
@@ -255,6 +294,9 @@ impl Done {
             1 => text.push_str(t!(", a village")),
             n => text.push_str(&t!(", {n} villages", n = n)),
         }
+        if self.trees > 0 {
+            text.push_str(&t!(", {n} trees", n = self.trees));
+        }
         if let Some(first) = self.notes.first() {
             text.push_str(&format!(" · {first}"));
         }
@@ -271,14 +313,14 @@ impl Applying {
     #[allow(clippy::too_many_arguments)]
     pub fn start(engine: Arc<Engine>, graph: &massif_terrain::model::Graph, doc: &mut Document, env: Arc<dyn massif_terrain::kernel::Env>, revision: u64, over: bool, area: Option<u32>) -> Result<Self, String> {
         let eroded = erodes(doc, area);
+        let space = space_for(doc, graph, area);
         let wrapped;
         let graph = if eroded {
-            wrapped = border_graph(graph);
+            wrapped = border_graph(graph, space.scale);
             &wrapped
         } else {
             graph
         };
-        let space = space_for(doc, graph, area);
         let sim = space.size.min(4096);
         let (c, diags) = massif_terrain::compile::compile_in(graph, space, sim, env);
         if let Some(d) = diags.iter().find(|d| d.severity == massif_terrain::compile::Severity::Error) {
@@ -296,29 +338,20 @@ impl Applying {
                 // whole sooner.
                 Some((id, if eroded { weights.boosted(ERODED_REACH) } else { weights }))
             }
-            None => protected(&doc.dimension().areas, 0).map(|p| (0, massif_core::areas::Weights::everywhere().without(&p))),
+            None => kept(doc, 0).map(|p| (0, massif_core::areas::Weights::everywhere().without(&p))),
         };
         let folder = doc.path.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
         let cancel = Arc::new(AtomicBool::new(false));
         let made = Arc::new(AtomicUsize::new(0));
-        // Windows aligned on the map's tiles, so that each tile is written
-        // whole by one window; a terrain off the tiles is one window.
-        let n = compiled.space.samples(0);
-        let aligned = compiled.space.x0.rem_euclid(TILE_SIZE) == 0 && compiled.space.z0.rem_euclid(TILE_SIZE) == 0;
-        let side = if aligned { WINDOW.min(n) } else { n };
-        let per_row = n.div_ceil(side);
-        // A graph the map's own size covers a square as wide as the map's
-        // longer side: on a map longer than wide, only the windows over the
-        // map are made and only its tiles written, so that the map keeps
-        // its shape. A graph given a size of its own fills its square.
-        let only = match (graph.terrain.size, doc.dimension().bounds()) {
-            (None, Some(_)) => Some(massif_terrain::world::map_rect(doc.dimension())),
+        // A terrain stretched over the map covers a square as wide as the
+        // map's longer side: on a map longer than wide, only the windows
+        // over the map are made and only its tiles written, so that the map
+        // keeps its shape. A terrain at its own scale fills its square.
+        let only = match (graph.terrain.at_scale, area, doc.dimension().bounds()) {
+            (false, None, Some(_)) => Some(massif_terrain::world::map_rect(doc.dimension())),
             _ => None,
         };
-        let cells: Vec<(u32, u32)> = (0..per_row)
-            .flat_map(|wz| (0..per_row).map(move |wx| (wx, wz)))
-            .filter(|&(wx, wz)| only.is_none_or(|m| !own_rect(&compiled.space, side, wx, wz).intersect(&m).is_empty()))
-            .collect();
+        let cells = windows_of(&compiled.space, only);
         let windows = cells.len();
         // Two windows waiting at most: memory stays at a few windows.
         let (tx, rx) = sync_channel::<Msg>(2);
@@ -330,7 +363,8 @@ impl Applying {
             let mut base = std::collections::HashMap::new();
             if id != 0 {
                 let space = compiled.space;
-                let square = BlockRect::new(space.x0, space.z0, space.x0 + space.size as i32, space.z0 + space.size as i32);
+                let (x1, z1) = space.world_end();
+                let square = BlockRect::new(space.x0, space.z0, x1, z1);
                 let reached = weights.tiles_in(square.tiles());
                 let dim = doc.dim;
                 let ground = doc.world.dims[dim].ground_mut();
@@ -347,14 +381,31 @@ impl Applying {
             }
             Clip { area: id, weights: Arc::new(weights), base: Arc::new(base) }
         });
+        // Past the simulations' level, every window of the map reads the
+        // simulations' refinement windows around it, made again when the
+        // cache let them go (a window of 2,304² of Caldera's erosion takes
+        // 15 to 20 s): the cache holds as many as the computer can.
+        let budget = engine.set_cache_budget(apply_budget(engine.cache_budget()));
         let making = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let gauge = Arc::new(Gauge::default());
+        let refined = {
+            let sims: Vec<_> = compiled.nodes.iter().filter(|n| n.broken.is_none() && matches!(n.spec.kernel, massif_terrain::registry::Kernel::Global { .. })).collect();
+            if compiled.sim_lod() == 0 || sims.is_empty() { 0.0 } else { sims.iter().filter(|n| n.spec.refines_at(&n.params, massif_terrain::space::Space::spacing(compiled.sim_lod()))).count() as f64 / sims.len() as f64 }
+        };
         let (e, c, stop, count, took, g) = (engine.clone(), compiled.clone(), cancel.clone(), made.clone(), making.clone(), gauge.clone());
         std::thread::Builder::new()
             .name("terrain apply".into())
-            .spawn(move || work(e, c, side, cells, only, tx, stop, count, took, g))
+            .spawn(move || {
+                // A node that breaks says so, rather than Apply stopping
+                // with no reason.
+                let said = tx.clone();
+                if let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(e, c, cells, tx, stop, count, took, g))) {
+                    let why = why.downcast_ref::<String>().cloned().or_else(|| why.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    let _ = said.send(Msg::Failed(format!("{}: {why}", t!("The terrain could not be made"))));
+                }
+            })
             .map_err(|e| e.to_string())?;
-        Ok(Applying { rx, cancel, made, gauge, making, timings: Timings::default(), under_from: None, windows, written: 0, phase: Phase::Terrain, started: Instant::now(), engine, compiled, folder, revision, geometry: None, notes: Vec::new(), heights, levels: None, over: over && heights, overlay: None, under: None, prepared: None, kept, clip })
+        Ok(Applying { rx, cancel, made, gauge, making, refined, shown: Default::default(), timings: Timings::default(), under_from: None, windows, written: 0, phase: Phase::Terrain, started: Instant::now(), engine, compiled, folder, revision, geometry: None, trees: None, notes: Vec::new(), heights, levels: None, over: over && heights, overlay: None, under: None, prepared: None, kept, clip, budget })
     }
 
     /// Stops it: what was written is taken back.
@@ -369,27 +420,46 @@ impl Applying {
         let made = self.made.load(Ordering::Relaxed);
         let meter = &self.gauge.meter;
         // The first window makes the simulations over the whole terrain as
-        // well: it weighs its work, the next ones its work without them.
+        // well: it weighs its work, the next ones their own. A sample of a
+        // simulation takes about a hundred times as long as a sample of a
+        // local node (measured: 21 s of Caldera's 22 at 4096² are its
+        // simulations); past the simulations' level each window also
+        // refines its share of them, a sixteenth of the whole run's work a
+        // window of 1024² (the run being at 4096²).
         let (w1, g1) = match made {
             0 => (meter.total.load(Ordering::Relaxed), meter.whole.load(Ordering::Relaxed)),
             _ => (self.gauge.first.0.load(Ordering::Relaxed), self.gauge.first.1.load(Ordering::Relaxed)),
         };
-        let first = if windows <= 1.0 || w1 == 0 { 1.0 / windows } else { w1 as f64 / (w1 as f64 + (windows - 1.0) * w1.saturating_sub(g1).max(w1 / 20) as f64) };
-        let rest = if windows > 1.0 { (1.0 - first) / (windows - 1.0) } else { 0.0 };
+        let (sims, local) = (100.0 * g1 as f64, w1.saturating_sub(g1) as f64);
+        let next = local + self.refined * sims / 16.0;
+        let first = if windows <= 1.0 || w1 == 0 { 1.0 / windows } else { (sims + local) / (sims + local + (windows - 1.0) * next.max(1.0)) };
         let within = if (made as f64) < windows { meter.fraction() as f64 } else { 0.0 };
+        // Two windows made, by time: the first one's, and the mean of the
+        // others'.
+        let t1 = self.gauge.first_ns.load(Ordering::Relaxed) as f64;
+        let took = self.making.load(Ordering::Relaxed) as f64;
+        let rest = if windows > 1.0 { (1.0 - first) / (windows - 1.0) } else { 0.0 };
         let making = match made {
             0 => first * within,
-            m => (first + rest * (m - 1) as f64 + rest * within).min(1.0),
-        };
+            1 => first + rest * within,
+            m if t1 > 0.0 && windows > 1.0 => {
+                let rest = ((took - t1) / (m - 1) as f64).max(1.0);
+                (took + rest * within) / (t1 + (windows - 1.0) * rest)
+            }
+            m => m as f64 / windows,
+        }
+        .min(1.0);
         // Making takes most of the time, writing on the interface's thread
         // the rest (as measured: 5.1 s and 0.6 s at 4096², 9.4 s and 3.1 s
         // at 8192², side by side).
         let terrain = (0.8 * making + 0.2 * self.written as f64 / windows) as f32;
-        match self.phase {
+        let p = match self.phase {
             Phase::Terrain => 0.85 * terrain.min(1.0),
             Phase::Underground => 0.88,
             Phase::Villages => 0.96,
-        }
+        };
+        let most = (p * 1e6) as u32;
+        self.shown.fetch_max(most, Ordering::Relaxed).max(most) as f32 / 1e6
     }
 
     /// Writes what has come, for at most a few hundredths of a second:
@@ -405,8 +475,9 @@ impl Applying {
                     self.timings.write += t.elapsed().as_secs_f64();
                     self.written += 1;
                 }
-                Ok(Msg::Geometry(s, r)) => {
+                Ok(Msg::Geometry(s, r, f)) => {
                     self.geometry = Some((s, r));
+                    self.trees = f;
                     self.phase = Phase::Underground;
                     self.under_from = Some(Instant::now());
                     // What goes underground, worked out off the interface's
@@ -477,6 +548,9 @@ impl Applying {
                 let villages = self.write_villages(doc, lib);
                 self.timings.villages = t.elapsed().as_secs_f64();
                 let t = Instant::now();
+                let trees = self.write_forest(doc);
+                self.timings.forest = t.elapsed().as_secs_f64();
+                let t = Instant::now();
                 doc.commit();
                 doc.clamp_active_level();
                 self.timings.commit = t.elapsed().as_secs_f64();
@@ -485,9 +559,15 @@ impl Applying {
                 let notes: Vec<String> = std::mem::take(&mut self.notes);
                 let seconds = self.started.elapsed().as_secs_f64();
                 log::info!("terrain apply: {seconds:.2} s, {:?}", self.timings);
-                Some(Ok(Done { windows: self.written, seconds, timings: self.timings, caves, villages, notes }))
+                Some(Ok(Done { windows: self.written, seconds, timings: self.timings, caves, villages, trees, notes }))
             }
         }
+    }
+
+    /// The sea Apply lays where the graph has no water of its own: the
+    /// world's, none for a graph without a sea.
+    fn sea(&self, doc: &Document) -> i32 {
+        if self.compiled.space.has_sea() { doc.world.meta.sea_level } else { massif_core::tile::NO_FLUID as i32 }
     }
 
     /// One window of the terrain into the open step: its ground, rock,
@@ -509,7 +589,7 @@ impl Applying {
             self.levels = Some(crate::graph_kit::layer_levels(doc, &outputs.layers, false));
         }
         let seed = doc.world.meta.seed as u64;
-        let sea = doc.world.meta.sea_level;
+        let sea = self.sea(doc);
         let grass = doc.world.registry.terrain_by_name("Grass").unwrap_or(TerrainId::ROCK);
         let climate = ClimateTable::new(&doc.world.registry);
         let paint = Painting { palette: &palette, climate: Some(&climate) };
@@ -573,7 +653,7 @@ impl Applying {
             self.levels = Some(crate::graph_kit::layer_levels(doc, &outputs.layers, false));
         }
         let seed = doc.world.meta.seed as u64;
-        let sea = doc.world.meta.sea_level;
+        let sea = self.sea(doc);
         let grass = doc.world.registry.terrain_by_name("Grass").unwrap_or(TerrainId::ROCK);
         let climate = ClimateTable::new(&doc.world.registry);
         let paint = Painting { palette: &palette, climate: Some(&climate) };
@@ -661,46 +741,344 @@ impl Applying {
     }
 }
 
-/// The thread: each window's terrain, then the geometry.
-#[allow(clippy::too_many_arguments)]
-/// The blocks window `(wx, wz)` of `side` samples writes: its own tiles.
-fn own_rect(space: &massif_terrain::space::Space, side: u32, wx: u32, wz: u32) -> BlockRect {
-    let n = space.samples(0);
-    BlockRect::new(space.x0 + (wx * side) as i32, space.z0 + (wz * side) as i32, space.x0 + ((wx + 1) * side).min(n) as i32, space.z0 + ((wz + 1) * side).min(n) as i32)
+impl Applying {
+    /// The graph's trees: each species of the Forest feeding the Map
+    /// Output grown with the tree generator (its variants become objects
+    /// of an object layer of its own, made again each time), then stood at
+    /// their trunks, replacing the trees the graph stood before over the
+    /// part of the map written. Gives how many.
+    fn write_forest(&mut self, doc: &mut Document) -> usize {
+        let points = self.trees.take().map(|p| on_its_ground(&self.compiled, p, &doc.world, doc.dim));
+        let made = points.as_ref().map(|p| forest_trees(&self.compiled, p, &doc.world.registry, doc.world.meta.seed as u64));
+        let mut forest = (*doc.dimension().forest).clone();
+        // The graph's trees over the part written go.
+        match &self.clip {
+            Some(c) => forest.retain(|t| c.weights.get(t.x, t.z) < 0.5),
+            None => forest = Default::default(),
+        }
+        let mut count = 0;
+        let mut floor = None;
+        if let Some((mut reg, mut trees)) = made {
+            if let Some(c) = &self.clip {
+                trees.retain(|t| c.weights.get(t.x, t.z) >= 0.5);
+            }
+            count = trees.len();
+            forest.extend(massif_core::forest::Forest::new(trees));
+            if let Some(p) = &points {
+                let sea = self.sea(doc);
+                floor = forest_floor(&self.compiled, p, &mut reg, doc.world.meta.seed as u64, sea);
+            }
+            doc.history.set_settings(&mut doc.world, None, Some(reg));
+        }
+        let edit = &mut doc.history.edit(&mut doc.world, 0);
+        edit.set_forest(forest);
+        // The forest's floor, around the trunks kept.
+        if let Some((mut trunks, floor, ours, bushes)) = floor {
+            let clip = self.clip.as_ref().map(|c| c.weights.clone());
+            if let Some(w) = &clip {
+                trunks.retain(|t| w.get(t.x as i32, t.z as i32) >= 0.5);
+            }
+            let inside = move |x: i32, z: i32| clip.as_ref().is_none_or(|w| w.get(x, z) >= 0.5);
+            massif_core::undergrowth::lay(edit, &trunks, &floor, &inside, &ours, &bushes);
+        }
+        count
+    }
 }
 
+/// The trees of `points` (the Forest feeding the Map Output's) that may
+/// stand where they are, by the Forest's Grows on: the block at the top of
+/// the ground of dimension `dim` of `world`, as written, under their
+/// trunks and around them.
+pub fn on_its_ground(c: &Compiled, mut points: Points, world: &massif_core::world::World, dim: usize) -> Points {
+    let Some(node) = c.output("forest").map(|o| massif_terrain::engine::resolve(c, o).0).map(|n| &c.nodes[n]).filter(|n| n.spec.id == "points.forest") else { return points };
+    let rule = massif_terrain::forest::grows_on(&node.params);
+    if rule.is_any() {
+        return points;
+    }
+    let mut crowns = [4.0f32; massif_terrain::forest::SPECIES];
+    for s in massif_terrain::forest::species_of(&node.params, |k| massif_core::species::find(&world.registry.species, k)) {
+        crowns[s.slot] = s.crown();
+    }
+    let mut tops = massif_core::soil::Tops::new(&world.dims[dim], &world.registry, world.meta.seed);
+    points.items.retain(|p| {
+        let (x, z) = (p.pos[0].floor() as i32, p.pos[2].floor() as i32);
+        rule.keeps(x, z, crowns[massif_terrain::forest::slot_of(p)] * p.scale, |x, z| tops.at(x, z))
+    });
+    points
+}
+
+/// A forest's floor: its trunks, the floor, the covers and the sub-canopy
+/// layers a floor laid before may have left.
+pub type ForestFloor = (Vec<massif_core::undergrowth::Trunk>, massif_core::undergrowth::Floor, Vec<u16>, Vec<u16>);
+
+/// The floor of the Forest feeding the Map Output, around the trunks of
+/// `points`: each trunk with the reach of its species' crown and the
+/// climate it stands in, the floor's plants installed in `reg` as covers,
+/// its bushes as a sub-canopy layer, and the covers and layers a floor
+/// laid before may have left (to take off first). None when the Forest
+/// grows no floor.
+pub fn forest_floor(c: &Compiled, points: &Points, reg: &mut massif_core::registry::Registry, seed: u64, sea_level: i32) -> Option<ForestFloor> {
+    use massif_core::undergrowth::{Floor, Plant, Trunk};
+    let node = c.output("forest").map(|o| massif_terrain::engine::resolve(c, o).0).map(|n| &c.nodes[n]).filter(|n| n.spec.id == "points.forest")?;
+    let p = &node.params;
+    let (density, bushes) = (p.f("undergrowth").clamp(0.0, 1.0), p.f("bushes").clamp(0.0, 1.0));
+    let mut plants = Vec::new();
+    let mut ours = Vec::new();
+    for k in 1..=massif_terrain::forest::FLOOR {
+        let name = p.text(&format!("floor.{k}")).to_owned();
+        if let Some(cover) = massif_core::populate::cover_named(&name, reg) {
+            ours.push(cover);
+            plants.push(Plant { cover, share: p.f(&format!("floor_share.{k}")).max(0.0), wet: p.f(&format!("floor_wet.{k}")).clamp(0.0, 1.0) });
+        }
+    }
+    let bush = massif_core::species::find(&reg.species, "bushes");
+    let bush_layer = (bushes > 0.0).then(|| bush.as_ref().map(|b| massif_core::species::install(b, reg))).flatten();
+    let our_bushes: Vec<u16> = bush_layer.into_iter().collect();
+    if (density <= 0.0 || plants.is_empty()) && bush_layer.is_none() {
+        // A floor laid before stays until the Forest grows one again.
+        return None;
+    }
+    let find = |k: &str| massif_core::species::find(&reg.species, k);
+    let mut crowns: std::collections::HashMap<String, (f32, bool)> = Default::default();
+    let trunks = points
+        .items
+        .iter()
+        .map(|t| {
+            let (crown, grown) = *crowns.entry(t.kind.clone()).or_insert_with(|| find(&t.kind).map_or((4.0, true), |s| (s.crown(), s.is_grown())));
+            let scale = if grown { t.scale } else { 1.0 };
+            let attr = |k: &str| t.attrs.get(k).map(|v| *v as f32);
+            Trunk { x: t.pos[0] as f32 + 0.5, z: t.pos[2] as f32 + 0.5, reach: crown * scale * 1.4 + 3.0, humidity: attr("humidity"), temperature: attr("temperature") }
+        })
+        .collect();
+    let max_slope = p.f("slope").clamp(0.0, 89.0).to_radians().tan();
+    Some((trunks, Floor { density, plants, bushes, bush_layer, max_slope, sea_level, seed: seed ^ 0x0f10_0e5e }, ours, our_bushes))
+}
+
+/// The trees of points `points` (from a Forest, else all oaks): the
+/// registry `reg` given the objects and layers of their species, and each
+/// tree's object, turn and mirror. The same points and seed give the same
+/// trees.
+pub fn forest_trees(c: &Compiled, points: &Points, reg: &massif_core::registry::Registry, seed: u64) -> (massif_core::registry::Registry, Vec<massif_core::forest::Tree>) {
+    let mut reg = reg.clone();
+    let reg = &mut reg;
+    use massif_terrain::forest::{slot_of, species_of};
+    use rayon::prelude::*;
+    let node = c.output("forest").map(|o| massif_terrain::engine::resolve(c, o).0).map(|n| &c.nodes[n]).filter(|n| n.spec.id == "points.forest");
+    let find = |k: &str| massif_core::species::find(&reg.species, k);
+    let (species, variants, variation) = match node {
+        Some(n) => (species_of(&n.params, find), n.params.int("variants").clamp(1, 64) as usize, n.params.f("variation").clamp(0.0, 0.9)),
+        None => (Vec::new(), 12, 0.25),
+    };
+    // A tree's species: its slot's, or an oak where the points carry none.
+    let mut kinds: Vec<(usize, massif_core::species::Species, f32)> = species.iter().map(|s| (s.slot, s.def.clone(), if s.def.is_grown() { s.size } else { 1.0 })).collect();
+    if kinds.is_empty() {
+        kinds.push((0, find("oak").expect("a built-in species"), 1.0));
+    }
+    // Each species' variants: a few sizes spread over its variation, three
+    // shapes of each (each its own seed); the tree pack's trees as the
+    // pack has them.
+    let sizes = variants.div_ceil(3);
+    let scales: Vec<f32> = (0..variants).map(|k| if sizes == 1 { 1.0 } else { 1.0 - variation + 2.0 * variation * (k % sizes) as f32 / (sizes - 1) as f32 }).collect();
+    let grown: Vec<Vec<massif_core::objects::ObjectDef>> = kinds
+        .par_iter()
+        .map(|(slot, s, size)| {
+            (0..variants)
+                .into_par_iter()
+                .map(|k| {
+                    let scale = if s.is_grown() { size * scales[k] } else { 1.0 };
+                    let seed = seed.wrapping_mul(0x9E37_79B9).wrapping_add((*slot as u64) << 20 | k as u64);
+                    let mut def = s.grow(&massif_core::species::Origin { species: s.id.clone(), variant: k as u16, scale, shrink: 1.0, seed });
+                    def.name = format!("Forest {} {}", s.name, k + 1);
+                    def
+                })
+                .collect()
+        })
+        .collect();
+    // Their layers, found again by name: the graph's, made again.
+    let mut layer_of: Vec<Option<(u16, Vec<u32>)>> = vec![None; massif_terrain::forest::SPECIES];
+    for ((slot, s, _), defs) in kinds.iter().zip(grown) {
+        let name = &s.name;
+        let mut label = format!("Forest · {name}");
+        if kinds.iter().filter(|k| k.1.name == *name).count() > 1 {
+            label = format!("{label} {}", slot + 1);
+        }
+        let found = reg.object_layers.iter().position(|l| l.name == label && !l.removed);
+        // Its objects: those it had, given the new trees, then more.
+        let mut had: Vec<u32> = found.map(|k| reg.object_layers[k].objects.iter().map(|o| o.0).collect()).unwrap_or_default();
+        had.retain(|&o| reg.objects.get(o as usize).is_some_and(|d| d.origin.is_some() || d.source == massif_core::treegen::SOURCE));
+        let mut objects = Vec::with_capacity(defs.len());
+        for (k, def) in defs.into_iter().enumerate() {
+            match had.get(k) {
+                Some(&o) => {
+                    reg.objects[o as usize] = def;
+                    objects.push(o);
+                }
+                None => {
+                    reg.objects.push(def);
+                    objects.push(reg.objects.len() as u32 - 1);
+                }
+            }
+        }
+        let n = match found {
+            Some(k) => {
+                reg.object_layers[k].objects = objects.iter().map(|&o| (o, 1)).collect();
+                k as u16 + 1
+            }
+            None => {
+                let mut layer = massif_core::objects::ObjectLayerDef::new(&label, &objects, reg);
+                layer.color = s.color();
+                // Painted by hand, it spreads trees as the Forest's spacing.
+                layer.density = 0.5;
+                reg.add_object_layer(layer)
+            }
+        };
+        layer_of[*slot] = Some((n, objects));
+    }
+    let fallback = layer_of.iter().flatten().next().cloned();
+    let trees = points
+        .items
+        .iter()
+        .filter_map(|p| {
+            let (layer, objects) = layer_of.get(slot_of(p)).cloned().flatten().or_else(|| fallback.clone())?;
+            // A variant of the size nearest its own, by its id among those.
+            let best = scales.iter().map(|s| (s - p.scale).abs()).fold(f32::MAX, f32::min);
+            let near: Vec<usize> = (0..scales.len()).filter(|&k| (scales[k] - p.scale).abs() <= best + 1e-4).collect();
+            let k = near[(p.id >> 3) as usize % near.len()];
+            let turn = ((p.turn / 90.0).round() as i32).rem_euclid(4) as u8;
+            Some(massif_core::forest::Tree { x: p.pos[0].floor() as i32, z: p.pos[2].floor() as i32, object: objects[k.min(objects.len() - 1)], layer, turn, mirror: p.id >> 2 & 1 == 1 })
+        })
+        .collect();
+    (reg.clone(), trees)
+}
+
+impl Drop for Applying {
+    fn drop(&mut self) {
+        self.engine.set_cache_budget(self.budget);
+    }
+}
+
+/// The engine's cache budget while Apply runs, in bytes: half the
+/// computer's memory, never less than it had.
+fn apply_budget(had: usize) -> usize {
+    let ram = crate::report::ram_bytes().unwrap_or(0) as usize;
+    had.max(ram / 2)
+}
+
+/// A window Apply makes: its samples (a square, at `lod`) and the map's
+/// tiles it writes.
+pub(super) struct Cell {
+    pub lod: massif_terrain::space::Lod,
+    pub rect: Rect,
+    pub tiles: Vec<TilePos>,
+}
+
+/// The windows Apply makes, writing the map's tiles under the terrain (in
+/// `only` too, when given) each once.
+pub(super) fn windows_of(space: &massif_terrain::space::Space, only: Option<BlockRect>) -> Vec<Cell> {
+    let in_only = |t: &TilePos| {
+        let (bx, bz) = (t.x * TILE_SIZE, t.z * TILE_SIZE);
+        only.is_none_or(|m| bx >= m.x0 && bz >= m.z0 && bx < m.x1 && bz < m.z1)
+    };
+    if space.scale != 1.0 {
+        return stretched_windows(space, only, in_only);
+    }
+    // Windows aligned on the map's tiles, so that each tile is written
+    // whole by one window; a terrain off the tiles is one window.
+    let n = space.samples(0);
+    let aligned = space.x0.rem_euclid(TILE_SIZE) == 0 && space.z0.rem_euclid(TILE_SIZE) == 0;
+    let side = if aligned { WINDOW.min(n) } else { n };
+    let per_row = n.div_ceil(side);
+    let mut cells = Vec::new();
+    for wz in 0..per_row {
+        for wx in 0..per_row {
+            // The blocks the window writes: its own tiles.
+            let own = BlockRect::new(space.x0 + (wx * side) as i32, space.z0 + (wz * side) as i32, space.x0 + ((wx + 1) * side).min(n) as i32, space.z0 + ((wz + 1) * side).min(n) as i32);
+            if only.is_some_and(|m| own.intersect(&m).is_empty()) {
+                continue;
+            }
+            // The last windows are moved back inside the terrain (square
+            // windows, overlapping their neighbours rather than past the
+            // edge); each tile is written by the window it starts in.
+            let (x, z) = ((wx * side).min(n - side), (wz * side).min(n - side));
+            let tiles = own.tiles().filter(|t| {
+                let (bx, bz) = (t.x * TILE_SIZE, t.z * TILE_SIZE);
+                bx >= own.x0 && bz >= own.z0 && bx < own.x1 && bz < own.z1 && in_only(t)
+            });
+            cells.push(Cell { lod: 0, rect: Rect::new(x as i32, z as i32, side, side), tiles: tiles.collect() });
+        }
+    }
+    cells
+}
+
+/// The windows of a terrain stretched over the map: squares of the map's
+/// tiles, [`WINDOW`] blocks a side, each made at about a sample a block
+/// (see [`massif_terrain::space::Space::apply_lod`]) over the samples its
+/// blocks lie between.
+fn stretched_windows(space: &massif_terrain::space::Space, only: Option<BlockRect>, in_only: impl Fn(&TilePos) -> bool) -> Vec<Cell> {
+    let lod = space.apply_lod();
+    let step = massif_terrain::space::Space::spacing(lod);
+    let (x1, z1) = space.world_end();
+    let reach = BlockRect::new(space.x0, space.z0, x1, z1);
+    let reach = only.map_or(reach, |m| reach.intersect(&m));
+    let w = WINDOW as i32;
+    // From the first tile it covers, as the map's own windows are: a map
+    // of 1,024 × 3,072 blocks takes three windows wherever it lies.
+    let (ox, oz) = (reach.x0.div_euclid(TILE_SIZE) * TILE_SIZE, reach.z0.div_euclid(TILE_SIZE) * TILE_SIZE);
+    // The sample before the block's middle (bilinear: the next one too).
+    let sample = |x: i32, z: i32| {
+        let (u, v) = space.terrain(x as f64 + 0.5, z as f64 + 0.5);
+        ((u / step).floor() as i32, (v / step).floor() as i32)
+    };
+    let mut cells = Vec::new();
+    for wz in 0..=(reach.z1 - 1 - oz).div_euclid(w) {
+        for wx in 0..=(reach.x1 - 1 - ox).div_euclid(w) {
+            let own = BlockRect::new(ox + wx * w, oz + wz * w, ox + (wx + 1) * w, oz + (wz + 1) * w).intersect(&reach);
+            if own.is_empty() {
+                continue;
+            }
+            // Whole tiles: those starting under the terrain.
+            let tiles: Vec<TilePos> = own.tiles().filter(|t| {
+                let (bx, bz) = (t.x * TILE_SIZE, t.z * TILE_SIZE);
+                bx + TILE_SIZE > reach.x0 && bz + TILE_SIZE > reach.z0 && bx < reach.x1 && bz < reach.z1 && in_only(t)
+            }).collect();
+            if tiles.is_empty() {
+                continue;
+            }
+            let lo = tiles.iter().fold((i32::MAX, i32::MAX), |a, t| (a.0.min(t.x * TILE_SIZE), a.1.min(t.z * TILE_SIZE)));
+            let hi = tiles.iter().fold((i32::MIN, i32::MIN), |a, t| (a.0.max((t.x + 1) * TILE_SIZE), a.1.max((t.z + 1) * TILE_SIZE)));
+            let (a, b) = sample(lo.0, lo.1);
+            let (c, d) = sample(hi.0 - 1, hi.1 - 1);
+            // Square, as the nodes' kernels take their windows.
+            let n = ((c - a).max(d - b) + 2).max(1) as u32;
+            cells.push(Cell { lod, rect: Rect::new(a, b, n, n), tiles });
+        }
+    }
+    cells
+}
+
+/// The thread: each window's terrain, then the geometry.
 #[allow(clippy::too_many_arguments)]
-fn work(engine: Arc<Engine>, c: Arc<Compiled>, side: u32, cells: Vec<(u32, u32)>, only: Option<BlockRect>, tx: SyncSender<Msg>, stop: Arc<AtomicBool>, made: Arc<AtomicUsize>, took: Arc<std::sync::atomic::AtomicU64>, gauge: Arc<Gauge>) {
+fn work(engine: Arc<Engine>, c: Arc<Compiled>, cells: Vec<Cell>, tx: SyncSender<Msg>, stop: Arc<AtomicBool>, made: Arc<AtomicUsize>, took: Arc<std::sync::atomic::AtomicU64>, gauge: Arc<Gauge>) {
     let cancel = || stop.load(Ordering::Relaxed);
-    let n = c.space.samples(0);
-    for (k, (wx, wz)) in cells.into_iter().enumerate() {
+    for (k, cell) in cells.into_iter().enumerate() {
         if cancel() {
             return;
         }
-        // The last windows are moved back inside the terrain (square
-        // windows, overlapping their neighbours rather than past the
-        // edge); each tile is written by the window it starts in.
-        let x = (wx * side).min(n - side);
-        let z = (wz * side).min(n - side);
-        let rect = Rect::new(x as i32, z as i32, side, side);
         let t = Instant::now();
         gauge.meter.reset();
-        let out = match massif_terrain::world::outputs_in_metered(&engine, &c, 0, rect, &cancel, Some(&gauge.meter)) {
+        let out = match massif_terrain::world::outputs_in_metered(&engine, &c, cell.lod, cell.rect, &cancel, Some(&gauge.meter)) {
             Ok((extent, out)) => (extent, out),
             Err(e) => {
                 let _ = tx.send(Msg::Failed(e.to_string()));
                 return;
             }
         };
-        let own = own_rect(&c.space, side, wx, wz);
-        let tiles: Vec<TilePos> = own.tiles().filter(|t| {
-            let (bx, bz) = (t.x * TILE_SIZE, t.z * TILE_SIZE);
-            bx >= own.x0 && bz >= own.z0 && bx < own.x1 && bz < own.z1 && only.is_none_or(|m| bx >= m.x0 && bz >= m.z0 && bx < m.x1 && bz < m.z1)
-        }).collect();
+        let tiles = cell.tiles;
         took.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         if k == 0 {
             gauge.first.0.store(gauge.meter.total.load(Ordering::Relaxed), Ordering::Relaxed);
             gauge.first.1.store(gauge.meter.whole.load(Ordering::Relaxed), Ordering::Relaxed);
+            gauge.first_ns.store(took.load(Ordering::Relaxed), Ordering::Relaxed);
         }
         made.fetch_add(1, Ordering::Relaxed);
         if tx.send(Msg::Window(out.0, Box::new(out.1), tiles)).is_err() {
@@ -730,7 +1108,15 @@ fn work(engine: Arc<Engine>, c: Arc<Compiled>, side: u32, cells: Vec<(u32, u32)>
             return;
         }
     };
-    let _ = tx.send(Msg::Geometry(structures, roads));
+    let forest = match geo("forest") {
+        Ok(Some(Geo::Points(p))) => Some(p),
+        Ok(_) => None,
+        Err(e) => {
+            let _ = tx.send(Msg::Failed(e));
+            return;
+        }
+    };
+    let _ = tx.send(Msg::Geometry(structures, roads, forest));
 }
 
 /// The dialog over the window while Apply runs: how far, Cancel.

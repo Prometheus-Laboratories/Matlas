@@ -10,7 +10,7 @@ use crate::model::Component;
 use std::sync::OnceLock;
 
 /// Each composite shipped: its type, version and JSON.
-const SHIPPED: &[(&str, u16, &str)] = &[("massif:mountain", 1, include_str!("../components/mountain.json")), ("massif:alpine-range", 1, include_str!("../components/alpine-range.json")), ("massif:alpine-range", 2, include_str!("../components/alpine-range-2.json")), ("massif:alpine-range", 3, include_str!("../components/alpine-range-3.json")), ("massif:alpine-range", 4, include_str!("../components/alpine-range-4.json")), ("massif:eroded-massif", 1, include_str!("../components/eroded-massif.json")), ("massif:eroded-massif", 2, include_str!("../components/eroded-massif-2.json")), ("massif:canyon-lands", 1, include_str!("../components/canyon-lands.json")), ("massif:canyon-lands", 2, include_str!("../components/canyon-lands-2.json")), ("massif:village-generator", 1, include_str!("../components/village-generator.json")), ("massif:cave-system", 1, include_str!("../components/cave-system.json"))];
+const SHIPPED: &[(&str, u16, &str)] = &[("massif:mountain", 1, include_str!("../components/mountain.json")), ("massif:alpine-range", 1, include_str!("../components/alpine-range.json")), ("massif:alpine-range", 2, include_str!("../components/alpine-range-2.json")), ("massif:alpine-range", 3, include_str!("../components/alpine-range-3.json")), ("massif:alpine-range", 4, include_str!("../components/alpine-range-4.json")), ("massif:alpine-range", 5, include_str!("../components/alpine-range-5.json")), ("massif:alpine-range", 6, include_str!("../components/alpine-range-6.json")), ("massif:eroded-massif", 1, include_str!("../components/eroded-massif.json")), ("massif:eroded-massif", 2, include_str!("../components/eroded-massif-2.json")), ("massif:eroded-massif", 3, include_str!("../components/eroded-massif-3.json")), ("massif:canyon-lands", 1, include_str!("../components/canyon-lands.json")), ("massif:canyon-lands", 2, include_str!("../components/canyon-lands-2.json")), ("massif:village-generator", 1, include_str!("../components/village-generator.json")), ("massif:cave-system", 1, include_str!("../components/cave-system.json")), ("massif:climate", 1, include_str!("../components/climate.json"))];
 
 /// Every composite shipped, parsed once: type, version, definition.
 pub fn all() -> &'static [(&'static str, u16, Component)] {
@@ -93,6 +93,7 @@ mod tests {
             let into = match from.map(|o| o.kind) {
                 Some(crate::registry::PortKind::Layer) => "caves",
                 Some(crate::registry::PortKind::Mask) => "mask.out",
+                Some(crate::registry::PortKind::Color) => "albedo",
                 _ => "height",
             };
             g.link(&format!("{id}.{}", first.name), &out, into);

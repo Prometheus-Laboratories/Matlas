@@ -243,6 +243,7 @@ pub fn read_layer_file(bytes: &[u8], registry: &mut Registry) -> Result<LayerFil
                     Conv::Caves(kind) => format!("{kind:?}"),
                     Conv::Void => "Void".to_owned(),
                     Conv::River => "River".to_owned(),
+                    Conv::Water { .. } => "Water".to_owned(),
                     Conv::Annotations => "Annotations".to_owned(),
                     _ => class.clone(),
                 };

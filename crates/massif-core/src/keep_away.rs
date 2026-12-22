@@ -121,8 +121,14 @@ impl KeepAway {
 
     /// The weights of the columns of `rect` (row-major, 0 to 255).
     pub fn weights(&self, dim: &Dimension, rect: BlockRect) -> Vec<u8> {
+        self.weights_on(dim, rect, false)
+    }
+
+    /// As [`KeepAway::weights`], water judged as on a `layered` map (see
+    /// [`crate::ops::under_water`]).
+    pub fn weights_on(&self, dim: &Dimension, rect: BlockRect, layered: bool) -> Vec<u8> {
         let (w, d) = (rect.width().max(0) as usize, rect.depth().max(0) as usize);
-        let dist = self.distances(dim, rect);
+        let dist = self.distances(dim, rect, layered);
         let mut out = vec![255u8; w * d];
         for (o, &q) in out.iter_mut().zip(&dist) {
             *o = (self.weight(q) * 255.0).round() as u8;
@@ -130,8 +136,9 @@ impl KeepAway {
         out
     }
 
-    /// The columns of `rect` (row-major) that are sources.
-    pub fn sources(&self, dim: &Dimension, rect: BlockRect) -> Vec<bool> {
+    /// The columns of `rect` (row-major) that are sources, water judged
+    /// as on a `layered` map or not.
+    pub fn sources(&self, dim: &Dimension, rect: BlockRect, layered: bool) -> Vec<bool> {
         let (w, d) = (rect.width().max(0) as usize, rect.depth().max(0) as usize);
         let mut src = vec![false; w * d];
         if w == 0 || d == 0 || !self.is_active() {
@@ -141,8 +148,8 @@ impl KeepAway {
         let blocks: Vec<&Near> = self.near.iter().filter(|n| !matches!(n, Near::Column(_))).collect();
         let over_ground = blocks.iter().any(|n| matches!(n, Near::Structures));
         let surface = (!columns.is_empty() || over_ground).then(|| {
-            let layers = columns.iter().any(|m| matches!(m, Match::Layer(..)));
-            Surface::gather(dim, rect, layers)
+            let layers = columns.iter().any(|m| matches!(m, Match::Layer(..) | Match::Palette(_)));
+            Surface::gather(dim, rect, layers, layered)
         });
         if let Some(surface) = &surface
             && !columns.is_empty()
@@ -183,14 +190,14 @@ impl KeepAway {
     /// The distance, in blocks, from each column of `rect` (row-major) to
     /// the nearest source, those up to [`KeepAway::reach`] around it
     /// counted; farther than the reach reads as `f32::INFINITY`.
-    pub fn distances(&self, dim: &Dimension, rect: BlockRect) -> Vec<f32> {
+    pub fn distances(&self, dim: &Dimension, rect: BlockRect, layered: bool) -> Vec<f32> {
         let (w, d) = (rect.width().max(0) as usize, rect.depth().max(0) as usize);
         if !self.is_active() || w == 0 || d == 0 {
             return vec![f32::INFINITY; w * d];
         }
         let reach = self.reach();
         let wide = rect.expand(reach);
-        let src = self.sources(dim, wide);
+        let src = self.sources(dim, wide, layered);
         let (ww, wd) = (wide.width() as usize, wide.depth() as usize);
         let sq = distance_squared(&src, ww, wd);
         let limit = (reach as f32) * (reach as f32);

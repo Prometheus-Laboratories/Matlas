@@ -542,7 +542,17 @@ impl Mapper {
                     (self.intern(state), w)
                 })
                 .collect();
-            let color = m.colour.unwrap_or_else(|| block_color(&m.rows[0].0));
+            // Its own colour, from its blocks: WorldPainter draws the
+            // block its mix lays at each pixel, so the mix's mean rather
+            // than its first block's.
+            let mut sum = [0u64; 3];
+            for (state, count) in &m.rows {
+                let c = block_color(state);
+                for k in 0..3 {
+                    sum[k] += c[k] as u64 * *count as u64;
+                }
+            }
+            let own = sum.map(|v| (v / total) as u8);
             let name = if m.name.trim().is_empty() {
                 format!("Custom {}", index + 1)
             } else {
@@ -556,8 +566,14 @@ impl Mapper {
             };
             let def = &mut self.registry.terrains[id as usize];
             def.name = name;
-            def.color = color;
+            def.color = own;
             def.strata = vec![Stratum { blocks, depth: (3, 7), mix: m.mix }];
+            // The colour the map gave it in WorldPainter, set as the user
+            // sets one: kept when the blocks' real colours are read, and
+            // Auto goes back to its blocks'.
+            if let Some(c) = m.colour {
+                self.registry.set_terrain_color(id, Some(c));
+            }
             defined += 1;
         }
         defined
@@ -730,6 +746,7 @@ mod tests {
     fn custom_terrains_come_from_mixed_materials() {
         let mut m = Mapper::new(Registry::vanilla());
         let id = m.terrain(ordinal("CUSTOM_3"));
+        let mixed = m.terrain(ordinal("CUSTOM_4"));
         let unused = m.terrain(ordinal("CUSTOM_7"));
         let materials = vec![
             None,
@@ -740,11 +757,23 @@ mod tests {
                 colour: Some([70, 70, 74]),
                 mix: Mix::Grain,
             }),
+            Some(CustomMaterial { name: "Sandy stone".into(), rows: vec![("minecraft:sand".into(), 1), ("minecraft:stone".into(), 3)], colour: None, mix: Mix::Grain }),
         ];
-        assert_eq!(m.finish_custom(&materials), 1);
+        assert_eq!(m.finish_custom(&materials), 2);
         let def = m.registry.terrain(TerrainId(id));
         assert_eq!(def.name, "Volcanic ash");
+        // WorldPainter's colour, set as the user sets one: the blocks'
+        // real colours, read later, keep it.
         assert_eq!(def.color, [70, 70, 74]);
+        assert!(m.registry.terrain_color_set(id));
+        // Without one, the mean of its blocks, as WorldPainter draws the
+        // blocks it lays (a quarter sand, three quarters stone), not the
+        // first one's.
+        let sand = block_color("minecraft:sand");
+        let stone = block_color("minecraft:stone");
+        assert_eq!(m.registry.terrain(TerrainId(mixed)).color, std::array::from_fn(|k| ((sand[k] as u32 + 3 * stone[k] as u32) / 4) as u8));
+        assert!(!m.registry.terrain_color_set(mixed));
+        let def = m.registry.terrain(TerrainId(id));
         let weights: Vec<u16> = def.strata[0].blocks.iter().map(|b| b.1).collect();
         assert_eq!(weights, vec![750, 250]);
         assert_eq!(m.registry.block(def.strata[0].blocks[1].0).state, "minecraft:basalt[axis=y]");

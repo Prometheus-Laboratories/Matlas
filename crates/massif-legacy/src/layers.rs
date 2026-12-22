@@ -73,13 +73,18 @@ pub enum Conv {
     /// WorldPainter's River: a river dug where painted, once the whole
     /// dimension is read.
     River,
+    /// A custom ground cover of water: water standing where painted, as
+    /// Flood keeps it (a level in each column), once the whole dimension is
+    /// read. `sink`: how many blocks of the ground it takes the place of;
+    /// `rise`: how many it stands over the ground.
+    Water { sink: u8, rise: u8 },
 }
 
 impl Conv {
     /// Whether it is applied once the whole dimension is read, rather than
     /// tile by tile.
     pub fn after(self) -> bool {
-        matches!(self, Conv::Caves(_) | Conv::GroundCover(_) | Conv::Tunnel(_) | Conv::River)
+        matches!(self, Conv::Caves(_) | Conv::GroundCover(_) | Conv::Tunnel(_) | Conv::River | Conv::Water { .. })
     }
 }
 
@@ -269,10 +274,17 @@ impl Converter {
                 let snow = matches!(&blocks[..], [(s, _)] if s == "minecraft:snow[layers=8]");
                 let smooth = (arena.field(key, "smooth").and_then(|v| arena.bool(v)).unwrap_or(false) || snow) && thickness > 0;
                 let blocks = if smooth { blocks.into_iter().map(|(state, n)| (whole_layers(&state), n)).collect() } else { blocks };
+                // A cover of water alone (a Conquest map's rivers and
+                // streams): water, as the map's own water, rather than a
+                // cover of water blocks the 2D map and Flood know nothing of.
+                if self.lay_covers && blocks.iter().all(|(state, _)| state == "minecraft:water" || state == "minecraft:water[level=0]") {
+                    let n = thickness.unsigned_abs().min(64) as u8;
+                    return vec![(if thickness < 0 { Conv::Water { sink: n, rise: 0 } } else { Conv::Water { sink: 0, rise: n } }, 1.0)];
+                }
                 let cover = GroundCover { name, blocks, thickness };
                 if self.lay_covers {
                     let mut def = cover_def(&cover);
-                    if let Some(c) = arena.field(key, "colour").and_then(|c| arena.int(c)).filter(|&c| c != 0) {
+                    if let Some(c) = wp_colour(arena, key) {
                         def.color = [(c >> 16) as u8, (c >> 8) as u8, c as u8];
                     }
                     if let Some(o) = arena.field(key, "opacity").and_then(|o| arena.float(o)) {
@@ -312,7 +324,7 @@ impl Converter {
                 let share = (int("frequency", 50) as f32 / 1000.0).clamp(0.001, 1.0);
                 let size = (4.099 * int("scale", 100) as f32 / 100.0).max(1.0);
                 let (low, high) = (int("minLevel", i32::MIN as i64) as i32, int("maxLevel", i32::MAX as i64) as i32);
-                let color = arena.field(key, "colour").and_then(|c| arena.int(c)).map_or([150, 150, 150], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+                let color = wp_colour(arena, key).map_or([150, 150, 150], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
                 let mut def = massif_core::pockets::PocketDef::new(&name, color, &blocks, share, size, low, high);
                 def.palette = palette_of(arena, key, &mut mapper.registry);
                 vec![(Conv::Pockets(mapper.registry.add_pocket(def)), 1.0)]
@@ -368,7 +380,7 @@ impl Converter {
                 // first layer of each slot it holds, at its factor (caves,
                 // tunnels and custom ground covers are applied as read).
                 use massif_core::combined::{CombinedDef, Part};
-                let color = arena.field(key, "colour").and_then(|c| arena.int(c)).map_or([96, 132, 62], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+                let color = wp_colour(arena, key).map_or([96, 132, 62], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
                 let mut def = CombinedDef::new(&name, color);
                 for (conv, f) in &parts {
                     let (part, layer) = match conv {
@@ -440,7 +452,7 @@ pub fn convert(arena: &Arena, key: Value, class: &str, reg: &mut Registry) -> Op
     // A custom layer keeps its colour on the map, and the opacity
     // WorldPainter draws it with (its own layers keep Massif's colours).
     if arena.field(key, "storedIcon").is_some() || arena.field(key, "palette").is_some() {
-        let color = arena.field(key, "colour").and_then(|c| arena.int(c)).filter(|&c| c != 0 && c != -1).map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+        let color = wp_colour(arena, key).map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
         let opacity = arena.field(key, "opacity").and_then(|o| arena.float(o)).map(|o| o.clamp(0.0, 1.0) as f32);
         match conv {
             Conv::Cover(n) => {
@@ -540,11 +552,20 @@ fn convert_layer(arena: &Arena, key: Value, class: &str, reg: &mut Registry) -> 
     }
 }
 
+/// A custom layer's colour as WorldPainter draws it: CustomLayer's ARGB
+/// `colour`, -1 for white. GroundCoverLayer and Bo2Layer keep a legacy
+/// `colour` of their own, saved as 0, which a lookup by name finds first
+/// and would hide the real one: the last colour that is not 0, from the
+/// base class to the most derived, is the one painted.
+fn wp_colour(arena: &Arena, key: Value) -> Option<i64> {
+    arena.fields(key).into_iter().filter(|(name, _)| *name == "colour").filter_map(|(_, v)| arena.int(v)).rfind(|&c| c != 0)
+}
+
 /// A custom layer as an annotation layer of the map's, by its name and in
 /// its colour: WorldPainter's custom annotation layers, and the layers it
 /// never exports (placeholders marking where something goes).
 fn note_layer(arena: &Arena, key: Value, reg: &mut Registry) -> Conv {
-    let rgb = arena.field(key, "colour").and_then(|c| arena.int(c)).map_or([230, 60, 40], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    let rgb = wp_colour(arena, key).map_or([230, 60, 40], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
     let name = arena.field(key, "name").and_then(|v| arena.string(v)).map_or_else(|| "Annotations".to_owned(), str::to_owned);
     let palette = &mut reg.annotations;
     let k = match palette.custom.iter().position(|c| c.name == name) {
@@ -667,7 +688,7 @@ fn object_layer(arena: &Arena, key: Value, name: &str, reg: &mut Registry) -> Op
     layer.mirror = rotate;
     layer.underwater = water && !land;
     layer.soil_only = false;
-    if let Some(c) = arena.field(key, "colour").and_then(|c| arena.int(c)).filter(|&c| c != 0) {
+    if let Some(c) = wp_colour(arena, key) {
         layer.color = [(c >> 16) as u8, (c >> 8) as u8, c as u8];
     }
     // As many as WorldPainter stands: played on flat land, the objects
@@ -921,6 +942,12 @@ pub fn apply_after(dim: &mut Dimension, painted: &[(TilePos, After)], conv: &Con
             }
             tile.compact();
         }
+    }
+
+    // Water laid where painted.
+    let waters: Vec<(TilePos, Conv, &Vec<u8>)> = painted.iter().flat_map(|(pos, parts)| parts.iter().filter(|(c, _)| matches!(c, Conv::Water { .. })).map(move |(c, s)| (*pos, *c, s))).collect();
+    if !waters.is_empty() {
+        lay_water(dim, &waters);
     }
 
     // Rivers, dug into the ground where painted.
@@ -1214,6 +1241,51 @@ pub fn dig_painted_rivers(dim: &mut Dimension, tiles: &[(TilePos, &Vec<u8>)], re
     }
 }
 
+/// WorldPainter's ground covers of water ([`Conv::Water`]) as the map's
+/// water, the way Flood keeps it: each column painted takes a water level
+/// up to the top of the water the cover lays (the ground going down under
+/// a cover that takes its place), or keeps its own where that is higher.
+/// Then the water is made to hold, as a dug river's is
+/// ([`massif_core::water::seal_level`]): down a slope, where a column's
+/// water stands over the lower ground beside it, that ground rises back to
+/// what it had, or the water goes down to what holds it.
+fn lay_water(dim: &mut Dimension, waters: &[(TilePos, Conv, &Vec<u8>)]) {
+    use massif_core::compose::block_top;
+    const AREA: usize = massif_core::TILE_AREA;
+    // The ground each column painted had: its banks may rise back to it.
+    let mut dug: HashMap<TilePos, Vec<f32>> = HashMap::new();
+    for &(pos, conv, strength) in waters {
+        let Conv::Water { sink, rise } = conv else { continue };
+        let Some(tile) = dim.ground_mut().tile_mut(pos) else { continue };
+        let was = dug.entry(pos).or_insert_with(|| vec![f32::MIN; AREA]);
+        let (ox, oz) = pos.origin();
+        for (i, &s) in strength.iter().enumerate() {
+            let (x, z) = (ox + (i & 127) as i32, oz + (i >> 7) as i32);
+            if s == 0 || !tile.present(i) || !kept(s, Curve::Linear, x, z, 0x7761_7465_7200) {
+                continue;
+            }
+            // Twice painted: the ground goes down once.
+            let ground = if was[i] == f32::MIN { tile.top.get(i) } else { was[i] };
+            let (top, surface) = if sink > 0 { (ground - sink as f32, block_top(ground)) } else { (ground, block_top(ground) + rise as i32) };
+            let f = tile.fluid.get(i);
+            let own = if f != NO_FLUID && f as i32 > block_top(ground) { f as i32 } else { i32::MIN };
+            was[i] = ground;
+            tile.top.set(i, top.min(tile.top.get(i)));
+            tile.fluid.set(i, surface.max(own).clamp(i16::MIN as i32 + 1, i16::MAX as i32) as i16);
+        }
+        tile.compact();
+    }
+    let painted = |x: i32, z: i32| dug.get(&TilePos::containing(x, z)).map(|w| w[massif_core::coords::local_index(x, z)]).filter(|&h| h != f32::MIN);
+    // A part of eight tiles a side at a time, where water was laid.
+    const PART: i32 = 8;
+    let mut parts: Vec<(i32, i32)> = dug.keys().map(|p| (p.x.div_euclid(PART), p.z.div_euclid(PART))).collect();
+    parts.sort_unstable();
+    parts.dedup();
+    let size = PART * massif_core::TILE_SIZE;
+    let parts: Vec<massif_core::coords::BlockRect> = parts.into_iter().map(|(px, pz)| massif_core::coords::BlockRect::new(px * size, pz * size, (px + 1) * size, (pz + 1) * size)).collect();
+    massif_core::water::seal_parts(dim.ground_mut(), &parts, &|x, z| painted(x, z).unwrap_or(f32::MIN), &|x, z| painted(x, z).is_some(), i16::MIN);
+}
+
 /// A block state with a `layers` property made whole (`layers=8`); others
 /// as they are.
 pub fn whole_layers(state: &str) -> String {
@@ -1332,7 +1404,7 @@ fn plant_cover(arena: &Arena, key: Value, reg: &mut Registry) -> Option<u16> {
     // side are left out.
     let underwater = wet > dry;
     plants.retain(|(state, _)| PLANTS.iter().any(|(s, kind)| state.ends_with(s) && !s.is_empty() && (*kind == Kind::Water) == underwater));
-    let color = arena.field(key, "colour").and_then(|c| arena.int(c)).map_or([96, 160, 72], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    let color = wp_colour(arena, key).map_or([96, 160, 72], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
     let soil_only = arena.field(key, "onlyOnValidBlocks").and_then(|v| arena.bool(v)).unwrap_or(true) && !underwater;
     let mut def = CoverDef::new(&name, color, &[], 1.0);
     def.plants = plants;
@@ -2076,5 +2148,65 @@ mod tests {
         assert!((4_700..5_300).contains(&half), "{half}");
         let quarter = count(128, Curve::Square);
         assert!((2_200..2_800).contains(&quarter), "{quarter}");
+    }
+
+    /// A custom ground cover keeps the colour WorldPainter paints it in:
+    /// CustomLayer's own `colour`, which the cover's legacy `colour` of 0,
+    /// in the class derived from it, does not hide (Jack's paths came out
+    /// in the default red instead of their pinkish white).
+    #[test]
+    fn a_ground_cover_keeps_its_custom_layers_colour() {
+        use crate::javaser::tests::StreamWriter;
+        use crate::javaser::*;
+        let mut w = StreamWriter::new();
+        // GroundCoverLayer { I colour, I thickness, L material, L name }
+        // extends CustomLayer { I colour, F opacity, L palette }.
+        w.u8(TC_OBJECT).class(
+            "org.pepsoft.worldpainter.layers.groundcover.GroundCoverLayer",
+            SC_SERIALIZABLE,
+            &[(b'I', "colour", None), (b'I', "thickness", None), (b'L', "material", Some("Lorg/pepsoft/minecraft/Material;")), (b'L', "name", Some("Ljava/lang/String;"))],
+            |w| {
+                w.class("org.pepsoft.worldpainter.layers.CustomLayer", SC_SERIALIZABLE, &[(b'I', "colour", None), (b'F', "opacity", None), (b'L', "palette", Some("Ljava/lang/String;"))], |w| {
+                    w.u8(TC_NULL);
+                });
+            },
+        );
+        w.handle();
+        // The base class's fields first: a pinkish white, fully opaque.
+        w.i32(0xFFF0_D8E0_u32 as i32).i32(1.0f32.to_bits() as i32);
+        w.string("Paths");
+        w.i32(0).i32(1);
+        w.u8(TC_OBJECT).class(
+            "org.pepsoft.minecraft.Material",
+            SC_SERIALIZABLE,
+            &[(b'I', "blockType", None), (b'I', "data", None), (b'L', "identity", Some("Lorg/pepsoft/minecraft/Material$Identity;"))],
+            |w| {
+                w.u8(TC_NULL);
+            },
+        );
+        w.handle();
+        w.i32(-1).i32(-1);
+        w.u8(TC_OBJECT).class(
+            "org.pepsoft.minecraft.Material$Identity",
+            SC_SERIALIZABLE,
+            &[(b'L', "name", Some("Ljava/lang/String;")), (b'L', "properties", Some("Ljava/util/Map;"))],
+            |w| {
+                w.u8(TC_NULL);
+            },
+        );
+        w.handle();
+        w.string("minecraft:gravel");
+        w.u8(TC_NULL);
+        w.string("Path");
+
+        let mut parser = Parser::new(&w.out[..]).unwrap();
+        let value = parser.next_object().unwrap().unwrap();
+        let arena = &parser.arena;
+        let Value::Ref(h) = value else { panic!() };
+        let mut mapper = Mapper::new(Registry::vanilla());
+        let mut conv = Converter { lay_covers: true, ..Converter::default() };
+        let parts = conv.parts(arena, value, h, &mut mapper);
+        let [(Conv::Laid { cover, .. }, _)] = parts[..] else { panic!("{parts:?}") };
+        assert_eq!(mapper.registry.covers[cover as usize - 1].color, [0xF0, 0xD8, 0xE0]);
     }
 }

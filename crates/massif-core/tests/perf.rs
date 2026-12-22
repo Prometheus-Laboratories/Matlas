@@ -117,7 +117,7 @@ fn filtered_brushes() {
     let mut history = History::default();
     for radius in [200.0, 800.0, 2000.0] {
         for (name, filter) in [
-            ("height", massif_core::filter::Filter { above: Some(80), ..Default::default() }),
+            ("height", massif_core::filter::Filter { above: Some(80.0), ..Default::default() }),
             ("slope", massif_core::filter::Filter { slope_above: true, slope: 30.0, ..Default::default() }),
             ("hollows", massif_core::filter::Filter { hollows: true, depth: 2.0, radius: 16, ..Default::default() }),
         ] {
@@ -315,7 +315,7 @@ fn one_brush_again_and_again() {
     let which = std::env::var("MASSIF_BRUSH").unwrap_or_else(|_| "paint".into());
     let radius: f32 = std::env::var("MASSIF_RADIUS").ok().and_then(|r| r.parse().ok()).unwrap_or(800.0);
     let filter = match which.as_str() {
-        "height" => Some(massif_core::filter::Filter { above: Some(80), ..Default::default() }),
+        "height" => Some(massif_core::filter::Filter { above: Some(80.0), ..Default::default() }),
         "slope" => Some(massif_core::filter::Filter { slope_above: true, slope: 30.0, ..Default::default() }),
         "hollows" => Some(massif_core::filter::Filter { hollows: true, depth: 2.0, radius: 16, ..Default::default() }),
         _ => None,
@@ -462,4 +462,29 @@ fn a_real_place_of_every_size() {
         peak,
         world.dims[0].ground().positions().count()
     );
+}
+
+/// The Alpine gradient laid by slope over a whole 4096 × 4096 map of
+/// mountains: the best of three, wall and CPU time, each on a fresh copy.
+#[test]
+#[ignore]
+fn slope_gradient_over_a_4k_map() {
+    let started = Instant::now();
+    let world = generate(&GenParams { tiles_x: 32, tiles_z: 32, landform: Landform::Mountains, seed: 77, ..GenParams::default() });
+    eprintln!("generated 4096² in {:.1} s", started.elapsed().as_secs_f64());
+    let g = massif_core::gradient::built_in().into_iter().find(|g| g.name == "Alpine").unwrap();
+    let sampler = g.sampler(&world.registry, world.meta.seed).unwrap();
+    let (mut best_wall, mut best_cpu) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..3 {
+        let mut w = world.clone();
+        let mut history = History::default();
+        history.begin("Fill the map by slope", 0);
+        let (wall, cpu) = (Instant::now(), cpu_seconds());
+        let changed = ops::fill_gradient_by_slope(&mut history.edit(&mut w, 0), &sampler);
+        history.commit();
+        let (wall, cpu) = (wall.elapsed().as_secs_f64(), cpu_seconds() - cpu);
+        eprintln!("fill by slope 4096²: {wall:.2} s wall, {cpu:.2} s CPU, {changed} columns");
+        (best_wall, best_cpu) = (best_wall.min(wall), best_cpu.min(cpu));
+    }
+    eprintln!("best: {best_wall:.2} s wall, {best_cpu:.2} s CPU");
 }

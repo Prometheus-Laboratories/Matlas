@@ -152,6 +152,13 @@ pub enum Tool {
     /// tool: a click sets it, the marker dragged moves it.
     Spawn,
     Pan,
+    /// Villages drawn on the map, with their districts (1.6, a preview).
+    VillagePlan,
+    /// Buildings placed one by one, and walls along a line.
+    BuildingPlace,
+    /// Villages, districts, buildings and walls picked: moved, turned,
+    /// spread, copied, deleted.
+    Selection,
 }
 
 /// The names of the groups of tools the WorldPainter tour points at.
@@ -160,7 +167,7 @@ pub const SELECT_GROUP: &str = tn!("Select");
 pub const WATER_GROUP: &str = tn!("Water");
 
 impl Tool {
-    pub const GROUPS: [(&'static str, Icon, &'static [Tool]); 8] = [
+    pub const GROUPS: [(&'static str, Icon, &'static [Tool]); 9] = [
         (
             SCULPT_GROUP,
             Icon::Mountain,
@@ -176,7 +183,8 @@ impl Tool {
         (WATER_GROUP, Icon::Droplet, &[Tool::Water, Tool::Flood, Tool::River, Tool::Stream]),
         (tn!("Underground"), Icon::Pickaxe, &[Tool::Layer, Tool::Caves, Tool::CaveBiome]),
         (tn!("Levels"), Icon::Layers, &[Tool::StampSlab, Tool::EraseSlab]),
-        (tn!("Navigate"), Icon::Compass, &[Tool::Pan, Tool::Eyedropper, Tool::Measure, Tool::TravelRange, Tool::Spawn]),
+        (tn!("Villages"), Icon::Castle, &[Tool::VillagePlan, Tool::BuildingPlace]),
+        (tn!("Navigate"), Icon::Compass, &[Tool::Pan, Tool::Selection, Tool::Eyedropper, Tool::Measure, Tool::TravelRange, Tool::Spawn]),
     ];
 
     /// Tools new in this version: the Tools panel marks them until they
@@ -205,7 +213,10 @@ impl Tool {
             Tool::Layer => tr!("Layer"),
             Tool::Combined => tr!("Combined layer"),
             Tool::Structure => tr!("Structures"),
-            Tool::Building => tr!("Building"),
+            Tool::Building => tr!("Pack building"),
+            Tool::VillagePlan => tr!("Village"),
+            Tool::BuildingPlace => tr!("Building"),
+            Tool::Selection => tr!("Selection"),
             Tool::Village => tr!("Village brush"),
             Tool::AutoBiome => tr!("Auto biome"),
             Tool::AutoPaint => tr!("Auto paint"),
@@ -253,6 +264,9 @@ impl Tool {
             Tool::Combined => Icon::Combine,
             Tool::Structure => Icon::Castle,
             Tool::Building => Icon::SquareMousePointer,
+            Tool::VillagePlan => Icon::Castle,
+            Tool::BuildingPlace => Icon::House,
+            Tool::Selection => Icon::MousePointer2,
             Tool::Village => Icon::House,
             Tool::AutoBiome => Icon::Earth,
             Tool::AutoPaint => Icon::WandSparkles,
@@ -342,7 +356,7 @@ impl Tool {
             Tool::River => {
                 tr!("Click a source: the water finds its way down. Drag it to guide it.")
             }
-            Tool::Stream => tr!("Paint a stream, a brook or a pond of the profile chosen: its bed cut into the land, its water under its banks. Right button: rub it out, the land as it was."),
+            Tool::Stream => tr!("Paint a stream, a brook or a pond of the profile chosen: a layer, its bed and water made on export. Right button: rub it out."),
             Tool::StampSlab => {
                 tr!("Add rock to the active level. Right button: erase.")
             }
@@ -364,11 +378,14 @@ impl Tool {
             Tool::Measure => tr!("Measure distances, heights and slopes along a line, or the area, volume and cover of a part of the map."),
             Tool::Spawn => tr!("Click where players appear in the world: the spawn point goes there, on the ground. Drag it to move it."),
             Tool::Pan => tr!("Move the map (also: middle button, Space)."),
+            Tool::VillagePlan => tr!("Draw a village on the map, then its districts; its buildings and districts are listed in Tool Settings. A preview: the buildings' blocks are placeholders."),
+            Tool::BuildingPlace => tr!("Place a building with a click (R turns it), of a type or a random type of a list, or draw a wall along a line."),
+            Tool::Selection => tr!("Select buildings, walls and villages: one, Shift for more, a box. Move, turn and spread them with the box; copy, paste, delete."),
         }
     }
 
     pub const fn uses_brush(self) -> bool {
-        !matches!(self, Tool::Eyedropper | Tool::Measure | Tool::TravelRange | Tool::Spawn | Tool::Flood | Tool::Pan | Tool::River | Tool::Road | Tool::SelectRect | Tool::SelectEllipse | Tool::SelectLasso | Tool::Structure | Tool::Building | Tool::Village)
+        !matches!(self, Tool::Eyedropper | Tool::Measure | Tool::TravelRange | Tool::Spawn | Tool::Flood | Tool::Pan | Tool::River | Tool::Road | Tool::SelectRect | Tool::SelectEllipse | Tool::SelectLasso | Tool::Structure | Tool::Building | Tool::Village | Tool::VillagePlan | Tool::BuildingPlace | Tool::Selection)
     }
 
     /// The tools that draw the selection.
@@ -411,7 +428,7 @@ impl Tool {
             Tool::Smooth3d => Use3d::Smooth,
             Tool::PaintTerrain => Use3d::Paint,
             Tool::Eyedropper | Tool::Measure | Tool::TravelRange | Tool::Spawn | Tool::Flood | Tool::Structure | Tool::Village => Use3d::Click,
-            Tool::Building => Use3d::MapOnly,
+            Tool::Building | Tool::VillagePlan | Tool::BuildingPlace | Tool::Selection => Use3d::MapOnly,
             Tool::Pan | Tool::Road | Tool::River | Tool::Annotate | Tool::SelectRect | Tool::SelectEllipse | Tool::SelectLasso | Tool::SelectBrush => Use3d::MapOnly,
             Tool::Smooth
             | Tool::Flatten
@@ -784,6 +801,13 @@ pub struct ToolState {
     /// takes whole region files rather than the tool acting.
     #[serde(skip)]
     pub region_pick: Option<RegionPick>,
+    /// Versions ▸ Restore a zone…: the chunks to put back as a version
+    /// holds them, picked on the map.
+    #[serde(skip)]
+    pub chunk_pick: Option<ChunkPick>,
+    /// Versions ▸ a review's tiles to accept or reject, picked on the map.
+    #[serde(skip)]
+    pub tile_pick: Option<TilePick>,
     /// What a new shape does to the selection when no key says otherwise.
     pub select_mode: massif_core::selection::Combine,
     /// Blocks over which a new shape's edge fades, on either side.
@@ -824,6 +848,8 @@ pub struct ToolState {
     /// The Building tool: the building selected, a move under way.
     #[serde(skip)]
     pub building: crate::building_tool::BuildingState,
+    /// The Village, Building and Selection tools (1.6).
+    pub settle: crate::settlements_ui::SettleState,
 }
 
 /// The 3D Sculpt editor's own settings. It works with the tool of the
@@ -1420,7 +1446,7 @@ fn draw_course(doc: &mut Document, tools: &mut ToolState, draft: &RiverDraft, sp
     doc.history.begin(tr!("River"), doc.dim);
     let mut edit = doc.history.edit(&mut doc.world, 0);
     let mut done = 0.0;
-    let mut dabbed: Option<massif_core::BlockRect> = None;
+    let mut dabbed: Vec<massif_core::BlockRect> = Vec::new();
     for (k, &(x, z)) in course.iter().enumerate() {
         if k > 0 {
             done += (x - course[k - 1].0).hypot(z - course[k - 1].1);
@@ -1430,22 +1456,20 @@ fn draw_course(doc: &mut Document, tools: &mut ToolState, draft: &RiverDraft, sp
         match paint {
             Paint::Terrain(t) => ops::paint_terrain(&mut edit, &brush, x, z, t, 0),
             Paint::Stream(n) => {
-                ops::paint_streams(&mut edit, &brush, x, z, n, 0);
+                massif_core::streams::paint(&mut edit, &brush, x, z, n, 0);
                 let r = brush.radius.ceil() as i32 + 1;
                 let (bx, bz) = (x.floor() as i32, z.floor() as i32);
-                let rect = massif_core::BlockRect::new(bx - r, bz - r, bx + r + 1, bz + r + 1);
-                dabbed = Some(dabbed.map_or(rect, |d| d.union(&rect)));
-                // The bed worked out a stretch at a time, not over the
-                // whole box of a long river.
-                if k % 64 == 63 && let Some(rect) = dabbed.take() {
-                    massif_core::streams::apply(&mut edit, rect, &streams);
-                }
+                dabbed.push(massif_core::BlockRect::new(bx - r, bz - r, bx + r + 1, bz + r + 1));
             }
         }
     }
-    if let Some(rect) = dabbed {
-        massif_core::streams::apply(&mut edit, rect, &streams);
+    // The views draw again the tiles along the course, a stretch at a time
+    // (not the whole box of a long river).
+    let mut near = std::collections::HashSet::new();
+    for rect in dabbed {
+        near.extend(massif_core::streams::reach(rect));
     }
+    doc.dimension_mut().ground_mut().mark_dirty(near);
     doc.commit();
     let note = tr!("Drew a river {summary}", summary = draft.summary());
     tools.river_note = Some(note.clone());
@@ -1547,6 +1571,8 @@ impl Default for ToolState {
             terrain_recoloured: false,
             eyedrop_at: None,
             region_pick: None,
+            chunk_pick: None,
+            tile_pick: None,
             select_mode: Default::default(),
             select_feather: 0,
             measure_kind: Default::default(),
@@ -1566,6 +1592,7 @@ impl Default for ToolState {
             open_library: None,
             show_terrain: false,
             building: Default::default(),
+            settle: Default::default(),
         }
     }
 }
@@ -1637,10 +1664,14 @@ impl ToolState {
     }
 
     /// The brush as the 3D Sculpt editor shows it: the sculpting brush for
-    /// the tools that shape or paint in 3D, the map's for the others.
+    /// the tools that shape matter in 3D, the map's for the others. Paint
+    /// takes whole columns and the matter sculpted in them, which costs
+    /// about what it does on the map (48 ms a dab at 2000 blocks of
+    /// radius), so it goes as wide as there; shaping grows with the cube
+    /// of the brush.
     pub fn brush_3d(&self) -> Brush {
         match self.tool.in_3d() {
-            Use3d::Sculpt | Use3d::Smooth | Use3d::Paint => self.sculpt_brush(),
+            Use3d::Sculpt | Use3d::Smooth => self.sculpt_brush(),
             _ => Brush {
                 filter: None,
                 ..self.brush.clone()
@@ -1699,6 +1730,83 @@ impl RegionPick {
         } else {
             self.regions.remove(&r);
         }
+    }
+}
+
+/// Versions ▸ Restore a zone…: the chunks of 16 × 16 blocks picked on the
+/// map, to put back as a version holds them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ChunkPick {
+    /// The version: its date and name, to find it wherever it is in the
+    /// list.
+    pub point: (u64, String),
+    /// Those picked, by their coordinates in chunks.
+    pub chunks: std::collections::BTreeSet<(i32, i32)>,
+    /// A drag under way: whether it takes (`true`) or leaves the chunks it
+    /// goes over.
+    pub drag: Option<bool>,
+    /// The version shown in the chunks picked rather than the map as it is.
+    pub preview: bool,
+    /// The chunks restored for the preview, and the undo steps there were
+    /// then: the preview is a step to undo, taken back on leaving it.
+    pub applied: Option<(std::collections::BTreeSet<(i32, i32)>, usize)>,
+}
+
+impl ChunkPick {
+    /// The button pressed or held over block `(x, z)`. A press starts the
+    /// pick again, with Shift it adds to it, with Cmd (Ctrl) it takes chunks
+    /// out; a drag goes on as its press began.
+    pub fn press(&mut self, x: i32, z: i32, first: bool, shift: bool, command: bool) {
+        pick_cell(&mut self.chunks, &mut self.drag, (x.div_euclid(16), z.div_euclid(16)), first, shift, command);
+    }
+
+    /// Add the chunks the selection touches.
+    pub fn add_selection(&mut self, selection: &massif_core::selection::Selection) {
+        let Some(r) = selection.bounds() else { return };
+        for cz in r.z0.div_euclid(16)..=(r.z1 - 1).div_euclid(16) {
+            for cx in r.x0.div_euclid(16)..=(r.x1 - 1).div_euclid(16) {
+                if (0..16).any(|z| (0..16).any(|x| selection.get(cx * 16 + x, cz * 16 + z) > 0)) {
+                    self.chunks.insert((cx, cz));
+                }
+            }
+        }
+    }
+}
+
+/// Cell `c` pressed or held in a pick of cells on the map: a press starts
+/// the pick again, with Shift it adds to it, with Cmd (Ctrl) it takes cells
+/// out; a drag goes on as its press began (`drag`: whether it takes).
+fn pick_cell(cells: &mut std::collections::BTreeSet<(i32, i32)>, drag: &mut Option<bool>, c: (i32, i32), first: bool, shift: bool, command: bool) {
+    if first || drag.is_none() {
+        if !shift && !command {
+            cells.clear();
+        }
+        *drag = Some(!command);
+    }
+    if *drag == Some(true) {
+        cells.insert(c);
+    } else {
+        cells.remove(&c);
+    }
+}
+
+/// Versions ▸ a review: the tiles of 128 × 128 blocks picked on the map,
+/// to accept or reject apart from the rest of their area.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TilePick {
+    /// Those picked, by their coordinates in tiles.
+    pub tiles: std::collections::BTreeSet<(i32, i32)>,
+    /// A drag under way: whether it takes (`true`) or leaves the tiles it
+    /// goes over.
+    pub drag: Option<bool>,
+}
+
+impl TilePick {
+    /// The button pressed or held over block `(x, z)`, as
+    /// [`ChunkPick::press`].
+    pub fn press(&mut self, x: i32, z: i32, first: bool, shift: bool, command: bool) {
+        let t = massif_core::TilePos::containing(x, z);
+        pick_cell(&mut self.tiles, &mut self.drag, (t.x, t.z), first, shift, command);
     }
 }
 
@@ -2155,7 +2263,8 @@ fn apply_stroke(doc: &mut Document, tools: &ToolState, stroke: &mut Stroke) {
     doc.history.locks = massif_core::registry::Locks::of(&doc.world.registry);
     let surface = tools.surface();
     let slabs = if stroke.tool == Tool::Slabs { slab_value(tools, &mut doc.world.registry) } else { 0 };
-    // The streams are made again around the dabs once they are all laid.
+    // The streams' layer only is painted; the views draw again the tiles
+    // around the dabs, whose bed and water it changes.
     let streams = (stroke.tool == Tool::Stream).then(|| doc.world.registry.streams.clone());
     let mut dabbed: Option<massif_core::BlockRect> = None;
     let mut edit = doc.history.edit(&mut doc.world, level);
@@ -2324,11 +2433,11 @@ fn apply_stroke(doc: &mut Document, tools: &ToolState, stroke: &mut Stroke) {
                     massif_core::voxel::sculpt(&mut edit, brush, [x, y, z], strength, mode);
                 }
             }
-            Tool::Eyedropper | Tool::Measure | Tool::TravelRange | Tool::Spawn | Tool::Flood | Tool::Pan | Tool::River | Tool::Road | Tool::SelectRect | Tool::SelectEllipse | Tool::SelectLasso | Tool::SelectBrush | Tool::Structure | Tool::Building | Tool::Village => {}
+            Tool::Eyedropper | Tool::Measure | Tool::TravelRange | Tool::Spawn | Tool::Flood | Tool::Pan | Tool::River | Tool::Road | Tool::SelectRect | Tool::SelectEllipse | Tool::SelectLasso | Tool::SelectBrush | Tool::Structure | Tool::Building | Tool::Village | Tool::VillagePlan | Tool::BuildingPlace | Tool::Selection => {}
         }
     }
-    if let (Some(rect), Some(defs)) = (dabbed, &streams) {
-        massif_core::streams::apply(&mut edit, rect, defs);
+    if let Some(rect) = dabbed {
+        doc.dimension_mut().ground_mut().mark_dirty(massif_core::streams::reach(rect));
     }
     // A combined layer's pockets, painted from another level: the same
     // dabs on the ground's.
@@ -2473,7 +2582,7 @@ pub fn sculpt_dab(doc: &mut Document, tools: &ToolState, stroke: &mut SculptStro
     if matches!(stroke.what, Stroke3d::Sculpt(..) | Stroke3d::Paint { .. }) {
         keep_step(doc, &mut stroke.step, &stroke.label);
     }
-    let brush = tools.sculpt_brush();
+    let brush = tools.brush_3d();
     stroke.salt = stroke.salt.wrapping_add(0x632b_e59b);
     // The map's brushes count their time themselves (see
     // [`continue_stroke`]).
@@ -2740,9 +2849,11 @@ fn pour_mode(doc: &Document, tools: &mut ToolState, x: i32, z: i32) -> Result<Fi
     }
 }
 
-/// The top of the ground at column `(x, z)`, as a block's y.
+/// The top of the ground at column `(x, z)` as water sees it, as a
+/// block's y: the whole block under its precise height, Flood filling the
+/// layers under its waterline ([`ops::wet_top`]).
 fn ground_top(doc: &Document, x: i32, z: i32) -> Option<i32> {
-    probe(doc, x, z).map(|p| block_top(p.height))
+    probe(doc, x, z).map(|p| ops::wet_top(p.height))
 }
 
 /// What a flood of `n` columns up to `level` (or a drain, `flood` false)
@@ -3224,7 +3335,7 @@ pub fn click(doc: &mut Document, tools: &mut ToolState, x: i32, z: i32, inverse:
             set_spawn(doc, x, z)
         }
         Tool::Structure => crate::structure_tool::click(doc, tools, x, z, inverse),
-        Tool::Building => None,
+        Tool::Building | Tool::VillagePlan | Tool::BuildingPlace | Tool::Selection => None,
         Tool::Village => crate::structure_tool::village_click(doc, tools, x, z),
         // Flood's own button, the right one: a block lower (Shift: drained
         // whole).
@@ -4872,7 +4983,7 @@ mod tests {
         for (_, _, list) in Tool::GROUPS {
             for &tool in list {
                 // What draws on the map only: its selections, points, marks.
-                let map_only = matches!(tool, Tool::Pan | Tool::Road | Tool::River | Tool::Annotate | Tool::Building) || tool.is_select();
+                let map_only = matches!(tool, Tool::Pan | Tool::Road | Tool::River | Tool::Annotate | Tool::Building | Tool::VillagePlan | Tool::BuildingPlace | Tool::Selection) || tool.is_select();
                 assert_eq!(tool.in_3d() == Use3d::MapOnly, map_only, "{tool:?}");
             }
         }

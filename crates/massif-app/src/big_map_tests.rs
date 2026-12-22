@@ -104,13 +104,13 @@ fn a_huge_brush_stroke_ends() {
 
 /// The processor time the process took so far, in seconds.
 #[cfg(not(unix))]
-fn cpu_seconds() -> f64 {
+pub(crate) fn cpu_seconds() -> f64 {
     0.0
 }
 
 /// The processor time the process took so far, in seconds.
 #[cfg(unix)]
-fn cpu_seconds() -> f64 {
+pub(crate) fn cpu_seconds() -> f64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: getrusage fills the struct it is given.
     let usage = unsafe {

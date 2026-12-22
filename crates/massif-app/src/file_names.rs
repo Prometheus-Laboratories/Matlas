@@ -236,11 +236,13 @@ pub fn dialog(export: Export, ext: &str) -> rfd::FileDialog {
     d
 }
 
-/// The name the settings give `export` now, its extension `ext` (for
-/// exports that pick no file, as an animation's frames).
-pub fn stem(export: Export) -> String {
-    let naming = current();
-    naming.format(&export, Moment::now(), naming.counter + 1)
+/// A world was exported: the counter goes on (the folder is the world
+/// export's own, see [`crate::world_export`]).
+pub fn counted() {
+    if let Ok(mut c) = CURRENT.lock() {
+        let n = c.get_or_insert_with(Naming::default);
+        n.counter = n.counter.saturating_add(1);
+    }
 }
 
 /// An export was saved at `path`: the counter goes on, and the next

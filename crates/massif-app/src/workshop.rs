@@ -66,12 +66,22 @@ pub struct InstalledComposite {
 }
 
 impl InstalledComposite {
-    /// Whether the document's composite `d` is a copy of this one: the
-    /// whole of it, settings and ports with the nodes, so that a copy of an
-    /// older version of the package is not taken for this one.
+    /// Whether the document's composite `d` is a copy of this one, whole,
+    /// settings and ports with the nodes, so that a copy of an older version
+    /// of the package is not taken for this one: whatever its own version
+    /// and the source it names, its nodes either as the package has them
+    /// or brought to their latest versions, as a pick or an update brings
+    /// them.
     pub fn is_copied_as(&self, d: &massif_terrain::model::Component) -> bool {
         let mut c = self.component.clone();
         c.version = d.version;
+        c.source.clone_from(&d.source);
+        if c == *d {
+            return true;
+        }
+        for n in c.nodes.values_mut() {
+            massif_terrain::update::node(n);
+        }
         c == *d
     }
 }
@@ -187,6 +197,39 @@ static INSTALLED: RwLock<Option<Snapshot>> = RwLock::new(None);
 #[cfg(test)]
 thread_local! {
     static INSTALLED: std::cell::RefCell<Option<Snapshot>> = const { std::cell::RefCell::new(None) };
+}
+
+// How many times what is installed was read: a graph open follows its
+// packages again when it changes.
+#[cfg(not(test))]
+static REVISION: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(test)]
+thread_local! {
+    static REVISION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Changes each time what is installed is read again (a package installed,
+/// updated or removed).
+pub fn revision() -> u32 {
+    #[cfg(not(test))]
+    return REVISION.load(Ordering::Relaxed);
+    #[cfg(test)]
+    REVISION.with(|r| r.get())
+}
+
+fn bump_revision() {
+    #[cfg(not(test))]
+    REVISION.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    REVISION.with(|r| r.set(r.get() + 1));
+}
+
+/// The composites installed, as a test wants them.
+#[cfg(test)]
+pub fn set_composites(composites: Vec<InstalledComposite>) {
+    INSTALLED.with(|i| *i.borrow_mut() = Some(Snapshot { composites, ..Snapshot::default() }));
+    bump_revision();
 }
 
 fn snapshot() -> Snapshot {
@@ -326,6 +369,7 @@ pub fn refresh_installed(store: &Store) {
     }
     #[cfg(test)]
     INSTALLED.with(|i| *i.borrow_mut() = Some(snap));
+    bump_revision();
 }
 
 /// An extension installed, for Settings ▸ Extensions and the export.
@@ -379,6 +423,36 @@ pub fn installed(kind: Kind) -> Vec<Installed> {
 /// The composite nodes of the node graphs installed.
 pub fn composites() -> Vec<InstalledComposite> {
     snapshot().composites
+}
+
+/// Brings the graph's copies of Workshop composites up to the versions
+/// `installed`, as its nodes are when it is opened: a copy whose package
+/// now has a later version of it becomes that version (its nodes at their
+/// latest), under its name in the graph. A copy taken before copies said
+/// where they came from is known by its label, its nodes and its settings.
+/// How many changed.
+pub fn follow_packages(graph: &mut massif_terrain::model::Graph, installed: &[InstalledComposite]) -> usize {
+    let mut changed = 0;
+    for comp in graph.components.values_mut() {
+        let (from, had) = match comp.source.rsplit_once('@') {
+            Some((key, v)) => (installed.iter().find(|c| c.key == key), v.parse::<u16>().unwrap_or(1)),
+            None if comp.source.is_empty() => {
+                let names = |c: &massif_terrain::model::Component| (c.nodes.keys().cloned().collect::<Vec<_>>(), c.exposed.iter().map(|e| e.name.clone()).collect::<Vec<_>>());
+                (installed.iter().find(|c| c.component.label == comp.label && names(&c.component) == names(comp)), 1)
+            }
+            None => (None, 1),
+        };
+        let Some(from) = from.filter(|c| c.component.version > had) else { continue };
+        let mut new = from.component.clone();
+        new.source = format!("{}@{}", from.key, from.component.version);
+        new.version = comp.version;
+        for n in new.nodes.values_mut() {
+            massif_terrain::update::node(n);
+        }
+        *comp = new;
+        changed += 1;
+    }
+    changed
 }
 
 /// The SatMap palettes of the node graphs installed.
@@ -538,6 +612,9 @@ pub struct Workshop {
     /// Why the index could not be read now (the cached one shown).
     offline: Option<String>,
     refreshing: Option<Receiver<Result<Index, String>>>,
+    /// When the index was last asked for, so that a check that fails is not
+    /// tried again at once.
+    asked_at: Option<std::time::Instant>,
     job: Option<Job>,
     pictures: HashMap<String, Picture>,
     readmes: HashMap<String, Readme>,
@@ -567,10 +644,11 @@ pub struct Workshop {
 
 impl Workshop {
     /// The Workshop of this installation, its index read in the background
-    /// when it is older than a day.
+    /// when it is older than an hour, so that the header's dot tells of an
+    /// update published since.
     pub fn start(&mut self, ctx: &egui::Context, setting: &str) {
         self.open_at(root(), setting);
-        if self.read_at.is_none_or(|t| massif_packages::now_secs().saturating_sub(t) > 24 * 60 * 60) {
+        if self.read_at.is_none_or(|t| massif_packages::now_secs().saturating_sub(t) > FRESH) {
             self.refresh(ctx);
         }
     }
@@ -614,6 +692,7 @@ impl Workshop {
         if self.refreshing.is_some() {
             return;
         }
+        self.asked_at = Some(std::time::Instant::now());
         let (tx, rx) = channel();
         let (location, ctx) = (self.location.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -624,8 +703,17 @@ impl Workshop {
         self.refreshing = Some(rx);
     }
 
-    /// Take what the threads brought. Call every frame.
+    /// Take what the threads brought. Call every frame. While Massif stays
+    /// open, the index is read again every few hours, for the header's dot.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        // Never from the tests, which read their own indexes.
+        #[cfg(not(test))]
+        let stale = self.read_at.is_some_and(|t| massif_packages::now_secs().saturating_sub(t) > 6 * 60 * 60);
+        #[cfg(test)]
+        let stale = false;
+        if stale && self.root.is_some() && self.asked_at.is_none_or(|t| t.elapsed().as_secs() > FRESH) {
+            self.refresh(ctx);
+        }
         if let Some(rx) = &self.refreshing {
             match rx.try_recv() {
                 Ok(Ok(index)) => {

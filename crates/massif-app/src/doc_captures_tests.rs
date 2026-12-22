@@ -192,12 +192,12 @@ fn command(h: &mut Harness<'_, MassifApp>, c: Command) {
 #[ignore]
 fn doc_captures_settings() {
     let mut h = harness(world(Landform::Hills, 2), vec2(1280.0, 1700.0));
-    h.state_mut().settings.backdrop.style = crate::backdrop::Style::Waves;
+    h.state_mut().settings.backdrop.style = crate::backdrop::Style::River;
     for (section, name) in [(PrefsSection::Appearance, "settings-appearance"), (PrefsSection::Graphics, "settings-graphics"), (PrefsSection::Keyboard, "settings-keyboard")] {
         h.state_mut().dialog = Some(Dialog::Preferences(section));
         h.run_steps(12);
         if section == PrefsSection::Appearance {
-            h.get_by_label("Waves").scroll_to_me();
+            h.get_by_label("Forest river").scroll_to_me();
             h.run_steps(12);
         }
         let r = top_window(&h);
@@ -265,8 +265,8 @@ fn doc_captures_panels() {
     let card = top_layer(&h, &[egui::Order::Tooltip]).map_or(r, |c| c.union(r));
     save(&mut h, "tools-panel", Some(card));
     hover(&mut h, map.center());
-    h.state_mut().tools.filter.above = Some(66);
-    h.state_mut().tools.filter.below = Some(90);
+    h.state_mut().tools.filter.above = Some(66.0);
+    h.state_mut().tools.filter.below = Some(90.0);
     h.run_steps(8);
     // Brush Settings alone in the window, Height limits in sight.
     let settings = areas(&h).into_iter().find(|a| a.1 == EditorKind::BrushSettings).unwrap().0;

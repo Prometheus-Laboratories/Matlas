@@ -92,6 +92,9 @@ fn rivers_reach_the_map_on_apply() {
         "land": { "type": "noise.fbm", "params": { "scale": 300, "height": 60, "base": 100 } },
         "rivers": { "type": "water.rivers", "inputs": { "height": "land" }, "params": { "threshold": 0.5, "width": 6, "depth": 2, "lakes": 0.0 } },
         "out": { "type": "output.map", "inputs": { "height": "rivers.height", "water": "rivers.water" } } } }"#).unwrap();
+    // The terrain at the map's size: its rivers' widths in the map's blocks.
+    let mut graph = graph;
+    graph.terrain.size = 512;
     apply(&mut doc, &graph);
     let (wet, running) = wet_columns(&doc);
     eprintln!("rivers on a map of 512²: {wet} columns of water above the sea, {running} of them running down");

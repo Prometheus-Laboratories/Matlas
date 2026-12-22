@@ -164,6 +164,11 @@ pub struct Tuning {
     /// A tree layer of the map's own (an imported schematic of palms) to
     /// grow in place of the tree pack's: its name, empty for the pack's.
     pub layer: String,
+    /// A species to grow in place of the tree pack's (see
+    /// [`crate::species`]), by its id: its layer is added to the map. Before
+    /// [`Tuning::layer`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub species: String,
     /// The vegetation groups it grows besides (see [`crate::vegetation`]),
     /// each over a share of its land: patches of a cherry grove in a
     /// forest; a group near water only by the water.
@@ -180,7 +185,7 @@ pub struct GroupUse {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { trees: 1.0, clumping: 0.5, plants: 1.0, flowers: 1.0, extra: 1.0, layer: String::new(), groups: Vec::new() }
+        Self { trees: 1.0, clumping: 0.5, plants: 1.0, flowers: 1.0, extra: 1.0, layer: String::new(), species: String::new(), groups: Vec::new() }
     }
 }
 
@@ -545,6 +550,30 @@ fn install_set(set: &TreeSet, reg: &mut Registry) -> u16 {
 fn mix_color(kinds: &[(TreeKind, u16)]) -> [u8; 3] {
     let total: u32 = kinds.iter().map(|k| k.1 as u32).sum::<u32>().max(1);
     std::array::from_fn(|c| (kinds.iter().map(|k| k.0.color()[c] as u32 * k.1 as u32).sum::<u32>() / total) as u8)
+}
+
+/// The plants a forest's floor may grow, by name: Populate's ground covers
+/// of dry land, then the plant presets it does not lay.
+pub fn floor_plants() -> Vec<&'static str> {
+    let wet_or_bare = ["Snow", "Seagrass", "Seagrass and kelp", "Sugar cane", "Cacti", "Grass"];
+    let mut out: Vec<&str> = COVERS.iter().copied().filter(|c| !wet_or_bare.contains(c)).collect();
+    for p in crate::packs::PLANT_PRESETS {
+        if !out.contains(&p.name) && !wet_or_bare.contains(&p.name) {
+            out.push(p.name);
+        }
+    }
+    out
+}
+
+/// The cover named `name` in `reg`, added as Populate adds it if the map
+/// has none; none if no cover nor preset has that name.
+pub fn cover_named(name: &str, reg: &mut Registry) -> Option<u16> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let known = reg.cover_by_name(name).is_some() || COVERS.contains(&name) || crate::registry::vanilla_covers().iter().any(|c| c.name == name) || crate::packs::PLANT_PRESETS.iter().any(|p| p.name == name);
+    known.then(|| install_cover(name, reg))
 }
 
 /// The cover named `name` in `reg`: the map's, a new map's own, or a plant
@@ -950,6 +979,9 @@ pub fn lay(edit: &mut Edit, reg: &Registry, rules: &crate::auto::AutoRules, sea:
     if !settings.lays_layers() {
         return laid;
     }
+    let original = reg;
+    let (with, settings) = with_species(reg, settings);
+    let (reg, settings) = (&with, &settings);
     let mut all = reg.clone();
     let kit = install_all(&mut all, settings);
     let base = crate::auto::base_terrain(edit.dim(), reg);
@@ -1151,10 +1183,24 @@ pub fn lay(edit: &mut Edit, reg: &Registry, rules: &crate::auto::AutoRules, sea:
         }
     }
     laid.layers.sort_by_key(|l| std::cmp::Reverse(l.1));
-    if fin != *reg {
+    if fin != *original {
         laid.registry = Some(fin);
     }
     laid
+}
+
+/// `reg` and `settings` with the species the families grow added as
+/// layers of the map, and named as their tree layers.
+fn with_species(reg: &Registry, settings: &Settings) -> (Registry, Settings) {
+    let (mut reg, mut settings) = (reg.clone(), settings.clone());
+    for t in settings.biomes.iter_mut().filter(|t| !t.species.is_empty()) {
+        if let Some(s) = crate::species::find(&reg.species, &t.species) {
+            let n = crate::species::install(&s, &mut reg);
+            t.layer = reg.object_layer(n).map_or_else(String::new, |l| l.name.clone());
+        }
+        t.species.clear();
+    }
+    (reg, settings)
 }
 
 /// The ores of the map once populated, if they change: the game's for the

@@ -54,6 +54,12 @@ pub struct WorldMeta {
     /// is exported (see [`crate::shapes`]).
     #[serde(default, skip_serializing_if = "crate::shapes::SmoothSettings::is_off")]
     pub smooth: crate::shapes::SmoothSettings,
+    /// Cover steep terrain, as WorldPainter's: a column's terrain goes on
+    /// down its sides to the lowest column around (its last layer in place
+    /// of the rock under it), so that cliffs and steep slopes show the
+    /// terrain painted on them rather than the stone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cover_steep: bool,
     /// The camera path of the Render side's animation, when one was made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<crate::animation::Animation>,
@@ -78,6 +84,10 @@ pub struct WorldMeta {
     /// dialog offers them again. `None`: never chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export_rules: Option<ExportRules>,
+    /// What the map was last exported to Minecraft with besides: its part
+    /// and its data packs, offered again at its next export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_choices: Option<ExportChoices>,
     /// What the import of the WorldPainter world it was made of brought in
     /// and left out (`massif_legacy::ImportReport`), to read again: File ▸
     /// Import Report…
@@ -97,6 +107,24 @@ pub struct ExportRules {
     pub difficulty: u8,
 }
 
+/// The part of the map a Minecraft export took and the data packs it added,
+/// kept with the map from one export to the next.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportChoices {
+    /// Only the selection.
+    pub selection_only: bool,
+    /// A test export's part: 0 the selection, 1 around the view, 2 blocks
+    /// typed in, 3 region files.
+    pub test_area: Option<u8>,
+    /// The blocks typed in: x, z, width, depth.
+    pub test_blocks: Option<[i32; 4]>,
+    /// The region files picked (`r.x.z.mca`).
+    pub test_regions: Vec<(i32, i32)>,
+    /// The data packs (folders or zip files) added to the world.
+    pub datapacks: Vec<std::path::PathBuf>,
+}
+
 impl Default for WorldMeta {
     fn default() -> Self {
         Self {
@@ -114,12 +142,14 @@ impl Default for WorldMeta {
             paint_rules: None,
             palette: Default::default(),
             smooth: Default::default(),
+            cover_steep: false,
             animation: None,
             references: Vec::new(),
             map_id: None,
             head: None,
             region: None,
             export_rules: None,
+            export_choices: None,
             import_report: None,
         }
     }
@@ -168,6 +198,13 @@ pub struct Dimension {
     /// The parts of the map terrain graphs are applied to, and those kept
     /// from them (see [`crate::areas`]).
     pub areas: Vec<std::sync::Arc<crate::areas::GraphArea>>,
+    /// Its villages, their districts, buildings and walls (see
+    /// [`crate::settlements`]); their blocks are structures of
+    /// [`Dimension::structures`] each owns.
+    pub settlements: std::sync::Arc<crate::settlements::Settlements>,
+    /// The trees terrain graphs' Forest nodes stood on it (see
+    /// [`crate::forest`]).
+    pub forest: std::sync::Arc<crate::forest::Forest>,
     next_level_id: u32,
 }
 
@@ -184,7 +221,29 @@ impl Dimension {
             caves: Default::default(),
             structures: Vec::new(),
             areas: Vec::new(),
+            settlements: Default::default(),
+            forest: Default::default(),
             next_level_id: 1,
+        }
+    }
+
+    /// A copy of the dimension holding only the tiles at `positions` of each
+    /// of its levels, with all its structures, caves and voxels: for a view
+    /// to draw a few tiles changed (see [`crate::streams::baked_excerpt`]).
+    pub fn excerpt(&self, positions: &[TilePos]) -> Dimension {
+        Dimension {
+            kind: self.kind,
+            min_y: self.min_y,
+            max_y: self.max_y,
+            levels: self.levels.iter().map(|l| l.excerpt(positions)).collect(),
+            voxels: self.voxels.clone(),
+            selection: None,
+            caves: self.caves.clone(),
+            structures: self.structures.clone(),
+            areas: self.areas.clone(),
+            settlements: self.settlements.clone(),
+            forest: self.forest.clone(),
+            next_level_id: self.next_level_id,
         }
     }
 
@@ -205,6 +264,8 @@ impl Dimension {
             caves: Default::default(),
             structures: Vec::new(),
             areas: Vec::new(),
+            settlements: Default::default(),
+            forest: Default::default(),
             next_level_id,
         }
     }
@@ -267,6 +328,8 @@ impl Dimension {
             caves: self.caves.clone(),
             structures: self.structures.clone(),
             areas: self.areas.clone(),
+            settlements: self.settlements.clone(),
+            forest: self.forest.clone(),
             next_level_id: self.next_level_id,
         }
     }
@@ -283,6 +346,8 @@ impl Dimension {
             caves: self.caves.clone(),
             structures: self.structures.clone(),
             areas: self.areas.clone(),
+            settlements: self.settlements.clone(),
+            forest: self.forest.clone(),
             next_level_id: self.next_level_id,
         }
     }
@@ -333,18 +398,7 @@ impl Dimension {
     /// Returns the ground tiles added.
     pub fn resize(&mut self, rect: BlockRect, blank: impl Fn() -> Tile) -> Vec<TilePos> {
         let inside: HashSet<TilePos> = rect.tiles().collect();
-        for level in &mut self.levels {
-            let out: Vec<TilePos> = level.positions().filter(|p| !inside.contains(p)).collect();
-            for pos in out {
-                level.remove(pos);
-            }
-        }
-        let out: Vec<ChunkPos> = self.voxels.iter().map(|(p, _)| p).filter(|p| !inside.contains(&p.tile())).collect();
-        for pos in out {
-            self.voxels.remove(pos);
-        }
-        // A structure stays while some of it is on the map still.
-        self.structures.retain(|s| !s.columns().intersect(&rect).is_empty());
+        self.keep_tiles(&inside);
         self.selection = None;
         let ground = self.ground_mut();
         let added: Vec<TilePos> = rect.tiles().filter(|p| !ground.contains(*p)).collect();
@@ -352,6 +406,60 @@ impl Dimension {
             ground.insert(pos, blank());
         }
         added
+    }
+}
+
+impl Dimension {
+    /// Drop the tiles of every level and the sculpted chunks outside
+    /// `inside`; the selection too when something was dropped. Returns
+    /// whether anything was.
+    pub fn keep_tiles(&mut self, inside: &HashSet<TilePos>) -> bool {
+        let mut dropped = false;
+        for level in &mut self.levels {
+            let out: Vec<TilePos> = level.positions().filter(|p| !inside.contains(p)).collect();
+            dropped |= !out.is_empty();
+            for pos in out {
+                level.remove(pos);
+            }
+        }
+        let out: Vec<ChunkPos> = self.voxels.iter().map(|(p, _)| p).filter(|p| !inside.contains(&p.tile())).collect();
+        dropped |= !out.is_empty();
+        for pos in out {
+            self.voxels.remove(pos);
+        }
+        let on_map = |x: i32, z: i32| inside.contains(&TilePos::containing(x, z));
+        let touches = |r: &BlockRect| r.tiles().any(|p| inside.contains(&p));
+        // A structure stays while some of it is on the map still.
+        let before = self.structures.len();
+        self.structures.retain(|s| touches(&s.columns()));
+        dropped |= self.structures.len() < before;
+        if self.forest.trees().any(|t| !on_map(t.x, t.z)) {
+            std::sync::Arc::make_mut(&mut self.forest).retain(|t| on_map(t.x, t.z));
+            dropped = true;
+        }
+        if self.settlements.villages.iter().any(|v| !v.outline.iter().any(|p| on_map(p[0], p[1])))
+            || self.settlements.buildings.iter().any(|b| !on_map(b.origin[0], b.origin[2]))
+            || self.settlements.walls.iter().any(|w| !w.points.iter().any(|p| on_map(p[0], p[2])))
+        {
+            std::sync::Arc::make_mut(&mut self.settlements).keep_within(on_map);
+            dropped = true;
+        }
+        // An area over no tile left goes; the others forget the ground they
+        // kept under tiles that went.
+        let before = self.areas.len();
+        self.areas.retain(|a| touches(&a.shape.bounds()));
+        dropped |= self.areas.len() < before;
+        for area in &mut self.areas {
+            if area.base.keys().any(|p| !inside.contains(p)) {
+                let area = std::sync::Arc::make_mut(area);
+                std::sync::Arc::make_mut(&mut area.base).retain(|p, _| inside.contains(p));
+                dropped = true;
+            }
+        }
+        if dropped {
+            self.selection = None;
+        }
+        dropped
     }
 }
 

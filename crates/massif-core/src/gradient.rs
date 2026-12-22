@@ -6,9 +6,12 @@
 //!
 //! The brush lays a gradient out by distance: across the boundary between
 //! two terrains (or from the edge of the selection), or from the brush's
-//! centre to its rim. Everything is laid in world coordinates from the
-//! map's seed and the gradient's own, so the same stroke paints the same
-//! ground.
+//! centre to its rim. Or by slope: flat ground takes the first band, the
+//! steepest the last, and the bands between share the slopes in between
+//! ([`SlopeLayout`]), under the brush, over the selection or over the whole
+//! map ([`crate::ops::fill_gradient_by_slope`]). Everything is laid in world
+//! coordinates from the map's seed and the gradient's own, so the same
+//! stroke paints the same ground.
 
 use crate::coords::{BlockRect, TILE_AREA, TilePos, local_index};
 use crate::noise::Noise;
@@ -54,8 +57,77 @@ impl TransitionKind {
 pub struct Band {
     /// The terrain (or terrain mix), by name.
     pub terrain: String,
-    /// Blocks across.
+    /// Blocks across; laid by slope, its share of the slopes.
     pub width: f32,
+    /// The highest the band goes: above it (a ragged line a few blocks
+    /// either side), the band yields to the next one, and the last to the
+    /// ground as it is. `None`: as high as the map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<i32>,
+}
+
+impl Band {
+    pub fn new(terrain: &str, width: f32) -> Self {
+        Self { terrain: terrain.to_owned(), width, max_height: None }
+    }
+}
+
+/// What ground gentler than a slope gradient's minimum slope takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum FlatGround {
+    /// The first band.
+    #[default]
+    FirstBand,
+    /// Nothing: it is left as it is.
+    Untouched,
+}
+
+/// How a gradient is laid by slope: the slopes from `min` to `max` degrees
+/// share the gradient, each band (and transition) taking its width's share
+/// of them, through a curve.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SlopeLayout {
+    /// Ground flatter than this (degrees) lies before the gradient: the
+    /// first band, or untouched.
+    pub min: f32,
+    /// Ground steeper than this (degrees) takes the last band.
+    pub max: f32,
+    /// −1 to 1: under 0 the gentle bands take more of the slopes, over 0
+    /// the steep ones.
+    pub curve: f32,
+    pub flat: FlatGround,
+}
+
+impl Default for SlopeLayout {
+    fn default() -> Self {
+        Self { min: 10.0, max: 50.0, curve: 0.0, flat: FlatGround::FirstBand }
+    }
+}
+
+/// The steepest a slope gradient's minimum and maximum go, in degrees.
+pub const MAX_SLOPE: f32 = 89.0;
+
+impl SlopeLayout {
+    /// Set right what may be wrong: the slopes in range, `max` over `min`.
+    pub fn normalize(&mut self) {
+        let clean = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+        self.min = clean(self.min, 0.0, MAX_SLOPE - 1.0, 10.0);
+        self.max = clean(self.max, self.min + 1.0, MAX_SLOPE, (self.min + 40.0).min(MAX_SLOPE));
+        self.curve = clean(self.curve, -1.0, 1.0, 0.0);
+    }
+
+    /// How far along the gradient (0 at its start, 1 at its end) ground of
+    /// `slope` degrees lies; `None` where it is left as it is.
+    pub fn share(&self, slope: f32) -> Option<f32> {
+        if slope.is_nan() || (slope < self.min && self.flat == FlatGround::Untouched) {
+            return None;
+        }
+        let t = ((slope - self.min) / (self.max - self.min).max(0.5)).clamp(0.0, 1.0);
+        // The curve bends the share: a power over 1 holds the gentle bands
+        // longer, under 1 the steep ones.
+        Some(if self.curve == 0.0 { t } else { t.powf(3f32.powf(-self.curve)) })
+    }
 }
 
 /// The way from one band to the next.
@@ -133,6 +205,11 @@ pub struct Gradient {
     /// edge itself stays where it is.
     pub wander: f32,
     pub seed: u32,
+    /// A gradient made to be laid by slope, and how: picking it lays the
+    /// brush out by slope. `None` for one laid by distance (laid by slope,
+    /// it takes the default settings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope: Option<SlopeLayout>,
 }
 
 /// The most the bands widen and narrow along the edge, as a share of their
@@ -160,11 +237,12 @@ impl Gradient {
     pub fn new(name: &str, bands: &[(&str, f32)], transitions: &[Transition]) -> Self {
         let mut g = Self {
             name: name.to_owned(),
-            bands: bands.iter().map(|(t, w)| Band { terrain: (*t).to_owned(), width: *w }).collect(),
+            bands: bands.iter().map(|(t, w)| Band::new(t, *w)).collect(),
             transitions: transitions.to_vec(),
             edge: 0.0,
             wander: 0.4,
             seed: 1,
+            slope: None,
         };
         g.normalize();
         g.edge = g.bands[0].width + g.transitions.first().map_or(0.0, |t| t.width / 2.0);
@@ -176,7 +254,7 @@ impl Gradient {
     /// transition between each two, widths and settings in their ranges.
     pub fn normalize(&mut self) {
         if self.bands.is_empty() {
-            self.bands.push(Band { terrain: "Grass".into(), width: 4.0 });
+            self.bands.push(Band::new("Grass", 4.0));
         }
         self.bands.truncate(MAX_BANDS);
         let clean = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
@@ -192,6 +270,39 @@ impl Gradient {
         }
         self.edge = clean(self.edge, 0.0, self.total(), self.total() / 2.0);
         self.wander = clean(self.wander, 0.0, MAX_WANDER, 0.0);
+        if let Some(s) = &mut self.slope {
+            s.normalize();
+        }
+    }
+
+    /// A gradient laid by slope: these bands (terrain, share of the slopes,
+    /// highest y) and transitions, from `min` to `max` degrees.
+    pub fn by_slope(name: &str, bands: &[(&str, f32, Option<i32>)], transitions: &[Transition], min: f32, max: f32, curve: f32) -> Self {
+        let mut g = Self::new(name, &bands.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>(), transitions);
+        for (band, b) in g.bands.iter_mut().zip(bands) {
+            band.max_height = b.2;
+        }
+        g.wander = 0.0;
+        g.slope = Some(SlopeLayout { min, max, curve, flat: FlatGround::FirstBand });
+        g.normalize();
+        g
+    }
+
+    /// The slope, in degrees, that lies `p` blocks along the gradient laid
+    /// by slope (the way back from [`Gradient::slope_position`]).
+    pub fn slope_at(&self, p: f32) -> f32 {
+        let s = self.slope.unwrap_or_default();
+        let t = (p / self.total().max(1e-3)).clamp(0.0, 1.0);
+        let t = if s.curve == 0.0 { t } else { t.powf(3f32.powf(s.curve)) };
+        s.min + t * (s.max - s.min)
+    }
+
+    /// Where ground of `slope` degrees lies along the gradient laid by
+    /// slope (blocks from its start; NaN where it is left as it is).
+    pub fn slope_position(&self, slope: f32) -> f32 {
+        let s = self.slope.unwrap_or_default();
+        // Just short of the end: the steepest ground takes the last band.
+        s.share(slope).map_or(f32::NAN, |t| t * self.total().max(1e-3) * 0.99999)
     }
 
     /// Blocks from the start of the gradient to its end.
@@ -254,7 +365,7 @@ impl Gradient {
         let band = self.bands[k].clone();
         let left = left.round().clamp(1.0, band.width - 1.0);
         self.bands[k].width = left;
-        self.bands.insert(k + 1, Band { terrain: band.terrain, width: band.width - left });
+        self.bands.insert(k + 1, Band { terrain: band.terrain, width: band.width - left, max_height: band.max_height });
         self.transitions.insert(k, Transition::hard());
         // The edge stays where it was along the gradient.
         self.normalize();
@@ -316,7 +427,8 @@ impl Gradient {
         let noises = (0..g.transitions.len()).map(|k| noise.derive(k as u64 + 1)).collect();
         let salts = (0..g.transitions.len() as u64).map(|k| seed.rotate_left(17) ^ (k + 1).wrapping_mul(0xa076_1d64_78bd_642f)).collect();
         let wander = noise.derive(0x77a4);
-        Some(GradientSampler { gradient: g, terrains, noises, salts, wander })
+        let heights = noise.derive(0x4d48);
+        Some(GradientSampler { gradient: g, terrains, noises, salts, wander, heights })
     }
 }
 
@@ -330,7 +442,12 @@ pub struct GradientSampler {
     salts: Vec<u64>,
     /// What widens and narrows the bands along the edge.
     wander: Noise,
+    /// What makes the bands' highest lines ragged.
+    heights: Noise,
 }
+
+/// How far a band's highest line wanders each way, in blocks.
+pub const MAX_HEIGHT_JITTER: f32 = 3.0;
 
 /// How deep column `(x, z)` (in blobs: `x / size`) lies in the blobs of a
 /// transition: round shapes of every size, one around a point jittered in
@@ -439,6 +556,35 @@ impl GradientSampler {
         self.terrains[self.band(p, x, z)]
     }
 
+    /// Whether a band has a highest line.
+    pub fn has_max_height(&self) -> bool {
+        self.gradient.bands.iter().any(|b| b.max_height.is_some())
+    }
+
+    /// The terrain painted at position `p` on column `(x, z)` whose ground
+    /// is at `height`: a band above its highest line yields to the next
+    /// one, the last to the ground as it is (`None`).
+    #[inline]
+    pub fn terrain_at(&self, p: f32, x: i32, z: i32, height: f32) -> Option<TerrainId> {
+        let mut k = self.band(p, x, z);
+        let bands = &self.gradient.bands;
+        if bands.iter().all(|b| b.max_height.is_none()) || height.is_nan() {
+            return Some(self.terrains[k]);
+        }
+        let n = self.heights.fbm_of(crate::noise::Basis::Simplex, x as f64 / 14.0, z as f64 / 14.0, 3, 2.0, 0.5);
+        let h = height + (even(n) - 0.5) * 2.0 * MAX_HEIGHT_JITTER;
+        while let Some(top) = bands[k].max_height {
+            if h <= top as f32 {
+                break;
+            }
+            k += 1;
+            if k == bands.len() {
+                return None;
+            }
+        }
+        Some(self.terrains[k])
+    }
+
     /// Which side of the boundary terrain `t` lies on: `Some(true)` for
     /// the bands before the edge, `Some(false)` after, `None` when the
     /// gradient does not paint it. The first band is always before, the
@@ -486,6 +632,9 @@ pub enum Layout {
     Across,
     /// From the brush's centre (the start) to its rim (the end).
     Radial,
+    /// By slope: flat ground the start, the steepest the end (see
+    /// [`SlopeLayout`]).
+    Slope,
 }
 
 /// What each column was to the gradient before it painted there (see
@@ -705,6 +854,10 @@ pub fn positions(dim: &Dimension, level: usize, sampler: &GradientSampler, layou
     use rayon::prelude::*;
     let g = &sampler.gradient;
     let (w, h) = (clip.width().max(0) as usize, clip.depth().max(0) as usize);
+    if layout == Layout::Slope {
+        let (_, slopes) = crate::filter::heights_and_slopes(dim, clip, true);
+        return slopes.into_iter().map(|s| g.slope_position(s)).collect();
+    }
     if layout == Layout::Radial {
         let total = g.total();
         let r = reach.max(0.5);
@@ -799,7 +952,8 @@ pub fn positions(dim: &Dimension, level: usize, sampler: &GradientSampler, layou
 /// terraformers who asked for the brush (patches of rock ringed by a
 /// gold-green rim fading into grass, a dark pit ringed by two greys), the
 /// gradient of their sketch (30 blocks, a noise, blobs and a hard cut), and
-/// a shore.
+/// a shore. Then gradients laid by slope: an alpine one (grass only below
+/// y 150), a desert canyon, temperate hills.
 pub fn built_in() -> Vec<Gradient> {
     vec![
         Gradient::new(
@@ -821,6 +975,30 @@ pub fn built_in() -> Vec<Gradient> {
             "Shore",
             &[("Sand", 6.0), ("Gravel", 3.0), ("Coarse Dirt", 3.0), ("Grass", 4.0)],
             &[Transition::noise(4.0, 0.6, 5.0), Transition::blobs(4.0, 0.5, 3.0), Transition::noise(5.0, 0.8, 4.0)],
+        ),
+        Gradient::by_slope(
+            "Alpine",
+            &[("Grass", 8.0, Some(150)), ("Coarse Dirt", 4.0, None), ("Gravel", 4.0, None), ("Stone", 8.0, None), ("Andesite", 6.0, None)],
+            &[Transition::noise(4.0, 0.7, 6.0), Transition::blobs(4.0, 0.6, 5.0), Transition::noise(4.0, 0.7, 5.0), Transition::blobs(4.0, 0.6, 6.0)],
+            15.0,
+            55.0,
+            0.0,
+        ),
+        Gradient::by_slope(
+            "Desert canyon",
+            &[("Sand", 8.0, None), ("Red Sand", 4.0, None), ("Sandstone", 6.0, None), ("Terracotta", 8.0, None)],
+            &[Transition::noise(4.0, 0.7, 6.0), Transition::noise(3.0, 0.6, 4.0), Transition::blobs(4.0, 0.6, 5.0)],
+            12.0,
+            50.0,
+            0.2,
+        ),
+        Gradient::by_slope(
+            "Temperate hills",
+            &[("Grass", 10.0, None), ("Moss", 4.0, None), ("Coarse Dirt", 4.0, None), ("Stone", 6.0, None)],
+            &[Transition::blobs(4.0, 0.6, 6.0), Transition::noise(4.0, 0.7, 5.0), Transition::noise(4.0, 0.7, 4.0)],
+            18.0,
+            60.0,
+            -0.3,
         ),
     ]
 }

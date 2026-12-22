@@ -29,7 +29,7 @@ fn compiled(json: &str, env: Arc<dyn Env>) -> Compiled {
     c
 }
 
-fn grid(c: &Compiled, id: &str, port: Option<&str>, lod: u8) -> Grid {
+fn grid(c: &Compiled, id: &str, port: Option<&str>, lod: i8) -> Grid {
     Engine::new(Settings::default()).whole(c, c.source(id, port).unwrap(), lod, &never).unwrap()
 }
 
@@ -105,7 +105,7 @@ impl Env for World {
         7
     }
 
-    fn read_map(&self, layer: MapLayer, _: &Space, lod: u8, rect: Rect, out: &mut [f32]) -> bool {
+    fn read_map(&self, layer: MapLayer, _: &Space, lod: i8, rect: Rect, out: &mut [f32]) -> bool {
         let s = (1u32 << lod) as f32;
         for (k, o) in out.iter_mut().enumerate() {
             let x = (rect.x + (k % rect.w as usize) as i32) as f32 * s;
