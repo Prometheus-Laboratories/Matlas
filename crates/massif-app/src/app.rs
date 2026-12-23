@@ -2811,6 +2811,9 @@ impl MassifApp {
     /// chosen, and drawn every frame if asked. Out of developer mode, the
     /// screen's pace as always.
     fn limit_frames(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // The floating windows opened since the last frame too.
+        #[cfg(windows)]
+        crate::whole_rows::keep();
         let limit = if self.settings.developer { self.settings.frame_limit } else { crate::devtools::FrameLimit::Vsync };
         if let Some(config) = frame.wgpu_surface_config() {
             // Without vsync, one frame in flight: macOS lets a window with
