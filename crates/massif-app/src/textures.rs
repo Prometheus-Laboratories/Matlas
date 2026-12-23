@@ -22,7 +22,9 @@ pub const MIPS: u32 = 5;
 /// every 3,072 blocks.
 pub const CLOUDS: usize = 256;
 
-/// One layer: 16 × 16 pixels, RGBA, in sRGB.
+/// One layer: 16 × 16 pixels, RGBA, in sRGB. But for fluids, the alpha says
+/// what the biome does not tint on a side: 0 on the grass over a grass
+/// block's sides, 255 elsewhere.
 pub type Layer = [u8; SIDE * SIDE * 4];
 
 /// The textures of the blocks a world's faces are made of.
@@ -60,7 +62,7 @@ impl Atlas {
 pub fn atlas(reg: &Registry, cat: &Catalogue, most: usize) -> Atlas {
     let mut out = Atlas::plain();
     let mut index: HashMap<(String, [u8; 3]), u16> = HashMap::new();
-    let mut layer = |out: &mut Atlas, key: &str, tint: Tint, kind: Kind| -> u16 {
+    let layer = |out: &mut Atlas, index: &mut HashMap<(String, [u8; 3]), u16>, key: &str, tint: Tint, kind: Kind| -> u16 {
         let tint = tint.color();
         if let Some(&k) = index.get(&(key.to_owned(), tint)) {
             return k;
@@ -85,7 +87,7 @@ pub fn atlas(reg: &Registry, cat: &Catalogue, most: usize) -> Atlas {
             let kind = if name.contains("leaves") { Kind::Leaves } else { Kind::Solid };
             let water = name == "minecraft:water";
             let lava = name == "minecraft:lava";
-            let mut get = |key: &Option<String>, tint: Tint| key.as_ref().map_or(0, |k| layer(&mut out, k, tint, if water || lava { Kind::Fluid } else { kind }));
+            let mut get = |key: &Option<String>, tint: Tint| key.as_ref().map_or(0, |k| layer(&mut out, &mut index, k, tint, if water || lava { Kind::Fluid } else { kind }));
             let top = get(&block.top, block.top_tint);
             let side = if water || lava { top } else { get(&block.side, block.side_tint) };
             // The bottom takes the tint of the top or the sides when it is
@@ -112,12 +114,27 @@ pub fn atlas(reg: &Registry, cat: &Catalogue, most: usize) -> Atlas {
             if faces[2] == 0 {
                 faces[2] = faces[1];
             }
+            if let (Some(under), Some(over)) = (&block.side, &block.overlay)
+                && let (Some(a), Some(b)) = (cat.texture(under), cat.texture(over))
+            {
+                let key = (format!("{under} under {over}"), block.top_tint.color());
+                faces[1] = match index.get(&key) {
+                    Some(&k) => k,
+                    None if out.layers.len() < most.min(u16::MAX as usize) => {
+                        out.layers.push(lay_over(make_layer(a, Tint::None.color(), Kind::Solid), b, block.top_tint.color()));
+                        let k = (out.layers.len() - 1) as u16;
+                        index.insert(key, k);
+                        k
+                    }
+                    None => faces[1],
+                };
+            }
         }
         materials.push(faces);
     }
     out.materials = materials;
-    out.water = layer(&mut out, "block/water_still", Tint::Water, Kind::Fluid);
-    out.lava = layer(&mut out, "block/lava_still", Tint::None, Kind::Fluid);
+    out.water = layer(&mut out, &mut index, "block/water_still", Tint::Water, Kind::Fluid);
+    out.lava = layer(&mut out, &mut index, "block/lava_still", Tint::None, Kind::Fluid);
     out
 }
 
@@ -173,6 +190,22 @@ fn make_layer(tex: &Texture, tint: [u8; 3], kind: Kind) -> Layer {
         }
     }
     out
+}
+
+/// `over`, tinted, laid over a side's layer as the game draws it, its pixels
+/// marked in the alpha as the biome's to tint (see [`Layer`]).
+fn lay_over(mut side: Layer, over: &Texture, tint: [u8; 3]) -> Layer {
+    let (w, h) = (over.width.max(1) as usize, over.height.max(1) as usize);
+    for (i, p) in side.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let at = ((i / SIDE) * h / SIDE * w + (i % SIDE) * w / SIDE) * 4;
+        let Some(&[r, g, b, a]) = over.rgba.get(at..at + 4).and_then(|o| o.first_chunk::<4>()) else { continue };
+        for (k, c) in [r, g, b].into_iter().enumerate() {
+            let c = c as u32 * tint[k] as u32 / 255;
+            p[k] = ((c * a as u32 + p[k] as u32 * (255 - a as u32)) / 255) as u8;
+        }
+        p[3] = 255 - a;
+    }
+    side
 }
 
 /// The levels of detail of a layer, from 16 pixels across down to 1: each
@@ -327,6 +360,12 @@ fn top_tint(m: u32, c: vec3<f32>) -> vec3<f32> {
     }
     let own = textureLoad(mat_colors, vec2<i32>(i32(m & 1023u), i32(m >> 10u)), 0).rgb;
     return clamp(to_linear(c) / max(to_linear(own), vec3<f32>(0.004)), vec3<f32>(0.25), vec3<f32>(4.0));
+}
+
+/// The texture `t` of a side, what the biome tints of it (see `Layer`) by
+/// `tint`.
+fn side_tinted(t: vec4<f32>, tint: vec3<f32>) -> vec3<f32> {
+    return t.rgb * mix(tint, vec3<f32>(1.0), t.a);
 }
 
 /// Where on its face a point is, as the game lays its textures: tops with
@@ -540,6 +579,16 @@ mod tests {
         let one = &chain[4];
         assert!((one[0] as i32 - 186).abs() <= 1, "{one:?}");
         assert_eq!(one[3], 255);
+    }
+
+    #[test]
+    fn the_grass_over_a_side_is_the_biomes_to_tint() {
+        let dirt = [100u8, 80, 60, 255].repeat(SIDE * SIDE).try_into().unwrap();
+        // Grass, grey, on the top row only.
+        let over = Texture { width: 16, height: 16, rgba: (0..256).flat_map(|i| if i < 16 { [200, 200, 200, 255] } else { [0; 4] }).collect() };
+        let l = lay_over(dirt, &over, [0x91, 0xbd, 0x59]);
+        assert_eq!(l[..4], [113, 148, 69, 0], "the plains' grass, the biome's to tint");
+        assert_eq!(l[16 * 4..17 * 4], [100, 80, 60, 255], "the dirt under it, as it is");
     }
 
     #[test]

@@ -6266,7 +6266,7 @@ mod tests {
             blocks: BlockLibrary,
             search: String,
         }
-        let block = |id: &str, name: &str, full: bool, translucent: bool, category: Category, color: [u8; 3]| Block { id: id.into(), name: name.into(), top: Some("block/x".into()), side: None, bottom: None, top_tint: Tint::None, side_tint: Tint::None, full_cube: full, translucent, tall: false, color, side_color: color, category, properties: Vec::new() };
+        let block = |id: &str, name: &str, full: bool, translucent: bool, category: Category, color: [u8; 3]| Block { id: id.into(), name: name.into(), top: Some("block/x".into()), side: None, bottom: None, overlay: None, top_tint: Tint::None, side_tint: Tint::None, full_cube: full, translucent, tall: false, color, side_color: color, category, properties: Vec::new() };
         let mut list = vec![
             block("conquest:limestone", "Limestone", true, false, Category::Stone, [200, 196, 180]),
             block("conquest:loamy_dirt", "Loamy Dirt", true, false, Category::Natural, [110, 80, 60]),
