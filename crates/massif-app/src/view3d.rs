@@ -2761,7 +2761,9 @@ fn fs_trace(in: TraceOut) -> TraceFrag {
             let rock = select(terrain.stone.rgb, terrain.deepslate.rgb, axis != 2 && q.y < 0.0);
             haze_xz = q.xz * stride + terrain.origin.xy;
             out.color = vec4<f32>(shade(rock, n, t0), 1.0);
-            out.depth = 0.999999;
+            // As far as where the ray leaves the map, under all of them.
+            let clip = g.view_proj * vec4<f32>(e.x * stride + terrain.origin.x, e.y, e.z * stride + terrain.origin.y, 1.0);
+            out.depth = clamp(clip.z / clip.w, 0.0, 1.0);
             return out;
         }
         out.color = vec4<f32>(background(view_d), 1.0);
@@ -9573,6 +9575,46 @@ mod tests {
         let mid = greys[greys.len() / 2];
         let leaks = px.iter().filter(|p| (p[0] as i32 + p[1] as i32 + p[2] as i32 - mid).abs() > 45 || (p[0] as i32 + p[2] as i32) / 2 - p[1] as i32 > 20).count();
         assert_eq!(leaks, 0, "what lies past the bottom of the world shows through it");
+    }
+
+    /// Land only the meshes draw (a slab floating over a whole tile, as the
+    /// ground over caves), seen from above: the rock the tracer puts behind the cracks between their
+    /// faces stays behind them. Its depth written the wrong way round, it
+    /// hid the land under a grey square. Needs a GPU; skipped without one.
+    #[test]
+    fn the_rock_behind_the_meshes_stays_behind_them() {
+        let Some((device, queue)) = gpu() else {
+            eprintln!("no GPU adapter: skipping");
+            return;
+        };
+        let mut w = generate(&GenParams { tiles_x: 2, tiles_z: 1, landform: Landform::Flat, ..GenParams::default() });
+        // The tile beside it, plain ground, gives the tracer a map to walk.
+        let tile = w.dims[0].ground().positions().next().unwrap();
+        let slab = w.dims[0].add_level("Floating", LevelKind::Solid);
+        let mut t = massif_core::tile::Tile::empty_slab();
+        t.top = massif_core::Plane::Uniform(160.0);
+        t.bottom = Some(massif_core::Plane::Uniform(150.0));
+        t.terrain = massif_core::Plane::Uniform(1);
+        w.dims[0].levels[slab].insert(tile, t);
+        let size = massif_core::TILE_SIZE;
+        let (x, z) = (tile.x * size + size / 2, tile.z * size + size / 2);
+        // The tracer's rock in a colour of its own, to tell it from the land.
+        let pink = [255u8, 0, 255];
+        let rock = Substrate { stone: pink, deepslate: pink, ..substrate(&w) };
+        let mut renderer = Renderer3d::new(&device, &queue);
+        for fine in [false, true] {
+            set_fine(&mut renderer, fine);
+            let tiles = load(&mut renderer, &w, STYLE);
+            renderer.ensure_target([400, 400]);
+            for pitch in [0.7, 1.4] {
+                let camera = Camera { target: [x as f64, 160.0, z as f64], yaw: 0.3, pitch, distance: 40.0 };
+                let globals = camera.globals((x, z), 1.0, 512.0, Sky::flat([0, 0, 0]), 400);
+                renderer.render(&globals, (x, z), &tiles, w.dims[0].min_y, rock, [8192, 8192]);
+                let (_, _, rgba) = renderer.read_image().unwrap();
+                let hidden = rgba.as_chunks::<4>().0.iter().filter(|p| p[0].min(p[2]) as i32 - p[1] as i32 > 40).count();
+                assert!(hidden < 160, "fine {fine}, pitch {pitch}: the rock behind the land hides {hidden} of its 160,000 pixels");
+            }
+        }
     }
 
     /// The sea of an island map in the 3D view, from above and into the sun

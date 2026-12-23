@@ -20737,7 +20737,8 @@ mod tests {
     /// A Minecraft world through the editor: the dialog over its map of
     /// chunks, the import, the report, the map in 3D. The world is a small
     /// map exported, or MASSIF_MC_WORLD (an area of it with MASSIF_MC_AREA
-    /// = "x0,z0,x1,z1" in chunks); pictures go to MASSIF_SNAPSHOT_DIR.
+    /// = "x0,z0,x1,z1" in chunks; its caves too with MASSIF_MC_CAVES, as the
+    /// game's link reads it); pictures go to MASSIF_SNAPSHOT_DIR.
     #[test]
     fn minecraft_worlds_import_through_the_editor() {
         let dir = std::env::var_os("MASSIF_SNAPSHOT_DIR").map(PathBuf::from);
@@ -20761,6 +20762,7 @@ mod tests {
         if let Some([x0, z0, x1, z1]) = area.as_deref() {
             form.opts.area = Some([*x0, *z0, *x1, *z1]);
         }
+        form.opts.caves = std::env::var_os("MASSIF_MC_CAVES").is_some();
         h.run_steps(3);
         if let Some(dir) = &dir {
             h.render().unwrap().save(dir.join("ui-mc-import.png")).unwrap();
@@ -20785,22 +20787,22 @@ mod tests {
         h.state_mut().dialog = None;
         h.run_steps(20);
         h.render().unwrap().save(dir.join("ui-mc-imported-map.png")).unwrap();
-        {
+        for (name, distance, pitch) in [("mc-import-3d.png", 260.0, 0.45), ("mc-import-3d-above.png", 900.0, 1.0)] {
             let app = h.state_mut();
             app.layout.active = 3;
-            app.view3d.camera.distance = 260.0;
-            app.view3d.camera.pitch = 0.45;
+            app.view3d.camera.distance = distance;
+            app.view3d.camera.pitch = pitch;
+            h.run_steps(5);
+            let started = std::time::Instant::now();
+            while h.state().view3d.pending() > 0 && started.elapsed().as_secs() < 120 {
+                h.step();
+            }
+            for _ in 0..60 {
+                h.step();
+            }
+            let (w, hgt, rgba) = h.state().view3d.read_back().expect("the 3D view rendered");
+            image::save_buffer(dir.join(name), &rgba, w, hgt, image::ColorType::Rgba8).unwrap();
         }
-        h.run_steps(5);
-        let started = std::time::Instant::now();
-        while h.state().view3d.pending() > 0 && started.elapsed().as_secs() < 120 {
-            h.step();
-        }
-        for _ in 0..60 {
-            h.step();
-        }
-        let (w, hgt, rgba) = h.state().view3d.read_back().expect("the 3D view rendered");
-        image::save_buffer(dir.join("mc-import-3d.png"), &rgba, w, hgt, image::ColorType::Rgba8).unwrap();
     }
 
     /// The map that replaces the open one while it works: a small one, two
