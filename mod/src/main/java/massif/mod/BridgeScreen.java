@@ -90,7 +90,7 @@ final class BridgeScreen extends MassifScreen {
 		return super.keyPressed(e);
 	}
 
-	/** The top of the title: the status (two lines), the help (three) and the seven rows of buttons below it, centred. */
+	/** The top of the title: the status (two lines), the help (three; a longer status in its place) and the seven rows of buttons below it, centred. */
 	private int top() {
 		return Math.max(8, (height - 74 - 7 * 24) / 2);
 	}
@@ -99,8 +99,10 @@ final class BridgeScreen extends MassifScreen {
 	void under(GuiGraphicsExtractor g) {
 		int x = (width - W) / 2, top = top();
 		g.centeredText(font, title, width / 2, top, TEXT);
-		g.textWithWordWrap(font, b.status, x, top + 14, W, TEXT);
-		g.textWithWordWrap(font, Component.translatable("massif.help"), x, top + 38, W, DIM);
+		// A longer status (an error) takes the help's place, cut at the six lines there are above the buttons: the log has it whole.
+		var status = font.split(b.status, W);
+		for (int i = 0; i < Math.min(status.size(), 6); i++) g.text(font, status.get(i), x, top + 14 + i * 9, TEXT);
+		if (status.size() <= 2) g.textWithWordWrap(font, Component.translatable("massif.help"), x, top + 38, W, DIM);
 	}
 
 	@Override

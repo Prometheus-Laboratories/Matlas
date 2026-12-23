@@ -17,6 +17,23 @@ import org.junit.jupiter.api.io.TempDir;
 
 class LinkTest {
 	@Test
+	void a_file_massif_is_reading_is_replaced_once_read(@TempDir Path dir) throws Exception {
+		Path file = dir.resolve("peers.json");
+		Link.writeWhole(file, "old");
+		var in = Files.newInputStream(file);
+		Thread reader = Thread.ofPlatform().start(() -> {
+			try (in) {
+				Thread.sleep(20);
+			} catch (Exception e) {
+				throw new RuntimeException(e);
+			}
+		});
+		Link.writeWhole(file, "new");
+		reader.join();
+		assertEquals("new", Files.readString(file));
+	}
+
+	@Test
 	void a_request_replaces_the_last_one_and_a_send_is_read(@TempDir Path dir) throws Exception {
 		Link link = new Link(dir);
 		Files.createDirectories(dir.resolve("base-1/region"));

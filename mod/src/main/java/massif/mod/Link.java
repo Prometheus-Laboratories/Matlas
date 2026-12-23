@@ -6,12 +6,14 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Stream;
 
 /**
@@ -219,7 +221,16 @@ final class Link {
 	static void writeWhole(Path file, String text) throws IOException {
 		Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
 		Files.writeString(tmp, text);
-		Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+		// Windows refuses to replace a file while Massif reads it: again for up to 100 ms (the game's own thread waits).
+		for (int tries = 0; ; tries++) {
+			try {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+				return;
+			} catch (FileSystemException e) {
+				if (tries == 20) throw e;
+				LockSupport.parkNanos(5_000_000);
+			}
+		}
 	}
 
 	static void delete(Path p) throws IOException {
