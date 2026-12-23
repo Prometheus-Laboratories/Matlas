@@ -18,7 +18,9 @@
 #   tools/task.sh status         the worktrees, and whether the main checkout is clean
 set -eu
 export PATH="$HOME/.cargo/bin:$PATH"
-export CARGO_INCREMENTAL=0
+# Off where the disk is small (the Mac). On Windows, an edit to the app would
+# compile all of it again.
+case "$(uname -s)" in MINGW*|MSYS*) ;; *) export CARGO_INCREMENTAL=0 ;; esac
 
 here=$(git rev-parse --show-toplevel)
 # The main checkout is the first worktree git lists.
