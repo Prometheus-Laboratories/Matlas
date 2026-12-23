@@ -528,6 +528,12 @@ impl Grid {
     }
 }
 
+/// Whether a column holds nothing: dry ground at the bottom of the world, as
+/// the chunks an import had no land for. The export writes no block there.
+fn is_void(top: f32, fluid: i16, min_y: i32) -> bool {
+    fluid == NO_FLUID && massif_core::compose::block_top(top) <= min_y
+}
+
 /// Compose the columns of the `w` × `d` rectangle at `(x0, z0)`, with the
 /// objects `standing` on them.
 #[cfg(test)]
@@ -594,11 +600,11 @@ fn compose_some(dim: &Dimension, x0: i32, z0: i32, w: usize, d: usize, mode: Map
                         }
                     }
                     // Ground at the bottom of the world leaves its column no
-                    // block; a block of its terrain stands for that bottom
-                    // here. With nothing, the column was taken for the end
-                    // of the map: no water over it, and the water around it
-                    // walled down to its floor, a pit in the sea.
-                    if sp.is_empty() {
+                    // block. Under water, a block of its terrain stands for
+                    // that bottom here: with nothing, the column was taken
+                    // for the end of the map, a pit in the sea. Dry, it is
+                    // the end of the map (see `is_void`).
+                    if sp.is_empty() && fluid != i32::MIN {
                         let ground = stack.ground();
                         sp.push(Span { y0: dim.min_y, y1: dim.min_y + 1, terrain: TerrainId(ground.terrain.get(cell)), top: ground.top.get(cell) });
                     }
@@ -1458,14 +1464,10 @@ fn build_tile_part(dim: &Dimension, reg: &Registry, sea: f32, seed: i64, tile: T
             (i >= 0 && j >= 0 && (i as usize) < gw && (j as usize) < gd).then(|| j as usize * gw + i as usize)
         };
         // The first air over each column's ground (MIN: no map there), and
-        // the top block of its water (MIN: dry). A dry column of the world's
-        // bottom block alone is no map either (the chunks a tile was not
-        // given): the sea must not pour into it, down to the bedrock.
+        // the top block of its water (MIN: dry). The sea does not pour into
+        // the chunks a tile was not given, which have no span.
         let ground: Vec<i32> = (0..gw * gd)
-            .map(|c| {
-                let top = grid.spans(grid.x0 + (c % gw) as i32, grid.z0 + (c / gw) as i32).last().map(|s| s.y1);
-                top.filter(|&y| y > min_y + 1 || grid.water[c] != i32::MIN).unwrap_or(i32::MIN)
-            })
+            .map(|c| grid.spans(grid.x0 + (c % gw) as i32, grid.z0 + (c / gw) as i32).last().map_or(i32::MIN, |s| s.y1))
             .collect();
         let top: Vec<i32> = grid.water.iter().map(|&w| if w == i32::MIN { i32::MIN } else { w - 1 }).collect();
         let kind: Vec<u8> = (0..gw * gd).map(|c| if top[c] == i32::MIN { 0 } else { frozen(c) }).collect();
@@ -5275,7 +5277,7 @@ fn build_glimpse(dim: &Dimension, reg: &Registry, sea: f32, seed: i64, cell: Til
                         Some(v) => v,
                         None => {
                             let sample = summary.sample(slot);
-                            let v = if sample.height.is_nan() {
+                            let v = if sample.height.is_nan() || is_void(sample.height, sample.fluid, dim.min_y) {
                                 (0, 0)
                             } else {
                                 let (x, z) = (tile.x * TILE_SIZE + lx as i32, tile.z * TILE_SIZE + lz as i32);
@@ -5373,6 +5375,9 @@ fn build_sampled(dim: &Dimension, reg: &Registry, sea: f32, seed: i64, cell: Til
                     let top = view.top.get(c);
                     let fluid = view.fluid.get(c);
                     let (mut h, mut col) = (b.heights[c], base + b.colors[c]);
+                    if h == 0 && is_void(top, fluid, dim.min_y) {
+                        continue;
+                    }
                     if h == 0 {
                         // Overhangs and caves: their ground, at this scale,
                         // in a colour of the tile (rock where the tracer
@@ -8635,6 +8640,21 @@ mod tests {
         assert!(!water.iter().any(|f| f.dir == UP && f.x + f.len > 64), "water over the void");
         assert!(water.iter().all(|f| f.dir == UP || f.y >= 40), "water below the sea floor");
         assert!(water.iter().all(|f| f.dir == UP), "a wall of water at the void");
+        // Nor is there a floor of bedrock: nothing, near, far off and at the
+        // first look (the user's report: a grey plate around an import).
+        let pos = TilePos::new(0, 0);
+        let summary = crate::map_render::Summary::build(&w.dims[0], pos, 16).unwrap();
+        let glimpse = Glimpse::from([(pos, std::sync::Arc::new(summary))]);
+        let bare = |b: TileBuild, from: usize, what: &str| {
+            for (c, &h) in b.heights.iter().enumerate() {
+                assert_eq!(h == 0, c % 128 >= from, "{what}: column {c} is {h} high");
+            }
+        };
+        bare(build_level(&w.dims[0], &w.registry, 63.0, w.meta.seed, pos, 1, 1, STYLE), 64, "far off");
+        bare(build_rough(&w.dims[0], &w.registry, 63.0, w.meta.seed, pos, 1, STYLE), 64, "first look");
+        // Its columns, one every 8, each stand for those up to the next.
+        bare(build_glimpse(&w.dims[0], &w.registry, 63.0, w.meta.seed, pos, 1, STYLE, &glimpse), 68, "glimpse");
+        bare(b, 64, "near");
     }
 
     /// Ground at the bottom of the world (the deep sea of a map whose ocean
