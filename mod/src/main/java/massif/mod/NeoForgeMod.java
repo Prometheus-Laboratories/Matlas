@@ -21,6 +21,7 @@ public class NeoForgeMod {
 			.playToClient(Net.ToClient.TYPE, Net.ToClient.CODEC));
 		Net.modded = p -> p.connection.hasChannel(Net.ToClient.TYPE);
 		Net.toClient = PacketDistributor::sendToPlayer;
+		NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.RegisterCommandsEvent e) -> ServerCommands.register(e.getDispatcher()));
 		NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> MassifServer.started(e.getServer()));
 		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> MassifServer.stopped());
 		NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> MassifServer.heartbeat(e.getServer()));

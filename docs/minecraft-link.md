@@ -63,6 +63,24 @@ The mod works on a multiplayer server as in singleplayer, once it is installed o
 - **Massif's eye** is seen by everyone in the same dimension: each player's in their colour and with their name.
 - A server's height is its admins' to change: when an admin's map is made taller or lower in Massif, its data pack goes to the server's world, which takes it once the server restarts. A player's map made taller comes in up to the world's height, and the screen says so.
 
+## Joining a server from Massif
+
+A Massif joins a dedicated server with the mod without the game: **File ▸ Work Together…**, type the server's address as you would in Minecraft (`play.example.org`, or `play.example.org:25173`) and **Join**. Massif connects through the server's own port, so a host that gives a single port needs nothing more. Put your Minecraft name in **Your name**.
+
+- **Who you are**: the first time, if your player is online, the server asks them in their chat whether this Massif is theirs; click **[It's me]**. The server then knows your Massif, and you need not be in the game again. Massif proves who it is by signing a new challenge each time with a secret kept in its settings, which it never sends; each server's address gets a key of its own, so a server that changes address asks you to confirm again. The rest of the connection is not encrypted.
+- **Getting in**: an operator gets in at once, as an editor. A player the admins allowed gets in as they allowed. Anyone else, and a Massif not confirmed, waits in a queue (16 at most) until an operator or an editor lets them in, as an editor or a viewer, or refuses: in their chat (**[Let in]**, **[As viewer]**, **[Refuse]**), in their own Massif's Work Together window, or with the server's commands below, from the console too. Once let in, a Massif is known and gets in by itself next time.
+- **The land**: around your player if they are online, else where they left the game, else around the world's spawn; all of the world (saved chunks, the nearest first, 2,048 blocks a side at most) when Settings ▸ Performance loads the whole map or as far as 1,024 blocks and more, else as far around as the views load. It comes as **G** brings it in the game, and from then on what you change is written into the world, logged and outlined as a player's, and Live collab is on with the others.
+- **Leave** in Work Together ends it.
+
+| Server command | What it does |
+|---|---|
+| `/massif-queue` | who waits, by number |
+| `/massif-allow <number or name>`, `... viewer` | lets them in, to edit or to watch |
+| `/massif-deny <number or name>` | refuses them |
+| `/massif-confirm <code>` | what **[It's me]** runs |
+
+Operators, editors and the console may use the first three. The Massifs a server knows are kept in `massif/journal.json`, each by the hash of its public key; what a joined Massif's land and exports go through is in `massif/remote/<id>`.
+
 ## Admins
 
 Operators of the server (level 2 and above), and the host of a singleplayer or LAN world, are its admins: they may always link with Massif, and G shows them **Admin…**:

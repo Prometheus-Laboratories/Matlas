@@ -1,3 +1,7 @@
 **Work together, live**
 
 File ▸ Work Together…, or the home screen, lets several Massifs work on one map at the same time. Host your map and send an invite link (on Discord or anywhere): whoever pastes it gets your map and everything drawn on it as it happens. Without a link, type the address of the computer that hosts: you wait until its owner lets you in. The Generator's graph is shared too, with the others' mouse on it. On a Minecraft server with Massif's mod, admins invite players with `/massif invite <player>`, who join with a click in their chat. The owner makes each person an editor or a viewer, and everyone sees the others on the map and in 3D: a sphere in their colour, their name, an arrow pointing the way they look where their mouse is on the land, and the outline of what they look at.
+
+**Join a Minecraft server from Massif**
+
+Type a Minecraft server's address in Work Together ▸ Join, as you would in the game, and Massif joins it without the game, through the server's own port, when it runs Massif's mod. The first time, your player confirms in the chat that this Massif is theirs; from then on the server knows it. Operators get in at once as editors; anyone else waits until an operator or an editor lets them in (in the chat, in their Massif, or with `/massif-allow` from the console). The land comes around your player, or where they left the game, or the world's spawn: all of the world by default, or as far as your views load.

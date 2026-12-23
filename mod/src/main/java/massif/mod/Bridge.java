@@ -63,8 +63,6 @@ import org.slf4j.LoggerFactory;
  */
 public final class Bridge {
 	private static final Logger LOG = LoggerFactory.getLogger("massif");
-	/** Blocks sent to the server per message: a larger change goes in parts, logged as one. */
-	static final int PART = 500_000;
 	private static final long FLASH = 3000;
 	private static final ExecutorService DIFFS = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "Massif link");
@@ -335,7 +333,7 @@ public final class Bridge {
 				try (RegionFileStorage storage = RegionFileStorageAccess.massif$open(new RegionStorageInfo("massif", dim, "chunk"), region, false)) {
 					for (int k = 0; k < chunks.size() && k < at.length; k++) ((RegionFileStorageAccess) (Object) storage).massif$write(ChunkPos.unpack(at[k]), chunks.getCompoundOrEmpty(k));
 				}
-				if (done) levelDat(world, name, dim, minY, height);
+				if (done) WorldBridge.levelDat(world, name, dim, minY, height);
 				link.progress(seq, sent, total, done);
 			} catch (IOException e) {
 				throw new UncheckedIOException(e);
@@ -458,23 +456,6 @@ public final class Bridge {
 		}, mc);
 	}
 
-	/** What Massif's import reads of a world's level.dat: its name, version, and the dimension's height as the game has it. */
-	private static void levelDat(Path world, String name, ResourceKey<Level> dimension, int minY, int height) throws IOException {
-		CompoundTag type = new CompoundTag(), dim = new CompoundTag(), dims = new CompoundTag(), gen = new CompoundTag(), version = new CompoundTag(), data = new CompoundTag(), root = new CompoundTag();
-		type.putInt("min_y", minY);
-		type.putInt("height", height);
-		dim.put("type", type);
-		dims.put(dimension.identifier().toString(), dim);
-		gen.put("dimensions", dims);
-		version.putString("Name", SharedConstants.getCurrentVersion().name());
-		data.putString("LevelName", name);
-		data.putInt("DataVersion", SharedConstants.getCurrentVersion().dataVersion().version());
-		data.put("Version", version);
-		data.put("WorldGenSettings", gen);
-		root.put("Data", data);
-		NbtIo.writeCompressed(root, world.resolve("level.dat"));
-	}
-
 	/** Massif opened on the request, unless it runs already (it sees the request change). */
 	void launch(Minecraft mc) {
 		if (request == null) return;
@@ -567,6 +548,8 @@ public final class Bridge {
 	/** The sky, fog, clouds and light as the game draws them at the eyes now, and the time its clouds drift by. */
 	// shortcut: no sunrise glow or lightning flash; send SUNRISE_SUNSET_COLOR when that shows.
 	private static JsonObject colors(Minecraft mc) {
+		// The game draws its sky through environment attributes from 26.3 on; before, Massif keeps its own colours.
+		//? if >=26.3 {
 		var probe = mc.gameRenderer.mainCamera().attributeProbe();
 		JsonObject o = new JsonObject();
 		var sky = probe.getValue(EnvironmentAttributes.SKY_COLOR, 1);
@@ -583,6 +566,11 @@ public final class Bridge {
 		float gamma = mc.player != null && mc.player.hasEffect(MobEffects.NIGHT_VISION) ? 1000 : mc.options.gamma().get().floatValue();
 		o.add("light", array(bright(tint.x() * factor, gamma), bright(tint.y() * factor, gamma), bright(tint.z() * factor, gamma)));
 		return o;
+		//?} else {
+		/*JsonObject o = new JsonObject();
+		o.addProperty("game_time", mc.level.getGameTime());
+		return o;
+		*///?}
 	}
 
 	private static float bright(float v, float gamma) {
@@ -705,33 +693,9 @@ public final class Bridge {
 		}, mc);
 	}
 
-	/** A change for the server to write and log, in parts of {@link #PART} blocks that it logs as one: Massif's sends up to {@code upTo} once written. */
+	/** A change for the server to write and log, in parts of {@link Diff#PART} blocks that it logs as one: Massif's sends up to {@code upTo} once written. */
 	private void send(Diff.Changes c, long upTo) {
-		int n = c.blocks(), parts = Math.max(1, (n + PART - 1) / PART);
-		for (int i = 0; i < parts; i++) {
-			int from = i * PART, to = Math.min(n, from + PART);
-			int[] states = new int[to - from];
-			for (int k = from; k < to; k++) states[k - from] = Block.getId(c.state()[k]);
-			CompoundTag m = Net.op("write");
-			m.putLong("seq", request.seq());
-			m.putLong("n", upTo);
-			m.putBoolean("first", i == 0);
-			m.putBoolean("more", i < parts - 1);
-			m.putLongArray("pos", Arrays.copyOfRange(c.pos(), from, to));
-			m.putIntArray("states", states);
-			if (i == parts - 1) {
-				ListTag biomes = new ListTag();
-				c.biomes().forEach((chunk, sections) -> sections.forEach((y, section) -> {
-					CompoundTag b = new CompoundTag();
-					b.putLong("chunk", chunk);
-					b.putInt("y", y);
-					b.put("biomes", section);
-					biomes.add(b);
-				}));
-				m.put("biomes", biomes);
-			}
-			toServer(m);
-		}
+		Diff.writes(c, request.seq(), upTo).forEach(Bridge::toServer);
 	}
 
 	/** Shown to the player only: the world keeps its blocks until Apply. */

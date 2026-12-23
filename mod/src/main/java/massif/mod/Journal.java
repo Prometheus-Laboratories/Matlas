@@ -75,6 +75,8 @@ final class Journal {
 	/** Whether a player the admins have not decided for may link with Massif. */
 	boolean allowByDefault;
 	Map<UUID, Member> members = new LinkedHashMap<>();
+	/** The Massifs joined through the server's port that it knows (see {@link Remote}): the hash of each one's key, and who it is. */
+	Map<String, UUID> massifs = new LinkedHashMap<>();
 	List<Entry> log = new ArrayList<>();
 	int next = 1;
 	private transient Path dir;

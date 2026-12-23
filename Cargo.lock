@@ -2397,6 +2397,7 @@ dependencies = [
  "profiling",
  "rayon",
  "rfd",
+ "ring",
  "rodio",
  "serde",
  "serde_json",

@@ -53,6 +53,40 @@ final class Diff {
 	private final Map<Long, Path> latest = new HashMap<>();
 	private volatile int minSection, maxSection;
 
+	/** Blocks sent to the server per message: a larger change goes in parts, logged as one. */
+	static final int PART = 500_000;
+
+	/** A change as the server's {@code write} messages, in parts of {@link #PART} blocks that it logs as one: the sends up to {@code upTo} once written. */
+	static List<CompoundTag> writes(Changes c, long seq, long upTo) {
+		List<CompoundTag> out = new ArrayList<>();
+		int n = c.blocks(), parts = Math.max(1, (n + PART - 1) / PART);
+		for (int i = 0; i < parts; i++) {
+			int from = i * PART, to = Math.min(n, from + PART);
+			int[] states = new int[to - from];
+			for (int k = from; k < to; k++) states[k - from] = net.minecraft.world.level.block.Block.getId(c.state()[k]);
+			CompoundTag m = Net.op("write");
+			m.putLong("seq", seq);
+			m.putLong("n", upTo);
+			m.putBoolean("first", i == 0);
+			m.putBoolean("more", i < parts - 1);
+			m.putLongArray("pos", java.util.Arrays.copyOfRange(c.pos(), from, to));
+			m.putIntArray("states", states);
+			if (i == parts - 1) {
+				ListTag biomes = new ListTag();
+				c.biomes().forEach((chunk, sections) -> sections.forEach((y, section) -> {
+					CompoundTag b = new CompoundTag();
+					b.putLong("chunk", chunk);
+					b.putInt("y", y);
+					b.put("biomes", section);
+					biomes.add(b);
+				}));
+				m.put("biomes", biomes);
+			}
+			out.add(m);
+		}
+		return out;
+	}
+
 	Diff(PalettedContainerFactory factory, ResourceKey<Level> dimension, int[] area, int minSection, int maxSection) {
 		this.factory = factory;
 		this.dimension = dimension;

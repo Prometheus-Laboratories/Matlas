@@ -1,5 +1,12 @@
 package massif.mod;
 
+import net.minecraft.world.level.Level;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.SharedConstants;
+import java.nio.file.Path;
+import java.io.IOException;
 import java.util.Optional;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -295,5 +302,22 @@ public final class WorldBridge {
 		LevelChunk chunk = level.getChunkAt(pos);
 		LevelChunkSection s = chunk.getSection(chunk.getSectionIndex(pos.getY()));
 		return s.getBiomes();
+	}
+
+	/** What Massif's import reads of a world's level.dat: its name, version, and the dimension's height as the game has it. */
+	static void levelDat(Path world, String name, ResourceKey<Level> dimension, int minY, int height) throws IOException {
+		CompoundTag type = new CompoundTag(), dim = new CompoundTag(), dims = new CompoundTag(), gen = new CompoundTag(), version = new CompoundTag(), data = new CompoundTag(), root = new CompoundTag();
+		type.putInt("min_y", minY);
+		type.putInt("height", height);
+		dim.put("type", type);
+		dims.put(dimension.identifier().toString(), dim);
+		gen.put("dimensions", dims);
+		version.putString("Name", SharedConstants.getCurrentVersion().name());
+		data.putString("LevelName", name);
+		data.putInt("DataVersion", SharedConstants.getCurrentVersion().dataVersion().version());
+		data.put("Version", version);
+		data.put("WorldGenSettings", gen);
+		root.put("Data", data);
+		NbtIo.writeCompressed(root, world.resolve("level.dat"));
 	}
 }

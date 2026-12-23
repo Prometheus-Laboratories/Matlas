@@ -107,5 +107,20 @@
 	"massif.admin.undone": "%s, undone",
 	"massif.admin.waiting": "Asking the server…",
 	"massif.admin.empty": "No change from Massif yet.",
-	"massif.admin.no_players": "No one has linked with Massif yet."
+	"massif.admin.no_players": "No one has linked with Massif yet.",
+	"massif.remote.confirm": "A Massif (from %s) asks to work here as you. %s",
+	"massif.remote.its_me": "[It's me]",
+	"massif.remote.knock": "%s waits to work with Massif here. %s %s %s",
+	"massif.remote.knock_unconfirmed": "%s (not confirmed in the game) waits to work with Massif here. %s %s %s",
+	"massif.remote.let_in": "[Let in]",
+	"massif.remote.as_viewer": "[As viewer]",
+	"massif.remote.refuse": "[Refuse]",
+	"massif.remote.refused": "Refused %s.",
+	"massif.remote.none": "No one waits to work with Massif here.",
+	"massif.remote.no_code": "No Massif waits for that.",
+	"massif.remote.confirmed": "Your Massif is known here now.",
+	"massif.remote.not_waiting": "%s does not wait to work with Massif here.",
+	"massif.remote.let_in_viewer": "Let %s in to watch.",
+	"massif.remote.let_in_editor": "Let %s in to edit.",
+	"massif.remote.may_not": "Only operators and editors let people work with Massif here."
 }

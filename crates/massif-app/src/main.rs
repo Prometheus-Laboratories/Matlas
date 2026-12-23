@@ -4,6 +4,7 @@
 #[macro_use]
 mod i18n;
 mod team;
+mod server_link;
 mod world_export;
 mod workshop;
 mod asset_sections;

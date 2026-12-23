@@ -39,6 +39,7 @@ public class ForgeMod {
 	public ForgeMod(FMLJavaModLoadingContext context) {
 		Net.modded = p -> CHANNEL.isRemotePresent(p.connection.getConnection());
 		Net.toClient = (p, m) -> Parts.split(Net.ToClient.CODEC, m, Parts.DOWN, (last, bytes) -> CHANNEL.send(new Parts.Down(last, bytes), p.connection.getConnection()));
+		net.minecraftforge.event.RegisterCommandsEvent.BUS.addListener(e -> ServerCommands.register(e.getDispatcher()));
 		ServerStartedEvent.BUS.addListener(e -> MassifServer.started(e.getServer()));
 		ServerStoppedEvent.BUS.addListener(e -> MassifServer.stopped());
 		TickEvent.ServerTickEvent.Post.BUS.addListener(e -> MassifServer.heartbeat(e.server()));

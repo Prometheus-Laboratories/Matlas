@@ -145,16 +145,34 @@ public final class MassifServer {
 
 	static void started(MinecraftServer server) {
 		journal = Journal.load(server.getWorldPath(LevelResource.ROOT).resolve("massif"));
+		if (server.isDedicatedServer()) Remote.listen(server);
 	}
 
 	static void stopped() {
+		Remote.stopped();
 		journal = null;
 		Journal.flush();
 	}
 
 	static void left(ServerPlayer player) {
-		eye(player, new int[0]);
-		after(player, () -> commit(player));
+		left(Who.of(player));
+	}
+
+	static void left(Who p) {
+		eye(p, new int[0]);
+		after(p, () -> commit(p));
+	}
+
+	static boolean admin(MinecraftServer server, Who p) {
+		return admin(server, new NameAndId(p.id(), p.name()));
+	}
+
+	/** Everyone working with Massif here: the players, and the Massifs joined through the server's port. */
+	static List<Who> everyone(MinecraftServer server) {
+		List<Who> all = new ArrayList<>();
+		for (ServerPlayer p : online.apply(server)) all.add(Who.of(p));
+		all.addAll(Remote.in());
+		return all;
 	}
 
 	static boolean admin(MinecraftServer server, NameAndId player) {
@@ -162,12 +180,16 @@ public final class MassifServer {
 	}
 
 	static void receive(ServerPlayer p, CompoundTag m) {
+		receive(Who.of(p), m);
+	}
+
+	static void receive(Who p, CompoundTag m) {
 		if (journal == null) return;
 		MinecraftServer server = p.level().getServer();
-		boolean admin = admin(server, p.nameAndId());
+		boolean admin = admin(server, p);
 		String op = m.getStringOr("op", "");
 		switch (op) {
-			case "area" -> after(p, () -> area(p, admin, m.getBooleanOr("whole", false), m.getBooleanOr("sync", false), m.getLongOr("keep", -1)));
+			case "area" -> after(p, () -> area(p, admin, m.getBooleanOr("whole", false), m.getBooleanOr("sync", false), m.getLongOr("keep", -1), Math.clamp(m.getIntOr("radius", RADIUS), 1, 64)));
 			case "sync" -> {
 				Session s = session(p);
 				if (s != null) s.sync = m.getBooleanOr("on", false);
@@ -175,14 +197,14 @@ public final class MassifServer {
 			}
 			case "collab" -> {
 				Session s = session(p);
-				if (s != null) s.collab = m.getBooleanOr("on", false) && journal.allowed(p.getUUID(), admin);
+				if (s != null) s.collab = m.getBooleanOr("on", false) && journal.allowed(p.id(), admin);
 			}
 			case "live" -> live(p, m, admin);
 			case "more" -> more(p, m.getLongOr("seq", 0));
 			case "write" -> write(p, m, admin);
 			case "undo", "redo" -> after(p, () -> undo(p, m.getIntOr("id", -1), op.equals("redo"), admin));
 			case "admin" -> {
-				if (admin) Net.send(p, adminData(server));
+				if (admin) p.send(adminData(server));
 			}
 			case "permit" -> {
 				if (admin) permit(server, p, m);
@@ -197,37 +219,43 @@ public final class MassifServer {
 					paced.every = Math.max(0, m.getIntOr("every", paced.every * 50)) / 50;
 					paced.limit = Math.max(1, m.getIntOr("limit", paced.limit));
 				}
-				if (session(p) != null && journal.allowed(p.getUUID(), admin)) eye(p, m.getIntArray("view").orElse(new int[0]));
+				if (session(p) != null && journal.allowed(p.id(), admin)) eye(p, m.getIntArray("view").orElse(new int[0]));
 			}
 			case "color" -> {
-				if (journal.allowed(p.getUUID(), admin)) {
-					journal.member(p.getUUID(), p.getPlainTextName()).color = m.getIntOr("color", 0xFFFFFF) & 0xFFFFFF;
+				if (journal.allowed(p.id(), admin)) {
+					journal.member(p.id(), p.name()).color = m.getIntOr("color", 0xFFFFFF) & 0xFFFFFF;
 					journal.save();
 					state(p, null);
 				}
 			}
-			case "teleport" -> teleport(p, admin, m.getIntOr("x", 0), m.getIntOr("z", 0));
+			case "teleport" -> {
+				if (p instanceof Who.Played pl) teleport(pl.player(), admin, m.getIntOr("x", 0), m.getIntOr("z", 0));
+			}
 			case "height" -> {
 				if (admin) height(p, m);
 			}
-			default -> LOG.warn("Massif: {} sent {}, unknown", p.getPlainTextName(), op);
+			default -> LOG.warn("Massif: {} sent {}, unknown", p.name(), op);
 		}
 	}
 
 	/** What the player's game shows: whether they may link, are an admin, their colour, what they can undo and redo, and what just happened. */
 	static void state(ServerPlayer p, Component said) {
-		if (journal == null || !Net.modded.test(p)) return;
-		boolean admin = admin(p.level().getServer(), p.nameAndId());
-		int[] undos = journal.undos(p.getUUID());
+		if (Net.modded.test(p)) state(Who.of(p), said);
+	}
+
+	static void state(Who p, Component said) {
+		if (journal == null) return;
+		boolean admin = admin(p.level().getServer(), p);
+		int[] undos = journal.undos(p.id());
 		CompoundTag m = Net.op("state");
-		m.putBoolean("allowed", journal.allowed(p.getUUID(), admin));
+		m.putBoolean("allowed", journal.allowed(p.id(), admin));
 		m.putBoolean("admin", admin);
-		m.putBoolean("viewer", journal.viewer(p.getUUID(), admin));
-		m.putInt("color", journal.member(p.getUUID(), p.getPlainTextName()).color);
+		m.putBoolean("viewer", journal.viewer(p.id(), admin));
+		m.putInt("color", journal.member(p.id(), p.name()).color);
 		m.putInt("undos", undos[0]);
 		m.putInt("redos", undos[1]);
 		if (said != null) m.put("said", ComponentSerialization.CODEC.encodeStart(NbtOps.INSTANCE, said).getOrThrow());
-		Net.send(p, m);
+		p.send(m);
 	}
 
 	/**
@@ -237,16 +265,16 @@ public final class MassifServer {
 	 * chunks it lacks and those saved or changed since are sent, into that land: always for Whole world, and for the
 	 * land around the player while at least half of it is had already and the land kept stays small (4 areas at most).
 	 */
-	private static void area(ServerPlayer p, boolean admin, boolean whole, boolean sync, long keep) {
-		if (!journal.allowed(p.getUUID(), admin)) {
+	private static void area(Who p, boolean admin, boolean whole, boolean sync, long keep, int radius) {
+		if (!journal.allowed(p.id(), admin)) {
 			state(p, Component.translatable("massif.status.denied"));
 			return;
 		}
 		commit(p);
-		ChunkPos at = p.chunkPosition();
+		ChunkPos at = p.at();
 		Set<Long> all = new HashSet<>();
-		for (int dz = -RADIUS; dz <= RADIUS; dz++) {
-			for (int dx = -RADIUS; dx <= RADIUS; dx++) all.add(ChunkPos.pack(at.x() + dx, at.z() + dz));
+		for (int dz = -radius; dz <= radius; dz++) {
+			for (int dx = -radius; dx <= radius; dx++) all.add(ChunkPos.pack(at.x() + dx, at.z() + dz));
 		}
 		Path root = p.level().getServer().getWorldPath(LevelResource.ROOT);
 		Path region = DimensionType.getStorageFolder(p.level().dimension(), root).resolve("region");
@@ -265,7 +293,7 @@ public final class MassifServer {
 		if (kept) {
 			ServerLevel level = p.level();
 			// Only the region files under the area: Whole world read them all already.
-			if (!whole) saved(region, stamps, new int[] {at.x() - RADIUS, at.z() - RADIUS, at.x() + RADIUS, at.z() + RADIUS});
+			if (!whole) saved(region, stamps, new int[] {at.x() - radius, at.z() - radius, at.x() + radius, at.z() + radius});
 			// The game saves a chunk's header time in seconds: a second's margin.
 			long since = before.since / 1000 - 1;
 			long[] send = Arrays.stream(order).filter(c -> {
@@ -280,7 +308,7 @@ public final class MassifServer {
 		}
 		s.sync = sync;
 		s.collab = before != null && before.collab;
-		sessions.put(p.getUUID(), s);
+		sessions.put(p.key(), s);
 		syncing();
 		state(p, all.size() > MOST ? Component.translatable("massif.status.most", MOST, all.size()) : null);
 		more(p, s.seq);
@@ -314,7 +342,7 @@ public final class MassifServer {
 	}
 
 	/** Runs once the player's writes asked for so far are done, or at once without a link. */
-	private static void after(ServerPlayer p, Runnable r) {
+	private static void after(Who p, Runnable r) {
 		Session s = session(p);
 		if (s == null) {
 			r.run();
@@ -342,13 +370,13 @@ public final class MassifServer {
 	}
 
 	/** The player's link in this world: one left from another world opened in the same game is not theirs here. */
-	private static Session session(ServerPlayer p) {
-		Session s = sessions.get(p.getUUID());
+	private static Session session(Who p) {
+		Session s = sessions.get(p.key());
 		return s != null && s.world.equals(p.level().getServer().getWorldPath(LevelResource.ROOT)) ? s : null;
 	}
 
 	/** The next chunks of the land asked for, as the world has them: loaded ones as they are now, the others as saved. */
-	private static void more(ServerPlayer p, long seq) {
+	private static void more(Who p, long seq) {
 		Session s = session(p);
 		ServerLevel level = s == null || s.seq != seq ? null : p.level().getServer().getLevel(s.dimension);
 		if (level == null) return;
@@ -364,7 +392,7 @@ public final class MassifServer {
 		}
 		int sent = s.sent;
 		CompletableFuture.allOf(chunks.toArray(CompletableFuture[]::new)).handleAsync((v, error) -> {
-			if (error != null) LOG.warn("Massif: chunks for {} could not be read", p.getPlainTextName(), error);
+			if (error != null) LOG.warn("Massif: chunks for {} could not be read", p.name(), error);
 			ListTag list = new ListTag();
 			long[] at = new long[chunks.size()];
 			for (int k = 0; k < chunks.size(); k++) {
@@ -381,7 +409,7 @@ public final class MassifServer {
 			m.putInt("sent", sent);
 			m.putInt("total", total);
 			m.put("chunks", list);
-			Net.send(p, m);
+			p.send(m);
 			return null;
 		}, level.getServer());
 	}
@@ -411,22 +439,22 @@ public final class MassifServer {
 
 /** A change of one editor's map, passed on as it is to all with Live collab on, its author too: the order they
 	 * leave in here is the order all apply them in. The server reads none of it. */
-	private static void live(ServerPlayer p, CompoundTag m, boolean admin) {
+	private static void live(Who p, CompoundTag m, boolean admin) {
 		Session s = session(p);
 		byte[] data = m.getByteArray("data").orElse(null);
-		if (s == null || !s.collab || data == null || !journal.allowed(p.getUUID(), admin) || journal.viewer(p.getUUID(), admin)) return;
+		if (s == null || !s.collab || data == null || !journal.allowed(p.id(), admin) || journal.viewer(p.id(), admin)) return;
 		MinecraftServer server = p.level().getServer();
-		for (ServerPlayer other : server.getPlayerList().getPlayers()) {
+		for (Who other : everyone(server)) {
 			Session o = session(other);
-			if (o == null || !o.collab || !o.dimension.equals(s.dimension) || !journal.allowed(other.getUUID(), admin(server, other.nameAndId()))) continue;
+			if (o == null || !o.collab || !o.dimension.equals(s.dimension) || !journal.allowed(other.id(), admin(server, other))) continue;
 			CompoundTag out = Net.op("live");
-			if (other == p) {
+			if (other.key().equals(p.key())) {
 				out.putBoolean("own", true);
 				out.putLong("seq", m.getLongOr("seq", 0));
 			} else {
 				out.putByteArray("data", data);
 			}
-			Net.send(other, out);
+			other.send(out);
 		}
 	}
 
@@ -452,7 +480,8 @@ public final class MassifServer {
 		Map<ResourceKey<Level>, Map<Long, UUID>> changed = new HashMap<>(changes);
 		changes.clear();
 		if (SelfTest.ON && server.isDedicatedServer()) SelfTest.tick(server);
-		for (ServerPlayer p : online.apply(server)) {
+		Remote.tickAll(server);
+		for (Who p : everyone(server)) {
 			Session s = session(p);
 			if (s == null) continue;
 			if (!s.sync) {
@@ -460,7 +489,7 @@ public final class MassifServer {
 				continue;
 			}
 			changed.getOrDefault(s.dimension, Map.of()).forEach((c, by) -> {
-				if (!by.equals(p.getUUID()) && s.chunks.contains(c)) s.pending.add(c);
+				if (!by.equals(p.key()) && s.chunks.contains(c)) s.pending.add(c);
 			});
 			if (ticks - s.window >= WINDOW) {
 				s.window = ticks;
@@ -486,7 +515,7 @@ public final class MassifServer {
 				m.putLong("n", s.written);
 				m.putLongArray("at", at.stream().mapToLong(Long::longValue).toArray());
 				m.put("chunks", list);
-				Net.send(p, m);
+				p.send(m);
 			}
 		}
 	}
@@ -505,7 +534,7 @@ public final class MassifServer {
 	 * A change made in the player's Massif, or a part of it: written only where their Massif may change the world (the
 	 * land it was sent, within the world's height), outlined for everyone there, and logged once its last part is in.
 	 */
-	private static void write(ServerPlayer p, CompoundTag m, boolean admin) {
+	private static void write(Who p, CompoundTag m, boolean admin) {
 		Session s = session(p);
 		MinecraftServer server = p.level().getServer();
 		if (s == null || s.seq != m.getLongOr("seq", 0)) {
@@ -514,7 +543,7 @@ public final class MassifServer {
 			return;
 		}
 		ServerLevel level = server.getLevel(s.dimension);
-		if (level == null || !journal.allowed(p.getUUID(), admin) || journal.viewer(p.getUUID(), admin)) {
+		if (level == null || !journal.allowed(p.id(), admin) || journal.viewer(p.id(), admin)) {
 			state(p, Component.translatable("massif.status.denied"));
 			return;
 		}
@@ -531,7 +560,7 @@ public final class MassifServer {
 			at[kept] = pos[k];
 			to[kept++] = state;
 		}
-		if (kept < n) LOG.warn("Massif: {} of {}'s {} blocks were left out: outside the land sent, or unknown", n - kept, p.getPlainTextName(), n);
+		if (kept < n) LOG.warn("Massif: {} of {}'s {} blocks were left out: outside the land sent, or unknown", n - kept, p.name(), n);
 		PalettedContainerFactory factory = PalettedContainerFactory.create(server.registryAccess());
 		Map<Long, Map<Integer, PalettedContainerRO<Holder<Biome>>>> biomes = new HashMap<>();
 		for (Tag t : m.getListOrEmpty("biomes")) {
@@ -555,7 +584,7 @@ public final class MassifServer {
 			if (first) commit(p);
 			return sliced(server, where.length, false, (lo, hi, last) -> {
 				long t = System.nanoTime();
-				writer = p.getUUID();
+				writer = p.key();
 				try {
 					s.parts.add(WorldBridge.write(level, Arrays.copyOfRange(where, lo, hi), Arrays.copyOfRange(what, lo, hi), last ? biomes : Map.of()));
 				} finally {
@@ -564,27 +593,27 @@ public final class MassifServer {
 				took[0] += System.nanoTime() - t;
 			});
 		}, server).thenRunAsync(() -> {
-			LOG.info("Massif: {} blocks of {}'s written in {} ms of the server's", where.length, p.getPlainTextName(), took[0] / 1_000_000);
-			flash(level, where, journal.member(p.getUUID(), p.getPlainTextName()).color);
+			LOG.info("Massif: {} blocks of {}'s written in {} ms of the server's", where.length, p.name(), took[0] / 1_000_000);
+			flash(level, where, journal.member(p.id(), p.name()).color);
 			if (more) return;
 			s.written = Math.max(s.written, send);
 			Journal.Entry e = commit(p);
 			if (e != null) state(p, e.chunks == 0 ? Component.translatable("massif.status.written", e.blocks) : Component.translatable("massif.status.written_biomes", e.blocks, e.chunks));
 		}, server).exceptionally(error -> {
-			LOG.error("Massif: {}'s change could not be written", p.getPlainTextName(), error);
+			LOG.error("Massif: {}'s change could not be written", p.name(), error);
 			return null;
 		});
 	}
 
 	/** The parts of a player's change written so far, logged as one change; null if nothing changed. */
-	private static Journal.Entry commit(ServerPlayer p) {
+	private static Journal.Entry commit(Who p) {
 		Session s = session(p);
 		if (journal == null || s == null || s.parts.isEmpty()) return null;
 		WorldBridge.Written w = WorldBridge.Written.concat(s.parts);
 		s.parts.clear();
 		if (w.blocks() == 0 && w.biomesWere().isEmpty()) return null;
 		MinecraftServer server = p.level().getServer();
-		Journal.Entry e = journal.add(p.getUUID(), p.getPlainTextName(), s.dimension.identifier().toString(), w, PalettedContainerFactory.create(server.registryAccess()));
+		Journal.Entry e = journal.add(p.id(), p.name(), s.dimension.identifier().toString(), w, PalettedContainerFactory.create(server.registryAccess()));
 		LOG.info("Massif: change {} by {}: {} blocks, the biomes of {} chunks", e.id, e.name, e.blocks, e.chunks);
 		return e;
 	}
@@ -593,10 +622,10 @@ public final class MassifServer {
 	 * A change of the log put back (undo) or written again (redo), by its player or an admin. A block comes back only
 	 * where the world still holds what the change wrote (for a redo, what it replaced): what others changed since stays.
 	 */
-	private static void undo(ServerPlayer p, int id, boolean redo, boolean admin) {
+	private static void undo(Who p, int id, boolean redo, boolean admin) {
 		commit(p);
-		Journal.Entry e = id < 0 ? journal.last(p.getUUID(), redo) : journal.entry(id);
-		if (e == null || e.undone != redo || !(admin || e.player.equals(p.getUUID()) && journal.allowed(p.getUUID(), false))) return;
+		Journal.Entry e = id < 0 ? journal.last(p.id(), redo) : journal.entry(id);
+		if (e == null || e.undone != redo || !(admin || e.player.equals(p.id()) && journal.allowed(p.id(), false))) return;
 		MinecraftServer server = p.level().getServer();
 		ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(e.dimension)));
 		if (level == null) return;
@@ -620,7 +649,7 @@ public final class MassifServer {
 			AtomicInteger written = new AtomicInteger();
 			// The last block first, as it was written.
 			sliced(server, w.blocks(), true, (a, b, last) -> {
-				writer = p.getUUID();
+				writer = p.key();
 				try {
 					written.addAndGet(WorldBridge.swap(level, Arrays.copyOfRange(w.pos(), a, b), Arrays.copyOfRange(from, a, b), Arrays.copyOfRange(to, a, b), last ? biomes : Map.of()));
 				} finally {
@@ -630,11 +659,11 @@ public final class MassifServer {
 				int n = written.get();
 				Journal.Member owner = j.members.get(e.player);
 				flash(level, w.pos(), owner != null ? owner.color : 0xFFFFFF);
-				LOG.info("Massif: {} {} change {} by {}: {} of its {} blocks", p.getPlainTextName(), redo ? "redid" : "undid", e.id, e.name, n, w.blocks());
+				LOG.info("Massif: {} {} change {} by {}: {} of its {} blocks", p.name(), redo ? "redid" : "undid", e.id, e.name, n, w.blocks());
 				state(p, Component.translatable(redo ? "massif.status.redone" : "massif.status.undone", n));
 				ServerPlayer player = server.getPlayerList().getPlayer(e.player);
-				if (player != null && player != p) state(player, null);
-				if (admin) Net.send(p, adminData(server));
+				if (player != null && !player.getUUID().equals(p.key())) state(player, null);
+				if (admin) p.send(adminData(server));
 			});
 		}, server);
 	}
@@ -663,7 +692,7 @@ public final class MassifServer {
 	 * An admin invites a player online to work with Massif here: allowed (to watch only, for a viewer), and asked in
 	 * their chat to turn Live collab on.
 	 */
-	private static void invite(MinecraftServer server, ServerPlayer admin, String name, boolean viewer) {
+	private static void invite(MinecraftServer server, Who admin, String name, boolean viewer) {
 		ServerPlayer q = server.getPlayerList().getPlayerByName(name);
 		if (q == null) {
 			state(admin, Component.translatable("massif.invite.offline", name));
@@ -673,9 +702,9 @@ public final class MassifServer {
 		member.allowed = true;
 		member.viewer = viewer && !admin(server, q.nameAndId());
 		journal.save();
-		LOG.info("Massif: {} invited {} as {}", admin.getPlainTextName(), q.getPlainTextName(), member.viewer ? "a viewer" : "an editor");
+		LOG.info("Massif: {} invited {} as {}", admin.name(), q.getPlainTextName(), member.viewer ? "a viewer" : "an editor");
 		CompoundTag m = Net.op("invited");
-		m.putString("by", admin.getPlainTextName());
+		m.putString("by", admin.name());
 		m.putBoolean("viewer", member.viewer);
 		Net.send(q, m);
 		state(q, null);
@@ -683,7 +712,7 @@ public final class MassifServer {
 	}
 
 	/** An admin's choice: whether a player may link with Massif (1 allowed, 0 denied, -1 as the default), or the default itself. */
-	private static void permit(MinecraftServer server, ServerPlayer admin, CompoundTag m) {
+	private static void permit(MinecraftServer server, Who admin, CompoundTag m) {
 		int allowed = m.getIntOr("allowed", -1);
 		String player = m.getStringOr("player", ""), who = "players not decided for";
 		if (player.isEmpty()) {
@@ -703,9 +732,9 @@ public final class MassifServer {
 			who = member.name;
 		}
 		journal.save();
-		LOG.info("Massif: {} set {} to {}", admin.getPlainTextName(), who, allowed < 0 ? "the default" : allowed == 1 ? "allowed" : "denied");
-		for (ServerPlayer q : server.getPlayerList().getPlayers()) state(q, null);
-		Net.send(admin, adminData(server));
+		LOG.info("Massif: {} set {} to {}", admin.name(), who, allowed < 0 ? "the default" : allowed == 1 ? "allowed" : "denied");
+		for (Who q : everyone(server)) state(q, null);
+		admin.send(adminData(server));
 	}
 
 	/** For the admins' screen: the players who linked with Massif, and the log. */
@@ -741,14 +770,14 @@ public final class MassifServer {
 	}
 
 	/** Where a player's Massif looks ({@code Bridge.Seen#pack}; empty for closed), for the others in their level to see, in their colour. */
-	private static void eye(ServerPlayer p, int[] view) {
+	private static void eye(Who p, int[] view) {
 		if (journal == null || view.length != 0 && view.length != 6 && view.length != 10) return;
 		CompoundTag m = Net.op("eye");
-		m.putString("player", p.getUUID().toString());
-		m.putString("name", p.getPlainTextName());
-		m.putInt("color", journal.member(p.getUUID(), p.getPlainTextName()).color);
+		m.putString("player", p.key().toString());
+		m.putString("name", p.name());
+		m.putInt("color", journal.member(p.id(), p.name()).color);
 		m.putIntArray("view", view);
-		for (ServerPlayer q : p.level().players()) if (q != p) Net.send(q, m);
+		for (Who q : everyone(p.level().getServer())) if (!q.key().equals(p.key()) && q.level() == p.level()) q.send(m);
 	}
 
 	/** Massif's map sent the player to a column, on its ground: for an admin, or a player in creative or spectator mode, as /tp is. */
@@ -768,7 +797,7 @@ public final class MassifServer {
 	 * An admin's Massif made the world taller or lower: its data pack put into the world's datapacks (or taken out for
 	 * the game's own height), which the server takes once restarted.
 	 */
-	private static void height(ServerPlayer p, CompoundTag m) {
+	private static void height(Who p, CompoundTag m) {
 		Path pack = p.level().getServer().getWorldPath(LevelResource.DATAPACK_DIR).resolve("massif_build_limits");
 		String mcmeta = m.getStringOr("pack", ""), overworld = m.getStringOr("overworld", "");
 		try {
@@ -786,11 +815,11 @@ public final class MassifServer {
 				Files.writeString(type, overworld);
 			}
 		} catch (IOException | RuntimeException e) {
-			LOG.warn("Massif: the height {} sent could not be kept", p.getPlainTextName(), e);
+			LOG.warn("Massif: the height {} sent could not be kept", p.name(), e);
 			state(p, Component.translatable("massif.status.failed", String.valueOf(e.getMessage())));
 			return;
 		}
-		LOG.info("Massif: {} set the world's height to {}; the server takes it once restarted", p.getPlainTextName(), overworld.isEmpty() ? "the game's own" : "Massif's");
+		LOG.info("Massif: {} set the world's height to {}; the server takes it once restarted", p.name(), overworld.isEmpty() ? "the game's own" : "Massif's");
 		state(p, Component.translatable("massif.status.height_restart"));
 	}
 

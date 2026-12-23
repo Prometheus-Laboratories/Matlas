@@ -170,6 +170,9 @@ struct Settings {
     /// The author written in the packs exported, and the name versions and
     /// contributions are signed with.
     pack_author: String,
+    /// The secret this Massif proves who it is with on the Minecraft servers
+    /// it joins straight (see `server_link`): never sent.
+    server_key: String,
     /// The 2D map shows the biomes while a biome tool is in hand, the
     /// terrains while a terrain one is (Settings ▸ Appearance).
     map_follows_tool: bool,
@@ -316,6 +319,7 @@ impl Default for Settings {
             skipped_version: None,
             no_slow_note: false,
             pack_author: String::new(),
+            server_key: String::new(),
             map_follows_tool: true,
             exact_heights: false,
             compact: false,
@@ -812,6 +816,10 @@ pub struct MassifApp {
     team: Option<crate::team::Team>,
     team_generation: Option<u64>,
     team_ui: TeamUi,
+    /// A Minecraft server joined straight, without the game (see
+    /// `server_link`), and the Massif to try at its address if none answers.
+    server: Option<crate::server_link::ServerLink>,
+    server_fallback: Option<crate::team::Invite>,
     /// The Generator's graph as the session last had it (see
     /// `team::shared_graph`), to tell a change of one's own.
     team_graph: serde_json::Value,
@@ -1561,6 +1569,8 @@ impl MassifApp {
             team: None,
             team_generation: None,
             team_ui: TeamUi::default(),
+            server: None,
+            server_fallback: None,
             team_graph: serde_json::Value::Null,
             peers: Default::default(),
             peers_read: None,
@@ -4446,6 +4456,73 @@ impl MassifApp {
         }
     }
 
+    /// Joins a Minecraft server with Massif's mod at `address` straight,
+    /// through its own port; a Massif hosting there is joined instead
+    /// (`fallback`) if no mod answers.
+    fn join_server(&mut self, address: String, fallback: crate::team::Invite) {
+        if self.settings.server_key.is_empty() {
+            self.settings.server_key = format!("{}{}", massif_core::versions::Id::random().hex(), massif_core::versions::Id::random().hex());
+        }
+        // Its land: all of the world, or as far around as the views load.
+        let whole = self.settings.load_whole || self.settings.view_distance >= 1024;
+        let hello = crate::server_link::Hello { name: self.my_name(), secret: self.settings.server_key.clone(), whole, radius: (self.settings.view_distance / 16).clamp(2, 64) };
+        self.server = Some(crate::server_link::ServerLink::connect(address, hello));
+        self.server_fallback = Some(fallback);
+        self.team_ui.open = true;
+    }
+
+    /// The server joined straight: where one is with it, its land opened
+    /// once it comes (from then on it is linked as a game is), and those
+    /// waiting to get in.
+    fn follow_server(&mut self, ctx: &egui::Context) {
+        use crate::server_link::{Event, Stage};
+        let Some(server) = &mut self.server else { return };
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        let address = server.address.clone();
+        let knocks = server.knocks.len();
+        let (mut notes, mut open, mut ended, mut fallback) = (Vec::new(), None, None, false);
+        for event in server.take() {
+            match event {
+                Event::NotServer => fallback = true,
+                Event::Stage(Stage::In(role)) => {
+                    let role = role_label(&role);
+                    notes.push(tr!("On {address} as {role}", address, role));
+                }
+                Event::Stage(_) | Event::Knocks(_) => {}
+                Event::Say(text) => notes.push(text),
+                Event::Request(file) => open = Some(file),
+                Event::Closed(reason) => ended = Some(reason),
+            }
+        }
+        // Someone new waits for an answer.
+        if self.server.as_ref().is_some_and(|s| s.knocks.len() > knocks) {
+            self.team_ui.open = true;
+        }
+        for note in notes {
+            self.say(ctx, note, false, None);
+        }
+        if fallback {
+            self.server = None;
+            if let Some(invite) = self.server_fallback.take() {
+                let name = self.my_name();
+                self.team = Some(crate::team::Team::Guest(crate::team::Guest::connect(invite, &name)));
+                self.team_generation = None;
+            }
+            return;
+        }
+        if let Some(file) = open
+            && self.game_link.as_ref().is_none_or(|l| l.file != file)
+        {
+            self.team_ui.open = false;
+            self.link_game(ctx, file);
+        }
+        if let Some(reason) = ended {
+            self.server = None;
+            let said = if reason.is_empty() { tr!("Left {address}", address) } else { tr!("Left {address}: {reason}", address, reason) };
+            self.say(ctx, said, true, None);
+        }
+    }
+
     /// Another's change to the Generator's graph, into the map and the panel,
     /// seen from where one looks.
     fn take_graph(&mut self, graph: serde_json::Value) {
@@ -4547,6 +4624,56 @@ impl MassifApp {
                 ui.add(egui::TextEdit::singleline(&mut self.settings.pack_author).hint_text(name_hint.as_str()).desired_width(ui.available_width()));
             });
             match &mut self.team {
+                None if self.server.is_some() => {
+                    use crate::server_link::Stage;
+                    let Some(server) = &mut self.server else { return };
+                    section(ui, tr!("Minecraft server"));
+                    let address = server.address.as_str();
+                    ui.horizontal(|ui| {
+                        if !matches!(server.stage, Stage::In(_)) && !theme::reduce_motion(ui.ctx()) {
+                            ui.spinner();
+                        }
+                        let text = match &server.stage {
+                            Stage::Connecting => tr!("Connecting to {address}…", address),
+                            Stage::Confirm => tr!("Click “It's me” in Minecraft's chat, as the player named above, to confirm this Massif is yours").to_string(),
+                            Stage::Waiting => tr!("Waiting for an operator or an editor of {address} to let you in…", address),
+                            Stage::In(role) => {
+                                let role = role_label(role);
+                                tr!("On {address} as {role}", address, role)
+                            }
+                        };
+                        ui.add(egui::Label::new(text).wrap());
+                    });
+                    if matches!(server.stage, Stage::Waiting | Stage::Confirm) {
+                        note(ui, tr!("Operators get in at once once their player confirmed this Massif; the others wait for an operator or an editor (in their Massif, in the game's chat, or with /massif-allow on the server)."));
+                    }
+                    let mut answer = None;
+                    if !server.knocks.is_empty() {
+                        section(ui, tr!("Waiting to get in"));
+                    }
+                    for k in &server.knocks {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&k.name).strong());
+                            if !k.confirmed {
+                                ui.label(RichText::new(tr!("not confirmed in the game")).color(pal.weak));
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(theme::primary_button(ui, tr!("Let in"))).clicked() {
+                                    answer = Some((k.id, Some(false)));
+                                }
+                                if ui.button(tr!("As viewer")).clicked() {
+                                    answer = Some((k.id, Some(true)));
+                                }
+                                if ui.button(tr!("Refuse")).clicked() {
+                                    answer = Some((k.id, None));
+                                }
+                            });
+                        });
+                    }
+                    if let Some((id, viewer)) = answer {
+                        server.answer(id, viewer);
+                    }
+                }
                 None => {
                     section(ui, tr!("Join a map"));
                     note(ui, tr!("Paste an invite link, or type the address of the computer that hosts (where your friend's Minecraft server runs, say): its owner then lets you in."));
@@ -4561,6 +4688,7 @@ impl MassifApp {
                             action = Some(1);
                         }
                     });
+                    note(ui, tr!("On a Minecraft server with Massif's mod, type its address: the land comes without the game. Put your Minecraft name above: your player confirms it once in the game, and operators get in at once."));
                     section(ui, tr!("Invite others"));
                     if multiplayer {
                         note(ui, tr!("This map is linked to a Minecraft server: its players join it there, after /massif invite <player> in the game. Or host it here: while you do, the game's live collab waits."));
@@ -4688,6 +4816,7 @@ impl MassifApp {
                     let out = match &self.team {
                         Some(Team::Host(_)) => Some(tr!("Stop hosting")),
                         Some(Team::Guest(_)) => Some(tr!("Leave")),
+                        None if self.server.is_some() => Some(tr!("Leave")),
                         None => None,
                     };
                     if let Some(label) = out
@@ -4720,8 +4849,15 @@ impl MassifApp {
             },
             Some(1) => {
                 if let Some(invite) = crate::team::Invite::read(&self.team_ui.link) {
-                    self.request(ctx, Pending::Join(invite));
+                    match crate::server_link::address(&self.team_ui.link) {
+                        Some(address) => self.join_server(address, invite),
+                        None => self.request(ctx, Pending::Join(invite)),
+                    }
                 }
+            }
+            Some(2) if self.server.is_some() => {
+                let address = self.server.take().map(|s| s.address.clone()).unwrap_or_default();
+                self.say(ctx, tr!("Left {address}", address), false, None);
             }
             Some(2) => self.leave_team(ctx, None),
             Some(11) | Some(12) => self.say(ctx, tr!("Invite link copied"), false, None),
@@ -10079,6 +10215,7 @@ impl MassifApp {
         }
         self.follow_live(&ctx);
         self.follow_team(&ctx);
+        self.follow_server(&ctx);
         self.team_window(&ctx);
         self.follow_world(&ctx);
         self.stream_to_game(&ctx);
@@ -10616,6 +10753,15 @@ pub(crate) fn modal_room(ctx: &egui::Context) -> f32 {
 }
 
 /// The Generator's graph as a Work Together session shares it (null: none).
+/// A Minecraft server's role, as Work Together names it.
+fn role_label(role: &str) -> &'static str {
+    match role {
+        "owner" => tr!("Operator"),
+        "viewer" => crate::team::Role::Viewer.label(),
+        _ => crate::team::Role::Editor.label(),
+    }
+}
+
 fn session_graph(doc: &Document) -> serde_json::Value {
     crate::team::shared_graph(doc.world.meta.terrain_graph.clone().unwrap_or_default())
 }
@@ -11543,6 +11689,9 @@ mod ui_audit_tests;
 #[cfg(test)]
 #[path = "zones_save_tests.rs"]
 mod zones_save_tests;
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod server_tests;
 
 #[cfg(test)]
 mod tests {

@@ -20,7 +20,7 @@ import net.minecraft.server.level.ServerPlayer;
  * for the game's). The loader's entry points register them, set how they travel, and split the large ones, land sent to Massif or a change coming back.
  */
 final class Net {
-	/** The most a message weighs: a player's change is sent in parts below it ({@code Bridge.PART} blocks each). */
+	/** The most a message weighs: a player's change is sent in parts below it ({@code Diff.PART} blocks each). */
 	static final int MAX = 16 << 20;
 
 	record ToServer(CompoundTag body) implements CustomPacketPayload {

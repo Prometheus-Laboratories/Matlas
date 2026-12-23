@@ -107,5 +107,20 @@
 	"massif.admin.undone": "%s, annulé",
 	"massif.admin.waiting": "Demande au serveur…",
 	"massif.admin.empty": "Aucun changement de Massif pour l'instant.",
-	"massif.admin.no_players": "Personne ne s'est encore lié à Massif."
+	"massif.admin.no_players": "Personne ne s'est encore lié à Massif.",
+	"massif.remote.confirm": "Un Massif (depuis %s) demande à travailler ici en votre nom. %s",
+	"massif.remote.its_me": "[C'est moi]",
+	"massif.remote.knock": "%s attend pour travailler avec Massif ici. %s %s %s",
+	"massif.remote.knock_unconfirmed": "%s (non confirmé en jeu) attend pour travailler avec Massif ici. %s %s %s",
+	"massif.remote.let_in": "[Laisser entrer]",
+	"massif.remote.as_viewer": "[En spectateur]",
+	"massif.remote.refuse": "[Refuser]",
+	"massif.remote.refused": "%s refusé.",
+	"massif.remote.none": "Personne n'attend pour travailler avec Massif ici.",
+	"massif.remote.no_code": "Aucun Massif n'attend cela.",
+	"massif.remote.confirmed": "Votre Massif est désormais reconnu ici.",
+	"massif.remote.not_waiting": "%s n'attend pas pour travailler avec Massif ici.",
+	"massif.remote.let_in_viewer": "%s peut entrer pour regarder.",
+	"massif.remote.let_in_editor": "%s peut entrer pour modifier.",
+	"massif.remote.may_not": "Seuls les opérateurs et les éditeurs laissent entrer des gens dans Massif ici."
 }

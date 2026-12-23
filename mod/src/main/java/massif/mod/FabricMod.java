@@ -15,6 +15,7 @@ public class FabricMod implements ModInitializer {
 		PayloadTypeRegistry.clientboundPlay().registerLarge(Net.ToClient.TYPE, Net.ToClient.CODEC, Net.MAX);
 		Net.modded = p -> ServerPlayNetworking.canSend(p, Net.ToClient.TYPE);
 		Net.toClient = ServerPlayNetworking::send;
+		net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> ServerCommands.register(dispatcher));
 		ServerLifecycleEvents.SERVER_STARTED.register(MassifServer::started);
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> MassifServer.stopped());
 		ServerTickEvents.END_SERVER_TICK.register(MassifServer::heartbeat);
